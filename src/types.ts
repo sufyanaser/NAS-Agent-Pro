@@ -1,4 +1,4 @@
-export type JobKind = 'verify_file' | 'copy_file';
+export type JobKind = 'verify_file' | 'copy_file' | 'agent_task';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface JobInput {
@@ -6,6 +6,8 @@ export interface JobInput {
   source: string;
   destination?: string;
   expectedSha256?: string;
+  engine?: 'codex' | 'claude';
+  prompt?: string;
 }
 
 export interface Job extends JobInput {
@@ -25,6 +27,9 @@ export interface Config {
   writeRoots: string[];
   pollMs: number;
   mcpServers: McpServerConfig[];
+  configPath?: string;
+  agentExecutables?: { codex: string; claude: string };
+  mcpHttpPort?: number;
 }
 
 export type McpServerConfig = {

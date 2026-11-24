@@ -7,7 +7,7 @@ Local Windows oriented Node.js/TypeScript foundation. The daemon stores jobs in 
 Requires Node.js 24 or newer.
 
 1. Run `npm ci`, `npm run build`, `npm run lint`, and `npm test`.
-2. Copy `config.example.json` to a private location. Replace its absolute paths with existing directories you authorize. Keep `stateDir` outside all write roots.
+2. Copy `config.example.json` to a private location. Replace its absolute paths with existing directories you authorize. Keep the state directory and configuration private; jobs cannot access either through the scoped file policy.
 3. Run `npm run daemon -- --config C:\path\to\config.json` in a persistent terminal or a Windows service wrapper under your normal user account.
 4. In another terminal, run `npm run cli -- submit '{"kind":"verify_file","source":"C:\\authorized\\file.txt"}' --config C:\path\to\config.json`.
 5. Use `status <id>`, `list`, `events [id]`, `cancel <id>`, `halt`, and `resume` with the same `--config` argument.
@@ -36,3 +36,11 @@ Example stdio server entry:
 ```
 
 HTTP entries use `"transport": "http"` and an `"url"` with HTTPS, or HTTP on loopback. Authenticated remote OAuth connections, server management UI, and remote exposure are not implemented. Do not put access tokens in URLs or the configuration file.
+
+## Local engines and Windows startup
+
+Set `agentExecutables.codex` and `agentExecutables.claude` to absolute paths of the installed programs. Submit `{"kind":"agent_task","source":"C:\\absolute\\workspace","engine":"codex","prompt":"..."}` or use `"claude"`. The current adapters are **read only**: Codex uses its read-only sandbox and Claude runs in restricted mode with read tools. They can analyze workspaces and return reports; they do not perform development edits yet. Agent output is bounded and stored in the SQLite ledger. Keep secrets out of task prompts and results.
+
+On Windows, build first, then run `scripts/install-windows-task.ps1 -ConfigPath C:\absolute\config.json -StartNow` to register `NASAgentPro-Daemon` for the current user's sign-in with limited privileges. The task restarts after failures. Inspect it with `Get-ScheduledTask -TaskName NASAgentPro-Daemon` and `Get-ScheduledTaskInfo -TaskName NASAgentPro-Daemon`.
+
+Optional `mcpHttpPort` starts an MCP endpoint on `127.0.0.1:<port>/mcp` with the daemon. The first start creates a random bearer token in `stateDir/mcp-local.token`; the token is never printed by the CLI. The endpoint rejects requests without the token and rejects unexpected Host and Origin headers. This is a **local** endpoint; it is not an OAuth server or a ChatGPT connection. Do not expose or tunnel it directly to the internet.

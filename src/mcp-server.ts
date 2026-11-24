@@ -6,6 +6,7 @@ import { ExecutionPolicy } from './policy.js';
 import type { Config, JobInput } from './types.js';
 
 const response = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
+const publicJob = (job: ReturnType<Ledger['get']>) => job ? { ...job, prompt: undefined } : null;
 
 export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy): McpServer {
   const server = new McpServer({ name: 'nas-agent', version: '0.2.0' });
@@ -33,7 +34,7 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy): Mcp
   server.registerTool('get_status', {
     description: 'Get the stored status of one task.',
     inputSchema: z.object({ id: z.uuid() }),
-  }, async ({ id }) => response(ledger.get(id)));
+  }, async ({ id }) => response(publicJob(ledger.get(id))));
   server.registerTool('get_result', {
     description: 'Get the verification result or failure for a completed task.',
     inputSchema: z.object({ id: z.uuid() }),
@@ -44,7 +45,7 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy): Mcp
   server.registerTool('list_tasks', {
     description: 'List the 100 most recent tasks.',
     inputSchema: z.object({}),
-  }, async () => response(ledger.list()));
+  }, async () => response(ledger.list().map((job) => publicJob(job))));
   server.registerTool('cancel_task', {
     description: 'Cancel a queued or running task.',
     inputSchema: z.object({ id: z.uuid() }),

@@ -4,6 +4,8 @@ import type { Config } from './types.js';
 import { Ledger } from './ledger.js';
 import { ExecutionPolicy } from './policy.js';
 import { execute } from './operations.js';
+import { startLocalMcpHttp } from './mcp-http.js';
+import type { Server } from 'node:http';
 
 function acquireLock(stateDir: string): () => void {
   const path = join(stateDir, 'daemon.lock');
@@ -26,6 +28,7 @@ export class Daemon {
   private stopping = false;
   private active?: AbortController;
   private releaseLock?: () => void;
+  private http?: Server;
 
   constructor(config: Config) {
     this.config = config;
@@ -34,12 +37,13 @@ export class Daemon {
   }
 
   async run(): Promise<void> {
-    this.releaseLock = acquireLock(this.config.stateDir);
-    this.ledger.recover();
     const shutdown = (): void => { this.stopping = true; this.active?.abort(); };
-    process.once('SIGINT', shutdown);
-    process.once('SIGTERM', shutdown);
     try {
+      this.releaseLock = acquireLock(this.config.stateDir);
+      this.ledger.recover();
+      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy);
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
       while (!this.stopping) {
         const job = this.ledger.claim();
         if (!job) { await new Promise((resolve) => setTimeout(resolve, this.config.pollMs)); continue; }
@@ -48,7 +52,7 @@ export class Daemon {
           if (this.ledger.halted() || this.ledger.get(job.id)?.cancelRequested) this.active?.abort();
         }, Math.min(this.config.pollMs, 250));
         try {
-          const result = await execute(job, this.policy, this.active.signal);
+          const result = await execute(job, this.policy, this.active.signal, this.config);
           this.ledger.finish(job.id, 'succeeded', result, null);
         } catch (error) {
           const cancelled = this.active.signal.aborted || this.ledger.get(job.id)?.cancelRequested;
@@ -59,7 +63,8 @@ export class Daemon {
     } finally {
       process.removeListener('SIGINT', shutdown);
       process.removeListener('SIGTERM', shutdown);
-      this.releaseLock();
+      if (this.http) await new Promise<void>((resolve) => this.http!.close(() => resolve()));
+      this.releaseLock?.();
       this.ledger.close();
     }
   }

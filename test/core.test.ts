@@ -61,6 +61,19 @@ test('policy blocks paths outside roots and symlink escapes', () => {
   } finally { fx.cleanup(); }
 });
 
+test('policy protects state even when whole parent is authorized', () => {
+  const fx = fixture();
+  try {
+    mkdirSync(fx.config.stateDir);
+    const privateFile = join(fx.config.stateDir, 'private.txt');
+    writeFileSync(privateFile, 'private');
+    const broad = { ...fx.config, readRoots: [fx.root], writeRoots: [fx.root] };
+    const policy = new ExecutionPolicy(broad);
+    assert.throws(() => policy.read(privateFile), /protected/);
+    assert.throws(() => policy.write(join(fx.config.stateDir, 'other.txt')), /protected/);
+  } finally { fx.cleanup(); }
+});
+
 test('copy verifies hash and never overwrites an existing destination', async () => {
   const fx = fixture();
   try {
@@ -91,5 +104,27 @@ test('failed expected hash does not publish destination', async () => {
     await assert.rejects(execute(ledger.claim()!, new ExecutionPolicy(fx.config), new AbortController().signal), /mismatch/);
     assert.throws(() => readFileSync(destination));
     ledger.close();
+  } finally { fx.cleanup(); }
+});
+
+test('recovered copy accepts an already published matching destination', async () => {
+  const fx = fixture();
+  try {
+    const source = join(fx.config.readRoots[0]!, 'source.txt');
+    const destination = join(fx.config.writeRoots[0]!, 'copy.txt');
+    writeFileSync(source, 'recovery content');
+    const ledger = new Ledger(fx.config.stateDir);
+    ledger.submit({ kind: 'copy_file', source, destination });
+    const first = ledger.claim()!;
+    await execute(first, new ExecutionPolicy(fx.config), new AbortController().signal);
+    ledger.close();
+    const resumed = new Ledger(fx.config.stateDir);
+    resumed.recover();
+    const second = resumed.claim()!;
+    const result = JSON.parse(await execute(second, new ExecutionPolicy(fx.config), new AbortController().signal));
+    assert.equal(result.recovered, true);
+    resumed.finish(second.id, 'succeeded', JSON.stringify(result), null);
+    assert.equal(resumed.get(second.id)?.status, 'succeeded');
+    resumed.close();
   } finally { fx.cleanup(); }
 });

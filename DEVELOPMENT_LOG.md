@@ -2,6 +2,16 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 — Local engines, recovery, startup and loopback MCP
+
+- Tool/author: Codex.
+- Branch: `develop`.
+- Changed area: copy recovery verification, protected state/config policy for broad drive roots, local Codex/Claude read-only adapters, agent task ledger migration, Windows sign-in task installer, bearer-protected loopback MCP HTTP, tests, and documentation.
+- Reason: user authorized all local paths and requested both installed local engines; continue the durable control foundation without unrestricted shell or admin execution.
+- Checks: typecheck PASS; lint PASS; build PASS; eleven tests PASS. Direct Codex and Claude smoke calls returned READY. Both daemon-queued agent tasks succeeded. Windows scheduled task was Running, a live copy job succeeded, TCP 127.0.0.1:4395 listened, and an unauthenticated request returned 401. Reboot/sign-in restart NOT VERIFIED.
+- Commit: this local change set when final checks pass; no push.
+- Remaining: native coding worker, browser/desktop control, OAuth remote MCP, ordinary-chat integration, management UI.
+
 ## 2026-11-24 — MCP control plane and local hub foundation
 
 - Tool/author: Codex.

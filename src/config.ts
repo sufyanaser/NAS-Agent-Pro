@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import type { Config, McpServerConfig } from './types.js';
 
 export function loadConfig(path: string): Config {
@@ -25,10 +25,6 @@ export function loadConfig(path: string): Config {
   const readRoots = roots('readRoots');
   const writeRoots = roots('writeRoots');
   if (readRoots.length === 0) throw new Error('At least one read root is required');
-  if (writeRoots.some((root) => root === stateDir || stateDir.startsWith(root + '\\') || stateDir.startsWith(root + '/'))) {
-    throw new Error('State directory cannot be inside a write root');
-  }
-  if (dirname(configPath) === stateDir) throw new Error('Configuration cannot be in state directory');
   const rawServers = value.mcpServers ?? [];
   if (!Array.isArray(rawServers)) throw new Error('mcpServers must be an array');
   const mcpServers: McpServerConfig[] = rawServers.map((entry: unknown) => {
@@ -59,5 +55,19 @@ export function loadConfig(path: string): Config {
     throw new Error('Unsupported MCP transport');
   });
   if (new Set(mcpServers.map((server) => server.name)).size !== mcpServers.length) throw new Error('Duplicate MCP server name');
-  return { stateDir, readRoots, writeRoots, pollMs, mcpServers };
+  let agentExecutables: Config['agentExecutables'];
+  if (value.agentExecutables !== undefined) {
+    if (!value.agentExecutables || typeof value.agentExecutables !== 'object') throw new Error('Invalid agentExecutables');
+    const executables = value.agentExecutables as Record<string, unknown>;
+    if (typeof executables.codex !== 'string' || !isAbsolute(executables.codex) ||
+        typeof executables.claude !== 'string' || !isAbsolute(executables.claude)) {
+      throw new Error('Agent executables must be absolute paths');
+    }
+    agentExecutables = { codex: resolve(executables.codex), claude: resolve(executables.claude) };
+  }
+  const mcpHttpPort = value.mcpHttpPort;
+  if (mcpHttpPort !== undefined && (!Number.isInteger(mcpHttpPort) || (mcpHttpPort as number) < 1024 || (mcpHttpPort as number) > 65535)) {
+    throw new Error('mcpHttpPort must be an integer from 1024 to 65535');
+  }
+  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, mcpHttpPort: mcpHttpPort as number | undefined };
 }

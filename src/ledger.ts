@@ -18,7 +18,7 @@ export class Ledger {
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, source TEXT NOT NULL,
         destination TEXT, expected_sha256 TEXT, status TEXT NOT NULL,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, result TEXT,
-        error TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+        error TEXT, engine TEXT, prompt TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
         attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS audit (
@@ -28,6 +28,9 @@ export class Ledger {
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       INSERT OR IGNORE INTO settings (key, value) VALUES ('halted', '0');
     `);
+    const columns = this.db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[];
+    if (!columns.some((column) => column.name === 'engine')) this.db.exec('ALTER TABLE jobs ADD COLUMN engine TEXT');
+    if (!columns.some((column) => column.name === 'prompt')) this.db.exec('ALTER TABLE jobs ADD COLUMN prompt TEXT');
   }
 
   close(): void { this.db.close(); }
@@ -39,18 +42,23 @@ export class Ledger {
 
   submit(input: JobInput): string {
     if (!input || typeof input !== 'object') throw new Error('Invalid job');
-    if (!['verify_file', 'copy_file'].includes(input.kind)) throw new Error('Unsupported job kind');
+    if (!['verify_file', 'copy_file', 'agent_task'].includes(input.kind)) throw new Error('Unsupported job kind');
     if (typeof input.source !== 'string' || input.source.length === 0) throw new Error('Source is required');
     if (input.kind === 'copy_file' && !input.destination) throw new Error('Copy requires destination');
     if (input.destination !== undefined && typeof input.destination !== 'string') throw new Error('Invalid destination');
     if (input.expectedSha256 !== undefined && typeof input.expectedSha256 !== 'string') throw new Error('Invalid SHA-256');
     if (input.expectedSha256 && !/^[a-fA-F0-9]{64}$/.test(input.expectedSha256)) throw new Error('Invalid SHA-256');
+    if (input.kind === 'agent_task' && (!['codex', 'claude'].includes(input.engine ?? '') ||
+        typeof input.prompt !== 'string' || input.prompt.trim().length === 0 || input.prompt.length > 100_000)) {
+      throw new Error('Agent task requires engine and prompt (up to 100000 characters)');
+    }
     const id = randomUUID();
     const at = now();
     this.db.prepare(`INSERT INTO jobs
-      (id, kind, source, destination, expected_sha256, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`).run(
-      id, input.kind, input.source, input.destination ?? null, input.expectedSha256?.toLowerCase() ?? null, at, at,
+      (id, kind, source, destination, expected_sha256, engine, prompt, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).run(
+      id, input.kind, input.source, input.destination ?? null, input.expectedSha256?.toLowerCase() ?? null,
+      input.engine ?? null, input.prompt ?? null, at, at,
     );
     this.audit(id, 'submitted', input.kind);
     return id;
@@ -70,6 +78,7 @@ export class Ledger {
     return {
       id: row.id as string, kind: row.kind as Job['kind'], source: row.source as string,
       destination: row.destination as string | undefined, expectedSha256: row.expected_sha256 as string | undefined,
+      engine: row.engine as Job['engine'], prompt: row.prompt as string | undefined,
       status: row.status as JobStatus, createdAt: row.created_at as string, updatedAt: row.updated_at as string,
       result: row.result as string | null, error: row.error as string | null,
       cancelRequested: Boolean(row.cancel_requested), attempts: row.attempts as number,

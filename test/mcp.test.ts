@@ -8,6 +8,7 @@ import { Ledger } from '../src/ledger.js';
 import { ExecutionPolicy } from '../src/policy.js';
 import { createNasMcpServer } from '../src/mcp-server.js';
 import { McpHub } from '../src/mcp-hub.js';
+import { startLocalMcpHttp } from '../src/mcp-http.js';
 import type { Config } from '../src/types.js';
 
 function cleanup(root: string): void {
@@ -47,6 +48,9 @@ test('MCP control plane submits, reads and cancels scoped jobs', async () => {
     const cancelled = await client.callTool({ name: 'cancel_task', arguments: { id } });
     assert.equal(JSON.parse((cancelled.content[0] as { text: string }).text).cancelled, true);
     assert.equal(ledger.get(id)?.status, 'cancelled');
+    ledger.submit({ kind: 'agent_task', source: root, engine: 'codex', prompt: 'private prompt' });
+    const listed = await client.callTool({ name: 'list_tasks', arguments: {} });
+    assert.equal(JSON.stringify(listed).includes('private prompt'), false);
   } finally {
     await client.close();
     await server.close();
@@ -76,4 +80,34 @@ test('MCP hub permits only configured advertised tools over stdio', async () => 
     const result = await hub.callTool('local-nas', 'get_status', { id: '00000000-0000-4000-8000-000000000001' }) as { content: { text: string }[] };
     assert.equal(result.content[0]?.text, 'null');
   } finally { cleanup(root); }
+});
+
+test('loopback MCP HTTP requires bearer token and serves a client', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'nas-mcp-http-test-'));
+  const input = join(root, 'input');
+  const output = join(root, 'output');
+  mkdirSync(input); mkdirSync(output);
+  const config: Config = { stateDir: join(root, 'state'), readRoots: [input], writeRoots: [output], pollMs: 50, mcpServers: [], mcpHttpPort: 0 };
+  const ledger = new Ledger(config.stateDir);
+  const server = await startLocalMcpHttp(config, ledger, new ExecutionPolicy(config));
+  const port = (server.address() as { port: number }).port;
+  const url = `http://127.0.0.1:${port}/mcp`;
+  const token = (await import('node:fs')).readFileSync(join(config.stateDir, 'mcp-local.token'), 'utf8');
+  try {
+    assert.equal((await fetch(url, { method: 'POST' })).status, 401);
+    assert.equal((await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, origin: 'https://untrusted.example' } })).status, 403);
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
+    const client = new Client({ name: 'http-test', version: '1.0.0' });
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
+      fetch: (target, init) => fetch(target, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), authorization: `Bearer ${token}` } }),
+    });
+    try {
+      await client.connect(transport);
+      assert.ok((await client.listTools()).tools.some((tool) => tool.name === 'get_status'));
+    } finally { await client.close(); }
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    ledger.close();
+    cleanup(root);
+  }
 });
