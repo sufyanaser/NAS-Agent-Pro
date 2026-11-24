@@ -276,6 +276,44 @@ test('web channel stops at a verification challenge, stays on the platform, and 
   } finally { await benches.close(); await new Promise<void>((done) => site.server.close(() => done())); fx.cleanup(); }
 });
 
+test('search and fetch, the two read-only tools, find notes, work items and conversations and stay per origin', async () => {
+  const fx = fixture();
+  const ledger = new Ledger(fx.config.stateDir);
+  const local = new ExecutionPolicy(fx.config);
+  const benches = createWorkbenches(fx.config, local, remotePolicy(fx.config));
+  const localServer = createNasMcpServer(ledger, local, { config: fx.config, workbench: benches.local });
+  const remoteServer = createNasMcpServer(ledger, remotePolicy(fx.config), { origin: 'remote', config: fx.config, workbench: benches.remote });
+  const client = new Client({ name: 'search-test', version: '1.0.0' });
+  const remoteClient = new Client({ name: 'search-remote-test', version: '1.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const [c, d] = InMemoryTransport.createLinkedPair();
+  try {
+    await localServer.connect(b); await client.connect(a);
+    await remoteServer.connect(d); await remoteClient.connect(c);
+    const work = benches.local.memory!.startWork({ title: 'Pricing launch', goal: 'Publish the pricing page' }) as { id: string };
+    benches.local.memory!.saveNote({ title: 'Pricing decision', body: 'We chose plan B after the review', workId: work.id });
+    const conversation = benches.local.bridge!.upsert({ platform: 'chatgpt', channel: 'web', externalId: SEED, url: PLATFORMS.chatgpt.conversationUrl(SEED), title: 'Pricing discussion' });
+    const call = async (target: Client, name: string, args: Record<string, unknown>) => text(await target.callTool({ name, arguments: args }) as { content: unknown });
+    const found = (await call(client, 'search', { query: 'pricing' })).results as { id: string; title: string; url: string }[];
+    assert.deepEqual(found.map((item) => item.id.split(':')[0]).sort(), ['conversation', 'note', 'work']);
+    assert.ok(found.every((item) => item.title && item.url), 'every result has the id, title and url the connector format needs');
+    assert.equal(found.find((item) => item.id.startsWith('conversation:'))!.url, PLATFORMS.chatgpt.conversationUrl(SEED));
+    const note = await call(client, 'fetch', { id: found.find((item) => item.id.startsWith('note:'))!.id });
+    assert.equal(note.text, 'We chose plan B after the review');
+    assert.equal((note.metadata as { type: string }).type, 'note');
+    const item = await call(client, 'fetch', { id: `work:${work.id}` });
+    assert.match(String(item.text), /Publish the pricing page/);
+    assert.match(String((await call(client, 'fetch', { id: `conversation:${conversation.id}` })).text), /no messages recorded/);
+    assert.equal((await client.callTool({ name: 'fetch', arguments: { id: 'note:00000000-0000-4000-8000-000000000009' } })).isError, true);
+    assert.equal((await client.callTool({ name: 'fetch', arguments: { id: 'file:C:/Windows/win.ini' } })).isError, true);
+    // The remote connection sees none of the PC's records, and both tools are read-only.
+    assert.deepEqual((await call(remoteClient, 'search', { query: 'pricing' })).results, []);
+    assert.equal((await remoteClient.callTool({ name: 'fetch', arguments: { id: `conversation:${conversation.id}` } })).isError, true);
+    const tools = (await client.listTools()).tools;
+    assert.ok(['search', 'fetch'].every((name) => tools.find((tool) => tool.name === name)?.annotations?.readOnlyHint === true));
+  } finally { await client.close(); await remoteClient.close(); await localServer.close(); await remoteServer.close(); await benches.close(); ledger.close(); fx.cleanup(); }
+});
+
 test('the bridge never reads cookies, storage or tokens from the browser', () => {
   for (const file of ['src/bridge.ts', 'src/bridge-web.ts']) {
     const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');

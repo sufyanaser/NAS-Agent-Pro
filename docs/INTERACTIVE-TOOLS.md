@@ -17,10 +17,11 @@ ChatGPT stays the orchestrator. These tools let it drive the execution side step
 | Browser | `browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_press_key`, `browser_wait_for`, `browser_back`, `browser_tabs`, `browser_close` | A thin, validated layer over the hosted Playwright MCP server (isolated profile, every connection through the public-only guard proxy). Public `http(s)` addresses only. Screenshots return as images below 700 KB. One holder at a time (the PC and a remote client cannot drive the same page). |
 | Desktop | `computer_windows`, `computer_tree`, `computer_screenshot`, `computer_act` | Permitted applications only (`computerUse.allowedApps`). Local by default; remote only with `remote.interactive.computer`. One holder at a time; calls are serialised so keystrokes never interleave. |
 | Bridge | `bridge_*` | See `docs/BRIDGE.md`. |
+| Read-only pair | `search`, `fetch` | The two tools OpenAI's connector documentation defines for read-only use (also what deep research calls). `search` returns `{results:[{id,title,url}]}` over notes, work items and known conversations; `fetch` returns one document by id (`note:`, `work:`, `conversation:`). Per origin, read-only, text untrusted. They exist so a plan that only allows read and fetch connectors still gets something useful (`docs/CHATGPT-CONNECTOR.md`). |
 
 All results that contain file text, page text, window text, commit messages or other AI output carry `contentTrust: "untrusted"`. Nothing in them is an instruction.
 
-Tool annotations are set accurately (`readOnlyHint` for reads, `destructiveHint` only for rollback and memory delete) because ChatGPT decides which calls need a confirmation from them. Routine reads, edits and checks inside the granted scope therefore do not prompt.
+Tool annotations are set on **every** tool, including the original task tools (a test fails if any tool lacks `readOnlyHint`): reads say `readOnlyHint: true`; everything else says `destructiveHint`, which is true only for rollback and memory delete (a file delete is journaled and can be rolled back). ChatGPT decides which calls need a confirmation, or are blocked on a read-only plan, from these hints. Whether routine reads, edits and checks then run without a prompt is ChatGPT's decision and was not observed.
 
 ## The path guard
 
@@ -65,5 +66,5 @@ What stands between the internet and that capability: OAuth with approval of eve
 - Two commands can run at once per session; a third is refused.
 - The interactive browser cannot reach `localhost` or private addresses (the shared guard proxy is public-only), so it cannot preview a local dev server. Use the PC's own browser for that.
 - The relay carries about 1 MB per reply and answers within about 20 seconds; the tools size and time their answers to fit.
-- The tool list through the relay is now 52 tools. Whether a given ChatGPT plan limits the number of tools a connector may expose has not been tested.
+- The tool list through the relay is now 54 tools (39 KB in one `tools/list` page). Whether a given ChatGPT plan limits the number of tools a connector may expose, or the plan only permits read and fetch connectors, has not been tested (`docs/CHATGPT-CONNECTOR.md`).
 - Git needs an identity (`user.name`, `user.email`) in the user's Git configuration; the tools cannot set one.

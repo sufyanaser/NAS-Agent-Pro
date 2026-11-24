@@ -87,12 +87,66 @@ Files in `relay/proposed/`: `oauth-store.ts`, `index.patch`, `e2e-node.mjs`, `AP
 - Effect: read-your-write from every location, exact grant listing and revocation, no one-write-per-second limit, no negative caching. It does not change the replay-revokes-grant rule or the global cutoff.
 - Smaller mitigation: none found. The library has no cacheTtl or storage option in 1.3.0; retrying a read at the same location returns the cached miss, so a retry wrapper would not help. Operational mitigations that cost nothing: do not run `verify-remote.mjs` or `remote-revoke` once ChatGPT is connected, or first change revocation to per-grant.
 - Checks run: `npm --prefix relay run typecheck` before: PASS; after (relay/src untouched, so unchanged): PASS. `relay/proposed/oauth-store.ts` type-checked separately with a temporary tsconfig (deleted afterwards): PASS. The patched `index.ts` plus `oauth-store.ts` type-checked in a scratch copy (deleted): PASS. `git apply --check relay/proposed/index.patch`: PASS. `node relay/proposed/e2e-node.mjs` (real library, in-memory SQLite stand-in for the Durable Object storage): 16 of 16 PASS, covering registration then immediate authorize, code exchange immediately after authorization, immediate refresh rotation, previous-token tolerance, exact grant listing, replay refusal and revocation.
-- NOT VERIFIED: behaviour inside the real Workers runtime (real `SqlStorage`, spreading the real `env`, the extra Durable Object hop latency); a `wrangler dev --local` smoke test was not run; no deployment.
+- First pass, NOT VERIFIED: behaviour inside the real Workers runtime. This was closed in the second pass, section 9.
 - Risks: every OAuth read and every `/mcp` token check now goes through one Durable Object (already a single point for the tunnel, adds a hop that is far for distant locations); records move out of KV, so connected clients must connect again once (today only probe junk exists); a bug in the adapter would break authorization, which is why the offline test and a local smoke test should precede deployment; KV data is left in place for rollback.
 
 ## 8. What the owner must approve
 
 - Deploying a Worker change (`npx wrangler deploy`) for the storage fix. Deployment is the owner's action; nothing was deployed here.
 - Whether to change revocation to per-grant (affects OAuth behaviour; not prepared).
-- Optional: run `remote-revoke` once to clear the 16 probe grants while no real client is connected.
+- Done on the owner's instruction (second pass): `remote-revoke` was run. It removed 16 records, a second run removed the 5 that the first listing had not shown (the listing lag again), and `remote-status` then reported 0 grants.
 - Next evidence that would settle the KV question: run the probe's authorize/complete from this PC and `/token` plus `/mcp` from a machine in another region (for example a cloud shell); this was not possible here.
+
+## 9. Second pass: review and runtime test of the prepared fix (2026-11-24, evening)
+
+### Review of `oauth-store.ts` and `index.patch`
+
+Read line by line against the library's actual calls (`get`, `put`, `delete`, `list` on `OAUTH_KV`; no `getWithMetadata`, checked by search of the installed 1.3.0 build). Findings:
+
+- **Correct as designed.** Expiry (`expirationTtl` and absolute `expiration`), metadata round trip, prefix listing with a last-key cursor and a one-row look-ahead for `list_complete`, text and JSON reads. Expired rows are filtered on read and removed on write, so no alarm is needed.
+- **Boundary.** The `/kv` route exists only inside the Durable Object and is reached only through the Worker's stub call with a fixed path; no public route forwards to it. The object is not publicly addressable.
+- **Concurrency.** Each operation is one synchronous SQL statement inside the object, so single operations are atomic and ordered. The library's own read-then-write sequences are still not atomic (two parallel `/token` calls for one code can both pass the "unused" check); the store does not make that worse and does not fix it.
+- **Load.** Every `/mcp` call now makes extra round trips to the one object that already carries the tunnel. Measured locally: `/mcp` p50 6 ms. From a distant location the extra hop is the object's round-trip time; the object is single-homed, as the tunnel already was.
+- **Not changed, by design:** replayed authorization codes revoke the grant; the global revocation cutoff.
+- No defects found that required changing `oauth-store.ts` or `index.patch`.
+
+### Runtime test in the real Workers runtime
+
+`relay/proposed/e2e-runtime.mjs` runs against a patched scratch copy of the Worker served by `wrangler dev --local` (wrangler 4.168, library 1.3.0), with a stand-in for the PC's WebSocket and a throwaway device token. The live relay is not involved. The scratch copy typechecks.
+
+| Check | Result |
+|---|---|
+| 10 complete OAuth flows, first `/mcp` call with no delay | PASS, 0 failures, `/mcp` p50 6 ms |
+| 20 parallel `/mcp` calls on one token | PASS, all 200 |
+| Refresh rotation, new access token accepted at once | PASS |
+| Grant count exact immediately after creation | PASS (baseline-relative) |
+| Replayed authorization code refused; the library then revokes that grant and its tokens stop at once | PASS |
+| Revoking one grant through the token endpoint: access token refused with no delay | PASS |
+| Global revoke: exact count removed, none left, every earlier token refused at once | PASS |
+| PC offline: a valid token gets 503, not a token error | PASS |
+| **Restart persistence:** a token issued, then the whole Worker process tree stopped and started again on the same state, the token still recognised | PASS (HTTP 200, different process) |
+| The same suite after the restart | PASS, 11 of 11 |
+| Control: the identical suite on the **unpatched** Worker (local KV) | PASS, 11 of 11 |
+
+What this shows: the patched Worker runs in workerd (the spread of `env` works, the Durable Object SQL store works, it persists across a restart), and it behaves the same as the unpatched one for every flow. What it cannot show: the consistency benefit itself. Local KV emulation is strongly consistent, so the unpatched control also passes; the benefit exists only against real cross-location KV, where it comes from the design (one serialised object) and from the measured listing lag on the live relay (0 of 2 and 19 of 20 records seen right after creation). So the claim is "equivalent behaviour, persistent, and strongly consistent by construction", not "a measured improvement on the live site".
+
+### Deployment runbook (owner)
+
+```powershell
+cd "G:\PROJECTS\NAS Agent Pro\relay"
+copy proposed\oauth-store.ts src\oauth-store.ts
+git apply proposed\index.patch
+npm run typecheck
+node proposed\e2e-node.mjs                  # offline, 16 checks
+npx wrangler deploy
+cd ..
+node scripts\verify-remote.mjs data\config.json
+node scripts\verify-workflow.mjs data\config.json
+node scripts\verify-chatgpt-readiness.mjs data\config.json
+```
+
+Expected effects: existing OAuth records in KV stop being visible, so every connected client connects once more (nothing real is connected now). The `PUBLIC_ORIGIN` constant must stay as the deployed origin. Rollback: `git apply -R proposed\index.patch`, delete `src\oauth-store.ts`, `npx wrangler deploy`; records written to the object meanwhile are not visible to the old code. The KV binding can stay in `wrangler.jsonc`.
+
+### State after this pass
+
+Live grants: 0 (`remote-status`). Nothing deployed, `relay/src` unchanged. The earlier 1-in-7 failure is still unexplained; no OAuth failure has occurred in the 34 probe runs, the readiness check or the workflow runs since. A real ChatGPT connection remains the only test of the cross-location suspicion.

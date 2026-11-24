@@ -2,6 +2,22 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 (late evening) — Claude — OAuth grants cleared, OAuth fix reviewed and runtime-tested, ChatGPT connector readiness, navigation and hand-off verified, merge into develop
+
+- Tool/author: Claude.
+- Branch: `feature/interactive-sessions` from `ec5b279`, then merged into `develop` locally (no push, no remote).
+- Instructions (owner): revoke all 16 experimental OAuth grants; review and test the proposed OAuth fix before deployment; complete ChatGPT MCP integration readiness; verify sessions, navigation and hand-off; preserve authorised read/write and command permissions; validate everything before merging; update documentation; no new engines or unnecessary dependencies; do not push.
+- Grants: `remote-revoke` removed 16 records; the listing lag hid 5 more, a second run removed them; `remote-status` reports 0. All tokens were already invalid through the Durable Object cutoff.
+- OAuth fix: reviewed (no defects found; the store's boundary, expiry, cursor and atomicity read correct against the library's four calls) and run in workerd via `wrangler dev --local` in a scratch copy: 11 of 11, the env spread and the Durable Object SQL store work, a token survives a full Worker restart, and the unpatched Worker passes the same 11. New `relay/proposed/e2e-runtime.mjs`; runbook and results in `docs/OAUTH-INVESTIGATION.md` section 9. Not deployed. A first restart test was invalid (workerd had not stopped and several `wrangler dev` instances shared the port) and was redone with explicit process control; a baseline assumption in the test (empty store) was corrected.
+- Readiness: read OpenAI's authentication page and custom-MCP help article. Checked the live relay against them (`scripts/verify-chatgpt-readiness.mjs`, 29 of 29). It found two real issues, now fixed: the nine original task tools had no MCP annotations (ChatGPT decides confirmations and read-only-plan blocking from them), and one tool description was a stub. Added annotations to every tool through one hint table in `src/mcp-server.ts` plus a test that fails if any tool lacks `readOnlyHint`; added the read-only `search` and `fetch` pair (`src/mcp-search.ts`, `MemoryService.searchWork`) because OpenAI's article says Pro plans get read and fetch connectors; corrected a `get_capabilities` note that still said remote clients have no command execution. New `docs/CHATGPT-CONNECTOR.md`.
+- Hand-off and navigation, live through the relay (`verify-workflow.mjs` extended, 55 of 55): register by address, search by project and title, recorded messages, queued extraction, `search`/`fetch`, and a context transfer into a new Claude conversation that answered from it.
+- Also: `verify-chatgpt-readiness.mjs` and the runtime test lint clean (`WebSocket` added to the `.mjs` globals); `.gitignore`, config and permissions unchanged (checked field by field against the earlier backup).
+- Checks: typecheck PASS, lint PASS, build PASS, **50 of 50 tests**, relay typecheck PASS; live `verify-workflow` 55 of 55, `verify-chatgpt-readiness` 29 of 29, `verify-remote` 25 of 25, `verify-interactive-local` 8 of 8, `verify-local` 22 PASS and 1 FAIL (optional `bonsai-local` not running; unchanged).
+- NOT VERIFIED: a real ChatGPT conversation (plan limits, image rendering, confirmation behaviour); the bridge web channel on the real sites; the storage fix's benefit against real cross-location KV; reboot recovery.
+- Outside the repository: relay grants revoked (21 records); scratch copies of the Worker under the session scratch folder (not in the repo); two further real Claude CLI calls per live workflow run.
+- Blockers: all remaining items need the owner (deploy the Worker fix, add the connector in ChatGPT, sign in for the web channel, reboot).
+- Commit: this change set, then the merge into `develop`; local only.
+
 ## 2026-11-24 (evening) — Claude — project folder merge, interactive sessions, path guard, memory, Git, interactive browser and desktop, cross-chat bridge, OAuth investigation
 
 - Tool/author: Claude (with one background agent for the OAuth investigation).

@@ -188,6 +188,32 @@ try {
       check('the conversation is in the registry with its task context', registry.conversations?.length === 1 && registry.conversations[0].workId === work.id && registry.conversations[0].channel === 'claude-code');
       const after = (await call('work_resume', { id: work.id })).value;
       check('the work item lists the bridged conversation and its completed hand-off', after.conversations.length === 1 && after.handoffs[0]?.status === 'completed');
+
+      // ---- navigation: register, search, read, extract, and the read-only search and fetch pair ------------------------
+      const claudeSession = answer.result.conversation.externalId;
+      await call('bridge_register', { sessionId: claudeSession, workspace: project, title: `E2E review thread ${stamp}`, project: `e2e-${stamp}`, workId: work.id });
+      const webId = '5d8e2f10-7a31-4c6b-9e5d-2b1c3a4d5e6f';
+      const registered = await call('bridge_register', { url: `https://chatgpt.com/c/${webId}?model=x`, title: `Pricing chat ${stamp}`, project: `e2e-${stamp}`, workId: work.id });
+      check('an existing ChatGPT conversation is registered by its address and normalised', !registered.isError && registered.value.url === `https://chatgpt.com/c/${webId}` && registered.value.channel === 'web', registered.value.error ?? registered.value.url);
+      const badUrl = await call('bridge_register', { url: 'https://evil.example/c/5d8e2f10-7a31-4c6b-9e5d-2b1c3a4d5e6f' });
+      check('an address outside chatgpt.com and claude.ai is refused', badUrl.isError === true, badUrl.value?.error ?? '');
+      const byProject = (await call('bridge_conversations', { project: `e2e-${stamp}` })).value;
+      const byTitle = (await call('bridge_conversations', { query: 'Pricing chat' })).value;
+      check('the registry finds conversations by project and by title across both channels', byProject.conversations.length === 2 && byTitle.conversations.some((item) => item.platform === 'chatgpt'), `${byProject.conversations.length} in the project`);
+      const recorded = (await call('bridge_messages', { conversationId: answer.result.conversation.id })).value;
+      check('the recorded messages of the Claude conversation are readable', recorded.messages.length === 4 && recorded.contentTrust === 'untrusted', `${recorded.messages.length} messages`);
+      const extractJob = await call('bridge_extract', { conversationId: answer.result.conversation.id, lastMessages: 4 });
+      const extracted = await pollJob(extractJob.value.jobId);
+      check('queued extraction of a conversation returns its messages through get_result', extracted.status === 'succeeded' && extracted.result?.messages?.length === 4, extracted.error ?? '');
+      const seen = (await call('search', { query: `E2E review thread ${stamp}` })).value;
+      const hit = seen.results?.find((item) => item.id.startsWith('conversation:'));
+      const fetched = hit ? (await call('fetch', { id: hit.id })).value : null;
+      check('search finds the conversation and fetch returns its text (the read-only connector pair)', Boolean(hit) && /BRIDGE-OK/.test(fetched?.text ?? ''), hit ? `${seen.results.length} result(s)` : JSON.stringify(seen).slice(0, 120));
+
+      // ---- context transfer: a NEW Claude conversation answers from context moved out of the first one -------------------
+      const transfer = await call('bridge_handoff', { to: { platform: 'claude', channel: 'claude-code' }, instruction: 'In the transferred context, what single word did the earlier assistant reply with? Answer with that word only.', transferFrom: { conversationId: answer.result.conversation.id, lastMessages: 4 }, workspace: project, workId: work.id });
+      const transferred = await pollJob(transfer.value.jobId);
+      check('context transfer: a new conversation answers from the transferred context, without copy and paste', transferred.status === 'succeeded' && /BRIDGE-OK/.test(transferred.result?.response?.text ?? '') && transferred.result.conversation.id !== answer.result.conversation.id, transferred.error ?? transferred.result?.response?.text);
     }
     const webAttempt = await call('bridge_send', { platform: 'chatgpt', channel: 'web', message: 'hello' });
     const webJob = webAttempt.isError ? webAttempt : await pollJob(webAttempt.value.jobId, 60_000);

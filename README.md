@@ -2,7 +2,7 @@
 
 Local Windows oriented Node.js/TypeScript execution platform for ChatGPT. The daemon stores jobs in SQLite and executes bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), `browser_task` (declared headless browser steps), `command_task` (one configured program), `code_task` (native coding harness), `git_task` (one fixed Git operation), `computer_task` (permitted desktop windows) and `bridge_task` (conversation bridge). On top of the queue, ChatGPT can work interactively: sessions with journaled file tools, patching, named commands, verification, checkpoints and rollback, Git, task memory, a guarded browser and a cross-chat bridge. It has no unrestricted shell and no elevated privilege. Project folder: `G:\PROJECTS\NAS Agent Pro` (the experiments live in `lab\`, the remote clients' workspace in `remote\`; both are ignored by Git).
 
-See `docs/INTERACTIVE-TOOLS.md` (the tools, the path guard, the remote switches and one decision for the owner), `docs/BRIDGE.md` (the conversation bridge and the platforms' limits) and `docs/OAUTH-INVESTIGATION.md` (the intermittent OAuth failure).
+See `docs/CHATGPT-CONNECTOR.md` (connecting ChatGPT: what it requires, the owner's steps, a first test conversation, troubleshooting), `docs/INTERACTIVE-TOOLS.md` (the tools, the path guard, the remote switches and one decision for the owner), `docs/BRIDGE.md` (the conversation bridge and the platforms' limits) and `docs/OAUTH-INVESTIGATION.md` (the intermittent OAuth failure, the reviewed and runtime-tested fix, and its deployment runbook). `node scripts/verify-chatgpt-readiness.mjs data\config.json` checks the live relay the way ChatGPT's client behaves.
 
 ## Setup
 

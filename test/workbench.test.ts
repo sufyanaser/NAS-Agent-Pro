@@ -12,6 +12,7 @@ import { applyHunks, parsePatch } from '../src/patch.js';
 import { createWorkbenches } from '../src/workbench.js';
 import { Ledger } from '../src/ledger.js';
 import { createNasMcpServer } from '../src/mcp-server.js';
+import { McpHub } from '../src/mcp-hub.js';
 import { looksLikeSecret } from '../src/memory.js';
 import type { CommandSpec, Config } from '../src/types.js';
 
@@ -348,6 +349,30 @@ test('task memory keeps notes and work items per origin and refuses credentials'
     assert.equal(other.origin, 'local');
     assert.equal(memory.deleteNote((memory.searchNotes({ query: 'something else' })[0] as { id: string }).id), true);
   } finally { await benches.close(); fx.cleanup(); }
+});
+
+test('every tool a connection offers states whether it only reads, so the client can decide what needs confirmation', async () => {
+  const fx = fixture({ gitExecutable: GIT, bridge: { enabled: true, claudeCode: true, web: { platforms: [], headless: true, minActionDelayMs: 500, responseTimeoutMs: 10_000 } } });
+  const ledger = new Ledger(fx.config.stateDir);
+  const policy = new ExecutionPolicy(fx.config);
+  const hub = new McpHub([{ name: 'playwright', transport: 'stdio', command: process.execPath, args: [], allowedTools: [], envAllowlist: [] }]);
+  const benches = createWorkbenches(fx.config, policy, undefined, undefined, hub);
+  const server = createNasMcpServer(ledger, policy, { config: fx.config, workbench: benches.local, hub });
+  const client = new Client({ name: 'hints-test', version: '1.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(b); await client.connect(a);
+    const tools = (await client.listTools()).tools;
+    assert.ok(tools.length > 40, `${tools.length} tools offered`);
+    const unannotated = tools.filter((tool) => typeof tool.annotations?.readOnlyHint !== 'boolean').map((tool) => tool.name);
+    assert.deepEqual(unannotated, [], 'every tool carries readOnlyHint');
+    const reads = new Set(tools.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.name));
+    for (const name of ['get_status', 'get_result', 'list_tasks', 'get_capabilities', 'fs_read', 'fs_list', 'fs_search', 'run_status', 'memory_search', 'work_resume', 'search', 'fetch', 'bridge_status', 'bridge_conversations', 'browser_snapshot']) assert.ok(reads.has(name), `${name} is read-only`);
+    for (const name of ['submit_task', 'fs_write', 'fs_edit', 'run_command', 'git', 'rollback', 'bridge_send', 'browser_click', 'cancel_task']) assert.ok(!reads.has(name), `${name} is not read-only`);
+    assert.equal(tools.find((tool) => tool.name === 'rollback')!.annotations?.destructiveHint, true);
+    assert.equal(tools.find((tool) => tool.name === 'fs_delete')!.annotations?.destructiveHint, false, 'a journaled delete can be rolled back');
+    for (const tool of tools) assert.ok((tool.description ?? '').length >= 20, `${tool.name} has a real description`);
+  } finally { await client.close(); await server.close(); await benches.close(); ledger.close(); await hub.close(); fx.cleanup(); }
 });
 
 test('MCP tools: step-by-step session work through a connected client, with hints, and nothing for a connection without the switch', async () => {

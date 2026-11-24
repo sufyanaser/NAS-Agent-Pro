@@ -6,6 +6,7 @@ Files:
 - `oauth-store.ts` - `OAuthStore` (runs in the existing `DeviceTunnel` Durable Object over its SQLite storage) and `DurableKv` (handed to the library as `env.OAUTH_KV`).
 - `index.patch` - the four edits to `relay/src/index.ts` (import, `durableKv` helper, constructor and `/kv` route in `DeviceTunnel`, wrapped default export). Checked with `git apply --check`; type-checked after applying to a scratch copy.
 - `e2e-node.mjs` - offline test of the adapter under the real `@cloudflare/workers-oauth-provider`.
+- `e2e-runtime.mjs` - test of the patched Worker inside workerd through `wrangler dev --local`: `node relay/proposed/e2e-runtime.mjs <origin> <device-token> [runs]` (11 checks; `--save`/`--check <file>` test persistence across a restart). Results are in `docs/OAUTH-INVESTIGATION.md` section 9.
 
 No change to `wrangler.jsonc` is needed: the `v1` migration already declares `DeviceTunnel` as a SQLite class, and the KV binding can stay (it is simply no longer used by the library; remove it later).
 

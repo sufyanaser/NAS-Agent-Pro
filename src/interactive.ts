@@ -99,7 +99,7 @@ export class BrowserFacade {
       description: 'Wait for text to appear or disappear, or for a number of seconds (at most 30).',
       inputSchema: z.object({ text: z.string().max(300).optional(), textGone: z.string().max(300).optional(), time: z.number().min(0).max(30).optional() }), annotations: READ,
     }, (args) => wrap(() => this.call(origin, 'browser_wait_for', args, 'wait')));
-    server.registerTool('browser_back', { description: 'Go back one page.', inputSchema: z.object({}), annotations: ACT }, () => wrap(() => this.call(origin, 'browser_navigate_back', {}, 'back')));
+    server.registerTool('browser_back', { description: 'Go back one page in the interactive browser history, like the back button.', inputSchema: z.object({}), annotations: ACT }, () => wrap(() => this.call(origin, 'browser_navigate_back', {}, 'back')));
     server.registerTool('browser_tabs', {
       description: 'List, open (public url only), select or close tabs.',
       inputSchema: z.object({ action: z.enum(['list', 'new', 'select', 'close']), index: z.number().int().min(0).max(50).optional(), url: z.url().optional() }), annotations: ACT,

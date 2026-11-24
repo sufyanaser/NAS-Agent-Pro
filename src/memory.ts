@@ -93,6 +93,14 @@ export class MemoryService {
     return { id, status: patch.status ?? item.status };
   }
 
+  /** Work items whose title, goal or summary contains the text. */
+  searchWork(query: string, limit = 20): Record<string, unknown>[] {
+    const like = `%${query.replace(/[\\%_]/g, '\\$&')}%`;
+    const rows = this.db.prepare("SELECT * FROM work_items WHERE origin = ? AND (title LIKE ? ESCAPE '\\' OR goal LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\') ORDER BY updated_at DESC LIMIT ?")
+      .all(this.origin, like, like, like, Math.min(limit, 50)) as Row[];
+    return rows.map((row) => ({ id: row.id, title: row.title, status: row.status, goal: row.goal, summary: row.summary, workspace: row.workspace, updatedAt: row.updated_at }));
+  }
+
   listWork(status?: string): Record<string, unknown>[] {
     const rows = (status
       ? this.db.prepare('SELECT * FROM work_items WHERE origin = ? AND status = ? ORDER BY updated_at DESC LIMIT 50').all(this.origin, status)

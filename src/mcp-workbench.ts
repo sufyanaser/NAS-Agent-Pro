@@ -3,6 +3,7 @@ import * as z from 'zod/v4';
 import type { Workbench } from './workbench.js';
 import type { Ledger } from './ledger.js';
 import { GitOpSchema, runGit } from './git.js';
+import { registerSearchTools } from './mcp-search.js';
 
 export const response = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 export const failure = (error: unknown) => ({ ...response({ error: error instanceof Error ? error.message : String(error) }), isError: true });
@@ -121,6 +122,7 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
     }
   }
 
+  registerSearchTools(server, bench);
   bench.browser?.register(server, bench.origin);
   bench.computer?.register(server, bench.origin);
   bench.bridge?.register(server, ledger);
