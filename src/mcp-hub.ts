@@ -82,6 +82,12 @@ export class McpHub {
     });
   }
 
+  /** The names of every tool the server advertises, permitted or not, for the health check (`src/hub-health.ts`). Calls still reach only the permitted ones. */
+  async advertisedTools(name: string): Promise<string[]> {
+    if (!this.servers.has(name)) throw new Error('Unknown MCP server');
+    return this.use(name, async (client) => (await client.listTools(undefined, { timeout: 10_000 })).tools.map((tool) => tool.name));
+  }
+
   async callTool(name: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
     const config = this.servers.get(name);
     if (!config || !config.allowedTools.includes(tool)) throw new Error('MCP tool is not permitted');
