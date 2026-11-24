@@ -8,3 +8,4 @@ data/
 *.tmp
 .wrangler/
 .dev.vars
+.playwright-mcp/

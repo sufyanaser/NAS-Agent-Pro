@@ -113,3 +113,15 @@ Record each coherent development or modification task here. Use the date in Asia
 - Checks: typecheck PASS; lint PASS; build PASS; four tests PASS; local daemon smoke test PASS in the original checkout.
 - Commit: `02d33d9` (local only).
 - Remaining: no automatic Windows startup or later phase integrations; moved checkout not yet independently rechecked at this entry.
+
+## 2026-11-24 (night) — Claude — direction change, computer-use fix, optional local model
+
+- Branch: `develop`.
+- Direction (owner): ChatGPT is the primary intelligence and orchestration engine; NAS Agent Pro is its execution platform. No further models or engines; Qwen/Ollama, Goose, OpenHands and ACP cancelled; Claude, Codex, OpenCode frozen; UFO and Cua as computer control only. Recorded in `AGENTS.md`, `docs/ROADMAP.md`, `PROJECT_STATUS.md`, `README.md`.
+- Computer use: reading typed text back had failed. Cause found: the ALT tap used to gain the foreground left the window in menu mode, so following keys went to the menu and shortcuts lost their modifier. `scripts/computer-use.ps1` now sends an unassigned key and only when needed. New step `close_window` (WindowPattern.Close). `scripts/verify-local.mjs` uses only a window that appears after its own launch, checks Ctrl+A and Delete, and closes its window.
+- Local model: OpenClaw's installed llama-server (PrismML `prism-b10772`) and `Ternary-Bonsai-2-27B-PTQ1_0.gguf` found and reused without a download or a copy and without changing OpenClaw. OpenClaw's own endpoint is OpenAI-compatible but has a changing port, a DPAPI-protected key and an 8192 context, so a separate instance is started by `scripts/start-local-model.ps1` on 127.0.0.1:4397 with context 32768. Registered in the private config as optional provider `bonsai-local`. New `scripts/verify-model.mjs`.
+- Relay: `scripts/verify-remote.mjs` prints the text of an error that stops a run. No Worker change, no deployment.
+- Checks: typecheck PASS, lint PASS, build PASS, tests 31 of 31 PASS, relay typecheck PASS. `verify-local` 16 PASS, 0 FAIL. `code_task` with the real model through the daemon PASS. Model measurements in `README.md`. Live relay: 14 consecutive runs, each 25 of 25 PASS.
+- Not done: session tools for ChatGPT, Git job kind, task memory, UFO/Cua runs, chained task, reboot check, real ChatGPT conversation. The intermittent relay failure was not reproduced and is not explained. The hub's Desktop Commander is not bound by `src/policy.ts` (found, not fixed).
+- The local model server was stopped after the measurements. Nothing pushed.
+

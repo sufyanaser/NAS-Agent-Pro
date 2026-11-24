@@ -19,6 +19,8 @@ const origin = config.remote.relayUrl;
 const cli = (...args) => execFileSync(process.execPath, ['dist/src/cli.js', ...args, '--config', configPath], { encoding: 'utf8' }).trim();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const results = [];
+// A step that throws used to end the run without saying where; the text is now part of the output.
+process.on('uncaughtException', (error) => { console.log(`FAIL  run stopped by an error after ${results.length} checks (last: ${results.at(-1)?.name ?? 'none'})  (${String(error?.stack ?? error).slice(0, 600)})`); process.exit(1); });
 const check = (name, pass, detail = '') => { results.push({ name, result: pass ? 'PASS' : 'FAIL', detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`); };
 const poll = async (read, done, timeoutMs) => {
   const deadline = Date.now() + timeoutMs;

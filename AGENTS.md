@@ -16,9 +16,21 @@ This repository at `G:\PROJECTS\nas-agent` is the single source of truth for Cod
 3. Run relevant typecheck, lint, build, and tests (`npm run typecheck`, `npm run lint`, `npm test`; for `relay/` changes also `npm --prefix relay run typecheck`; for control-plane changes `node scripts/verify-remote.mjs data\\config.json`). Do not commit or push when required checks fail. Never push or deploy unless the user authorizes that action.
 4. Leave a clean handoff: report changed files, checks, commit or uncommitted status, and blockers. Commit the status and log with the implementation when committing.
 
+## Direction (owner, 2026-11-24 — binding)
+
+ChatGPT is the primary intelligence and orchestration engine. NAS Agent Pro is its professional local execution platform: it carries out, verifies and records work on this PC; it does not try to be a second brain.
+
+- Do not install or integrate additional AI models or agent engines. The planned Qwen/Ollama model download and the Goose and OpenHands integrations are cancelled. Do not add an ACP client or server for them.
+- Claude, Codex and OpenCode integrations stay as they are. Do not expand them.
+- First priority: direct control from ordinary ChatGPT conversations and ChatGPT Desktop through the remote MCP relay.
+- Keep developing the execution side: native execution harness, MCP hub, computer use, browser automation, filesystem, terminal, Git, task management, memory, recovery and verification.
+- UFO and Cua are evaluated only as computer-control technology behind the `ComputerDriver` interface, never as intelligence engines.
+- One local model is registered as an optional provider: the model OpenClaw already downloaded, served by OpenClaw's own llama-server binary through `scripts/start-local-model.ps1` (see `README.md`). It is a fallback for `code_task` when the owner asks for it by name. It is never the default orchestrator and nothing starts it automatically. Do not change OpenClaw's files or configuration.
+- Autonomous execution inside authorised workspaces, without repeated approval for routine operations. The security boundaries below still hold.
+
 ## Architecture (approved)
 
-NAS Agent Pro is the owner's personal agent for his own Windows PC. A chat client such as ChatGPT is a remote control that submits tasks and reads results; the local daemon decides what is permitted and does the work.
+NAS Agent Pro is the owner's personal agent for his own Windows PC. ChatGPT plans and decides what to ask for; the local daemon decides what is permitted, does the work and reports verified results.
 
 - **Core daemon** (`src/daemon.ts`, `src/ledger.ts`): one long-running Node.js 24 / TypeScript process started by the Windows scheduled task `NASAgentPro-Daemon`. SQLite ledger with jobs, audit events and a halt switch. Jobs survive restarts; an interrupted job returns to the queue until `maxAttempts`.
 - **Policy** (`src/policy.ts`): every path is resolved and checked against configured roots. The state directory and the config file are never readable or writable by a job. Remote-origin jobs use the narrower `remote.readRoots` / `remote.writeRoots`.
@@ -26,8 +38,8 @@ NAS Agent Pro is the owner's personal agent for his own Windows PC. A chat clien
 - **Control planes**: CLI (`src/cli.ts`); MCP over stdio and bearer-protected loopback HTTP (`src/mcp-server.ts`, `src/mcp-http.ts`); remote MCP through the Cloudflare Worker in `relay/`, which the daemon reaches over one outbound WebSocket (`src/relay-client.ts`). The Worker handles OAuth and forwards requests; it holds no files and runs no tasks.
 - **MCP hub** (`src/mcp-hub.ts`): host that keeps connections to explicitly configured MCP servers, client for their named tools, and server that re-exposes them as `hub_*` tools on local connections only. Desktop Commander and Playwright MCP plug in here when the owner lists them.
 - **Events** (`src/events.ts`): typed feed for the future desktop UI and computer-use adapters, served as server-sent events on loopback `GET /events` with its own read-only token (`data/ui-events.token`). The daemon never depends on a listener.
-- **Models** (`src/model.ts`): ordered list of OpenAI-compatible endpoints, local or cloud, with discovery, per-task selection and fallback.
-- **Engines** (`src/agent-adapters.ts`): built-in read-only Codex and Claude, plus any program listed in `engines`; detection of installed engines, `auto` routing in `engineOrder` with fallback.
+- **Models** (`src/model.ts`): optional. Ordered list of OpenAI-compatible endpoints with discovery, per-task selection and fallback, used only by `code_task`. The live config lists one optional local provider (`bonsai-local`); no further providers are planned.
+- **Engines** (`src/agent-adapters.ts`): built-in read-only Codex and Claude, plus OpenCode through the generic `engines` adapter; detection of installed engines, `auto` routing in `engineOrder` with fallback. Frozen: no new engines.
 - **Computer use** (`src/computer-use.ts`, `scripts/computer-use.ps1`): `computer_task` with declared steps on permitted applications through one driver interface. Local only, off by default.
 
 ## Security boundaries (do not weaken without the owner's explicit instruction)
@@ -43,7 +55,7 @@ NAS Agent Pro is the owner's personal agent for his own Windows PC. A chat clien
 
 ## Not built yet
 
-A vision model in the computer-use loop, UFO and Cua drivers behind the driver interface, ACP client and server, tested engine entries for Goose, OpenHands and Cline (the generic `engines` adapter exists), skills and long-term memory, multi-agent orchestration, the loopback event transport, the desktop UI, and a Git remote. Decisions per open-source project are in `docs/OSS-AUDIT.md`. Treat these as separate, explicitly approved tasks. Planned order, the open-source evolution brief, the desktop UI and the Mini & Pets requirements are in `docs/ROADMAP.md`. The Nasai assets at `H:\Projects\NASai\assets` are the single source of truth for product identity: copy them unmodified, never redraw or regenerate the character.
+Session tools that let ChatGPT drive the execution harness step by step (read, search, edit, check, checkpoint, Git) instead of submitting whole tasks; a Git job kind; task memory across conversations; UFO and Cua drivers behind the driver interface; screen analysis for computer use (ChatGPT reads the screenshots; no local vision model is planned); the desktop UI; a Git remote. Cancelled by the owner on 2026-11-24: extra models, Goose, OpenHands, ACP, further engines. Decisions per open-source project are in `docs/OSS-AUDIT.md`, read together with the direction above. Treat these as separate, explicitly approved tasks. Planned order, the open-source evolution brief, the desktop UI and the Mini & Pets requirements are in `docs/ROADMAP.md`. The Nasai assets at `H:\Projects\NASai\assets` are the single source of truth for product identity: copy them unmodified, never redraw or regenerate the character.
 
 ## UI work
 

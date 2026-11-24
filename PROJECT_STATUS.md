@@ -3,9 +3,13 @@
 Updated: 2026-11-24 (Asia/Baghdad)
 Canonical path: `G:\PROJECTS\nas-agent`
 Branch: `develop`
-Latest implementation commit before this task: `e88a4e5` — Add model providers, external engines, event transport and hosted MCP servers
+Latest implementation commit before this task: `f2e9e50` — Add engine containment and routing and a computer-use adapter
 Remote: no Git remote configured; nothing pushed.
 Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker `nas-agent-relay`, deployed 2026-11-24).
+
+## Direction (owner, 2026-11-24)
+
+ChatGPT is the primary intelligence and orchestration engine; NAS Agent Pro is its local execution platform. No further models or agent engines. The Qwen/Ollama download, Goose, OpenHands and ACP are cancelled. Claude, Codex and OpenCode stay as they are. UFO and Cua are computer-control candidates only. Details: `AGENTS.md` (Direction) and `docs/ROADMAP.md`.
 
 ## Implemented
 
@@ -17,11 +21,11 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 - MCP hub as host (persistent connections, one reconnect), client (allow-listed tools) and server (`hub_*` tools on local connections only).
 - Event feed (`src/events.ts`, version 1) served as authenticated server-sent events on loopback `/events` with a separate read-only token; emits daemon, task, halt and relay events.
 - Model providers: ordered `models` list, discovery (`models` command), per-task selection, fallback with a one-minute cooldown.
-- External engines: generic `engines` adapter for `agent_task` (OpenCode, Goose, OpenHands, Cline shape); write engines are local only.
+- External engines: generic `engines` adapter for `agent_task`; OpenCode is the only entry and no others are planned; write engines are local only.
 - Shared guard proxy on `guardProxyPort` for hosted browser servers.
 - Engine containment files, detection of installed engines (`engines` command), `auto` routing in `engineOrder` with fallback; remote tasks never reach a write engine.
-- Computer use: `computer_task` with declared steps through one driver interface; native Windows driver (UI Automation, capture, input); permitted applications only; local only.
-- Live private config: hub hosts Desktop Commander (file tools only) and Playwright MCP (behind the guard proxy); commands `npm-typecheck`, `npm-lint`, `npm-test`; engine `opencode` with shell denied; `engineOrder` opencode, codex, claude; computer use enabled for `notepad.exe` only. No model endpoint is configured.
+- Computer use: `computer_task` with declared steps through one driver interface; native Windows driver (UI Automation, capture, input, polite window close); permitted applications only; local only.
+- Live private config: hub hosts Desktop Commander (file tools only) and Playwright MCP (behind the guard proxy); commands `npm-typecheck`, `npm-lint`, `npm-test`; engine `opencode` with shell denied; `engineOrder` opencode, codex, claude; computer use enabled for `notepad.exe` only; one optional model provider `bonsai-local` (loopback port 4397), running only when the owner starts it with `scripts/start-local-model.ps1`.
 - Revocation: a cutoff time stored in the relay's Durable Object invalidates every earlier token immediately; grant records in KV are then removed.
 - Browser network guard: start URL and every page request are refused when they target loopback, private, link-local or internal hosts, or a name resolving to one. Every browser connection goes through a per-task loopback proxy that resolves once and connects to the checked address, with the browser's own resolver, QUIC and non-proxied WebRTC UDP disabled, which closes DNS rebinding. Remote-origin tasks are always guarded. Results are labelled untrusted.
 - MCP control plane: `get_capabilities`, `submit_task`, `submit_browser_task`, `submit_agent_task`, `submit_code_task`, `submit_command_task`, `get_status`, `get_result`, `list_tasks`, `cancel_task`, plus `hub_*` when servers are configured. Available over stdio and bearer-protected loopback HTTP. The remote relay gets the task tools only: no command tool, no hub, and `submit_code_task` only if `remote.allowedKinds` lists it (it does not in the live config).
@@ -32,19 +36,24 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 ## Verification evidence (2026-11-24, latest run)
 
 - `npm run typecheck`: PASS. `npm run lint`: PASS. `npm run build`: PASS. Tests: 31 of 31 PASS. `npm --prefix relay run typecheck`: PASS.
-- `node scripts/verify-local.mjs data\config.json --engine opencode`: hub with Desktop Commander PASS (3 checks); Playwright MCP behind the guard proxy PASS (3 checks); event feed PASS (2 checks); OpenCode with a real model through the daemon queue: file edit PASS, shell stayed closed PASS.
-- Computer use on a Notepad window opened by the check: control tree PASS, click and screenshot PASS, outside click refused PASS, other application refused PASS, typed text read back FAIL.
+- `node scripts/verify-local.mjs data\config.json`: 16 PASS, 0 FAIL, 0 SKIPPED — model endpoint, hub with Desktop Commander (3), Playwright MCP behind the guard proxy (3), event feed (2), computer use on a Notepad window opened by the check (7): control tree, typed text read back, click and screenshot, outside click refused, other application refused, Ctrl+A and Delete, window closed on request. A Notepad window of the owner's was open during the run and was not touched.
+- Computer-use fault found and fixed: the driver tapped ALT to obtain the foreground, which put the window into menu mode; the next keys went to the menu and a shortcut lost its modifier (Ctrl+A typed "a"). It now uses an unassigned key and only when the window is not already in front.
+- Native coding harness with a real model, through the daemon queue: PASS. `code_task` on `G:\PROJECTS\nas-agent-lab\harness-check` with `bonsai-local`: two source files fixed (three faults), required check `npm-test` passed, 10 model steps, no repair round; the tests were run again by hand and pass.
+- Local model (`node scripts/verify-model.mjs`): tool calls well-formed in 6 of 6 runs; a fact recalled from 8691-, 17444- and 27958-token prompts at context 32768; six small coding tasks 4 of 6 at a 4000-token answer budget and 6 of 6 at 12000; about 55 tokens/s. Figures and limits are in `README.md`.
+- Live relay (`node scripts/verify-remote.mjs data\config.json`): 14 consecutive runs, each 25 of 25 PASS. The run now prints the text of any error that stops it.
+- OpenCode with a real model (earlier the same day): file edit PASS, shell stayed closed PASS. Not re-run in this round.
 - Engines detected as installed: codex, claude, opencode.
 
 ## Known limits
 
-- Native coding harness against a real model: NOT VERIFIED. No OpenAI-compatible endpoint exists on this PC; verifying needs a model download or a cloud key variable, both owner decisions.
-- Computer use: reading text back from the Notepad editor failed; the cause is not yet found. No vision model takes part. Only Notepad is permitted. Two Notepad windows from the checks were left open for the owner to close.
-- UFO was cloned and inspected, not installed or run. Cua was installed and imported, not run.
-- Goose and OpenHands are not installed; no ACP client or server exists.
+- Direct control from a real ChatGPT conversation: NOT VERIFIED. The owner has not yet added the connector; which tools his ChatGPT plan lets a conversation call is unknown.
+- ChatGPT can submit whole tasks only. It cannot yet drive the harness step by step (read, search, edit, check); that is the next development step in `docs/ROADMAP.md`.
+- Live relay: the one unexplained failure seen earlier (1 run in 7) did not recur in the runs above, so its cause is still not known. Suspect unchanged: the OAuth library keeps tokens in KV, where a token written by one request may not be readable by the next. If it recurs, the error text is now printed. A fix would mean a Worker change and a deployment, which need the owner.
+- The hub's Desktop Commander lists and reads files by its own rules, not by `src/policy.ts`: the verification lists the `data` folder through it. Hub tools are offered on local connections only, but the state folder is not protected there the way it is for jobs. Not fixed in this round.
+- Computer use: only Notepad is permitted. No screen analysis beyond the control tree and a screenshot file; ChatGPT does not yet receive the image. UFO cloned, not run; Cua installed, not run.
+- Local model: optional and manual. At context 32768 it takes about 7.9 GB of the 12 GB card; do not run it together with OpenClaw's own instance. It reasons before answering, so small answer budgets can be used up.
 - Interoperability across engines, hub, browser and computer use was exercised one integration at a time; no single task has chained them.
-- Live relay check after moving pending approvals into the Durable Object: 6 of 7 consecutive runs passed 25 of 25. One run exited with an error whose text was not captured; the cause is unknown. Suspect: the OAuth library keeps tokens in KV, where a token written by one request may not be readable by the next. Treat the relay as working with an unexplained intermittent failure.
-- Restart of Windows: NOT VERIFIED. ChatGPT connection: NOT VERIFIED.
+- Restart of Windows: NOT VERIFIED (needs the owner to reboot; `scripts\verify-reboot.ps1`).
 - Hub: one reconnect per call, no background health checks.
 - Guard proxy filters by address, not by content.
 - A containment file restricts an engine only as far as the engine honours its own policy; it is not an operating-system sandbox.
@@ -56,4 +65,4 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 
 ## Next step
 
-Owner: (1) approve one model download (for example `ollama pull qwen3.5:9b`, 6.55 GB into `G:\AI\Models\Ollama`) or name a cloud endpoint with its key in an environment variable, so the native harness can be verified; (2) close the two test Notepad windows; (3) run the reboot check; (4) connect ChatGPT. Development: find why the Notepad editor is not readable, ACP client, one chained task across engine, hub, browser and computer use.
+Owner: (1) add the connector in ChatGPT with `https://nas-agent-relay.sufianaser.workers.dev/mcp` and approve the code on the PC with `npm run cli -- remote-approve <CODE> --config data\config.json`; (2) decide whether session tools (step-by-step file and check tools) may be offered through the relay for the remote root, or on local connections only; (3) run the reboot check. Development, in roadmap order: session tools for the harness, Git job kind, task memory, screenshots returned to the caller, policy guard for hub file tools.

@@ -53,9 +53,13 @@ function Find-Element($window) {
 function Require-Foreground($window) {
   $h = [IntPtr]$window.handle
   if ([NasInput]::IsIconic($h)) { [void][NasInput]::ShowWindow($h, 9) }
-  # Windows lets a background process take the foreground only right after input; a tap of ALT counts as that input.
-  [NasInput]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [NasInput]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-  [void][NasInput]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+  if ([NasInput]::GetForegroundWindow() -ne $h) {
+    # Windows lets a background process take the foreground only right after input. An unassigned key (0xE8) counts as
+    # that input and means nothing to the application; ALT was used before and put the window into menu mode,
+    # which swallowed the modifier of the next shortcut.
+    [NasInput]::keybd_event(0xE8, 0, 0, [UIntPtr]::Zero); [NasInput]::keybd_event(0xE8, 0, 2, [UIntPtr]::Zero)
+    [void][NasInput]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+  }
   if ([NasInput]::GetForegroundWindow() -ne [IntPtr]$window.handle) { throw 'The permitted window is not in the foreground; input was not sent' }
 }
 switch ($request.action) {
@@ -109,5 +113,9 @@ switch ($request.action) {
     $g.CopyFromScreen($b[0], $b[1], 0, 0, $bmp.Size); $g.Dispose()
     $stream = New-Object System.IO.MemoryStream; $bmp.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
     Reply @{ width = $b[2]; height = $b[3]; pngBase64 = [Convert]::ToBase64String($stream.ToArray()) } }
+  'close_window' { $w = Find-Window; $p = $null
+    # A polite close request, the same as the window's own close button; the application may still ask about unsaved work.
+    if (-not $w.element.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$p)) { throw 'Window cannot be closed this way' }
+    $p.Close(); Reply @{ done = $true } }
   default { throw "Unknown action $($request.action)" }
 }

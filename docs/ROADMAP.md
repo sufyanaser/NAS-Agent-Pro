@@ -2,17 +2,32 @@
 
 Updated: 2026-11-24 (Asia/Baghdad). Current state lives in `PROJECT_STATUS.md`; this file holds what is planned and in which order.
 
+## Direction (owner, 2026-11-24, replaces the earlier "independent engine" goal)
+
+ChatGPT is the primary intelligence and orchestration engine. NAS Agent Pro is its local execution platform. The roadmap therefore builds hands, eyes and memory for ChatGPT, not another brain.
+
+- Cancelled: the Qwen/Ollama model download, Goose, OpenHands, ACP, any further model or agent engine.
+- Frozen as they are: Claude, Codex and OpenCode integrations.
+- Kept as an option only: one local provider (`bonsai-local`) that reuses the model and llama-server binary OpenClaw installed. Never the default.
+- UFO and Cua: computer-control technology only.
+
 ## Order of work
 
-1. **Track A — core execution** (in progress). Daemon, ledger, policy, job kinds, MCP control planes, remote relay.
-2. **Track B — open-source evolution** (first audit done 2026-11-24, see `docs/OSS-AUDIT.md`; spikes pending).
+1. **Track A — execution platform for ChatGPT** (in progress). Next steps, in order:
+   1. A real ChatGPT conversation drives a task through the relay (owner connects the connector; then verify which tools the plan lets ChatGPT call).
+   2. Session tools: ChatGPT drives the execution harness step by step — list, read, search, edit, write, run a named check, checkpoint, roll back — inside one permitted workspace. Local connections first. Offering them through the relay widens the remote surface, so it ships behind a `remote` switch that is off until the owner turns it on, and only for the remote roots.
+   3. Git as a job kind and as session tools: status, diff, log, branch, commit. No push without the owner.
+   4. Task memory: notes and results that a later conversation can look up, stored in the ledger, readable through the control plane.
+   5. Computer use: screenshots returned to ChatGPT so it does the screen reading; more permitted applications chosen by the owner; UFO or Cua behind `ComputerDriver` only if the native driver proves insufficient.
+   6. Recovery and verification: reboot check, hub health checks, one chained task across hub, browser and computer use.
+2. **Track B — open-source evolution** (audit done 2026-11-24, see `docs/OSS-AUDIT.md`). Narrowed by the direction above: only execution-side components remain candidates.
 3. **Track C — desktop UI** and **Track D — Mini & Pets** (documented now, built later).
 
 Tracks C and D start only after the core is stable. "Stable" means: the event interface in this file exists and is tested, a real ChatGPT conversation has driven a task through the relay, reboot recovery of the scheduled task is verified, and typecheck, lint, build and tests pass on `develop`. UI work must not change daemon behaviour or block core tasks.
 
 ## Track B — open-source evolution (owner brief of 2026-11-24)
 
-Goal: an independent agent platform that can stand in for Codex and Claude Code and also work with them, built by reusing proven open-source parts instead of rewriting them.
+Original goal (superseded on 2026-11-24 by the direction at the top of this file): an independent agent platform that can stand in for Codex and Claude Code. What remains valid: reuse proven open-source parts for execution capabilities instead of rewriting them. Status after the direction change — Goose, OpenHands: cancelled. Cline, Eigent, Hermes Agent, AionUi, Agent TARS, Agent S, Open Interpreter: not pursued as engines; ideas only. OpenCode: integrated, frozen. Playwright MCP: integrated. UFO, Cua: computer control only. OpenClaw: its installed llama-server and model are reused for the optional local provider; OpenClaw itself is not modified.
 
 Projects to audit, with the capability the owner wants from each:
 
@@ -35,7 +50,7 @@ Projects to audit, with the capability the owner wants from each:
 
 Required outcome of the audit: for each project, current release, licence, what it actually does today, and one decision — `REUSE`, `ADAPT`, `REIMPLEMENT` or `SKIP` — followed by an updated architecture and phased implementation. The first pass is in `docs/OSS-AUDIT.md`: releases, licences and decisions are recorded; capabilities are not yet verified against source code, and every `REUSE` needs its spike.
 
-Constraints from the brief: keep everything that works now; take a component, not a whole project, when one component is what is needed; check licence, compatibility and security before merging; one adapter interface per capability, no duplicate engines; keep ChatGPT, Claude, Codex and Desktop Commander integration; add MCP and ACP; an engine of our own that runs local and cloud models without depending on an outside agent; skills, plugins, memory, context, tasks, recovery, verification and multi-agent coordination; wide read/write inside the authorised workspace without repeated prompts, with credentials and sensitive operations protected; no raw system tools on the internet; phased work with real tests; no commit on failed checks; no push without approval.
+Constraints from the brief: keep everything that works now; take a component, not a whole project, when one component is what is needed; check licence, compatibility and security before merging; one adapter interface per capability, no duplicate engines; keep ChatGPT, Claude, Codex and Desktop Commander integration; MCP (ACP and an engine of our own for local and cloud models were part of the brief and are cancelled); skills, plugins, memory, context, tasks, recovery, verification and multi-agent coordination; wide read/write inside the authorised workspace without repeated prompts, with credentials and sensitive operations protected; no raw system tools on the internet; phased work with real tests; no commit on failed checks; no push without approval.
 
 Resolved on 2026-11-24 by the owner's instruction: local terminal capability is provided through an enforceable policy. Only programs named in `commands` run, without a shell, inside a permitted workspace, never for remote clients; an interpreter must be marked `"shell": true` by the owner and is still refused to the coding harness.
 
@@ -68,13 +83,13 @@ Architecture rules:
 
 ### Event interface (to design in Track A before any UI code)
 
-Planned shape; nothing below exists yet.
+Shape of the interface. Built so far is listed at the end of this section.
 
 - Transport: loopback only, on the daemon, with its own bearer token in the state directory. Never routed through the relay.
 - Direction: daemon to UI for events; UI to daemon for commands through the existing job API (submit, cancel, halt, resume, approve), so the policy stays the single gate.
 - Types: one shared TypeScript module with runtime-validated schemas, versioned, imported by both sides.
 - Events the character and the workspace need: daemon started and stopping; task submitted, started, requeued, recovered, succeeded, failed, cancelled; phase within a task (planning, acting, verifying); halt switch changed; relay connected and disconnected; authorization code waiting for approval; retry limit reached; engine availability.
-- Built so far: `src/events.ts`, an in-process typed feed (version 1) with daemon start and stop, task started, finished and requeued. Not built: the loopback transport and its token, phase events inside a task, halt and relay change events (declared in the type, not yet emitted).
+- Built so far: `src/events.ts`, a typed feed (version 1) with daemon, task, halt and relay events, served as server-sent events on loopback `/events` with its own read-only token. Not built: phase events inside a task, authorization-waiting and engine-availability events.
 
 ### Decisions (owner, 2026-11-24)
 

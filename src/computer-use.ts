@@ -14,12 +14,12 @@ export type ComputerAction =
   | { action: 'type_text'; window: number; text: string }
   | { action: 'press_key'; window: number; key: string }
   | { action: 'click'; window: number; x: number; y: number }
-  | { action: 'screenshot'; window: number };
+  | { action: 'screenshot' | 'close_window'; window: number };
 
 /** One interface for every way of driving a desktop. The Windows driver below is the first; UFO or Cua can sit behind the same call. */
 export interface ComputerDriver { run(step: ComputerAction, allowedApps: string[], signal: AbortSignal): Promise<Record<string, unknown>> }
 
-const ACTIONS = ['list_windows', 'tree', 'read_text', 'set_value', 'invoke', 'type_text', 'press_key', 'click', 'screenshot'];
+const ACTIONS = ['list_windows', 'tree', 'read_text', 'set_value', 'invoke', 'type_text', 'press_key', 'click', 'screenshot', 'close_window'];
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'computer-use.ps1');
 
 /** UI Automation, window capture and input through a fixed PowerShell script. The script text never contains task data; steps arrive as JSON on stdin. */

@@ -173,18 +173,38 @@ With `mcpHttpPort` set, `GET http://127.0.0.1:<port>/events` is a server-sent-ev
 "computerUse": { "enabled": true, "allowedApps": ["notepad.exe"] }
 ```
 
-Steps: `list_windows`, `tree` (controls of one window), `read_text`, `set_value`, `invoke`, `type_text`, `press_key`, `click`, `screenshot`. Every step except `list_windows` names a window handle from `list_windows`, and only windows of the listed process names are visible. Typing and clicking are sent only after the window is confirmed in the foreground; a click must land inside the window; keys are limited to a fixed set. Screenshots cover the window only and are saved as a `.png` in a write root, never stored in the ledger. Computer tasks cannot be submitted remotely. There is no vision model in this path yet: a caller reads the control tree or the screenshot and declares the next steps.
+Steps: `list_windows`, `tree` (controls of one window), `read_text`, `set_value`, `invoke`, `type_text`, `press_key`, `click`, `screenshot`, `close_window` (the same polite request as the close button). Every step except `list_windows` names a window handle from `list_windows`, and only windows of the listed process names are visible. Typing and clicking are sent only after the window is confirmed in the foreground; a click must land inside the window; keys are limited to a fixed set. Screenshots cover the window only and are saved as a `.png` in a write root, never stored in the ledger. Computer tasks cannot be submitted remotely. There is no vision model in this path yet: a caller reads the control tree or the screenshot and declares the next steps.
 
-## Recommended local models for this PC
+## Optional local model (reused from OpenClaw)
 
-Hardware read on 2026-11-24: Core i9-13900KF, 64 GB RAM, RTX 4070 SUPER with 12 GB VRAM. Ollama is installed with its model folder at `G:\AI\Models\Ollama` and holds no models; the LM Studio command-line tool is present without the application or any model.
+ChatGPT is the orchestrator. A local model is an option for `code_task` only, used when a task names it; nothing starts it automatically and no other model is to be installed.
 
-A 12 GB card fits one model of roughly 7 to 9 GB with room for context. Published 12 GB picks checked against Ollama tags on 2026-11-10 name `qwen3.5:9b` (6.55 GB) for long tool-calling sessions and `gemma4:12b` as the balanced choice; the harness depends on tool calling, so `qwen3.5:9b` is the first one to try. Ollama's default context on cards under 24 GiB is 4K, too small for an agent: set `num_ctx` to at least 64000 in a Modelfile. No vision model has been verified for this PC. Nothing has been downloaded.
+OpenClaw's tray app installed a llama-server build (PrismML fork `prism-b10772`, CUDA) under `%LOCALAPPDATA%\OpenClawTray\LocalAI` and the model `Ternary-Bonsai-2-27B-PTQ1_0.gguf` (5.54 GiB, 1.75-bit ternary, architecture `qwen35`, trained context 262144) in the Hugging Face cache. OpenClaw serves it itself through an OpenAI-compatible llama-server, but on a port that changes at every start, behind a key stored with DPAPI, with an 8192-token context, and only while OpenClaw wants it. NAS Agent Pro therefore does not attach to OpenClaw's instance. It starts its own instance of the same binary on the same file:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-local-model.ps1          # 127.0.0.1:4397, context 32768
+powershell -ExecutionPolicy Bypass -File scripts\start-local-model.ps1 -Stop
+```
 
 ```json
 "models": [
-  { "name": "ollama", "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3.5:9b" },
-  { "name": "lmstudio", "baseUrl": "http://127.0.0.1:1234/v1", "model": "loaded-model-id" },
-  { "name": "cloud", "baseUrl": "https://provider.example/v1", "model": "provider-model-id", "apiKeyEnv": "PROVIDER_API_KEY" }
+  { "name": "bonsai-local", "baseUrl": "http://127.0.0.1:4397/v1", "model": "bonsai-2-27b", "maxSteps": 40, "contextChars": 60000 }
 ]
 ```
+
+The script reads OpenClaw's `state.json` to find the binary and the model and writes nothing there. The instance has no key, so it listens on loopback only. Logs and the process id go to `data\local-model`.
+
+Measured on this PC (i9-13900KF, RTX 4070 SUPER 12 GB) on 2026-11-24 with `node scripts/verify-model.mjs`:
+
+| Check | Result |
+|---|---|
+| Tool calling (read, edit, follow-up, no call when none is needed) | well-formed calls in 6 of 6 runs; in 3 runs the third turn re-read the file instead of running the check |
+| Context 32768 | a fact recalled from prompts of 8691, 17444 and 27958 tokens; prompt speed about 1300 tokens/s |
+| Coding, six small functions | 4 of 6 with a 4000-token answer budget (two ran out of budget while reasoning), 6 of 6 with 12000 |
+| Generation speed | about 55 tokens/s, reasoning included |
+| `code_task` through the daemon | two files fixed, required `npm-test` check passed, 10 steps, about one minute |
+| Video memory | about 7.9 GB for this instance at context 32768 |
+
+Limits: with the context at 32768 the card is nearly full, so do not run this instance and OpenClaw's own at the same time, and stop it before GPU-heavy audio or video work. The model thinks before it answers; short answer budgets can be spent entirely on thinking.
+
+`verify-model.mjs` works against any OpenAI-compatible endpoint: `node scripts/verify-model.mjs <baseUrl> <model> [contextTokens]`. Code the model writes is run in a child Node process under `--permission`.

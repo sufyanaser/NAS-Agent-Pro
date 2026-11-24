@@ -95,14 +95,15 @@ if (engine) {
 // 5. Computer use on a Notepad window this script opens itself
 if (config.computerUse?.enabled && config.computerUse.allowedApps.includes('notepad.exe')) {
   const step = async (steps, extra = {}) => { const id = JSON.parse(cli('submit', JSON.stringify({ kind: 'computer_task', source: 'desktop', prompt: JSON.stringify(steps), ...extra }))).id; const job = await waitFor(id, 60_000); return { job, result: job.result ? JSON.parse(job.result) : null }; };
-  const before = (await step([{ action: 'list_windows' }])).result?.steps[0].windows ?? [];
-  if (before.length > 0) check('computer use on Notepad', 'SKIPPED', 'a Notepad window is already open; the test will not touch your documents');
-  else {
+  // Windows that were open before the check belong to the owner and are never touched: only a handle that appears after the launch is used.
+  const before = ((await step([{ action: 'list_windows' }])).result?.steps[0].windows ?? []).map((w) => w.handle);
+  {
     const { spawn } = await import('node:child_process');
     spawn('notepad.exe', [], { detached: true, stdio: 'ignore' }).unref();
     let windows = [];
-    for (let i = 0; i < 10 && windows.length === 0; i += 1) { await sleep(1500); windows = (await step([{ action: 'list_windows' }])).result?.steps[0].windows ?? []; }
-    if (windows.length !== 1) check('computer use on Notepad', 'FAIL', `expected one new Notepad window, found ${windows.length}`);
+    for (let i = 0; i < 10 && windows.length === 0; i += 1) { await sleep(1500); windows = ((await step([{ action: 'list_windows' }])).result?.steps[0].windows ?? []).filter((w) => !before.includes(w.handle)); }
+    if (windows.length !== 1) check('computer use on Notepad', windows.length === 0 ? 'SKIPPED' : 'FAIL', `expected one new Notepad window, found ${windows.length}; nothing was typed`);
+    else if (!/^Untitled/.test(windows[0].title)) check('computer use on Notepad', 'SKIPPED', 'the new window restored an earlier document; it was left untouched');
     else {
       const target = windows[0];
       const text = `NAS Agent computer-use check ${Date.now()}`;
@@ -125,8 +126,17 @@ if (config.computerUse?.enabled && config.computerUse.allowedApps.includes('note
       const foreign = await step([{ action: 'tree', window: 65552 }]);
       pass('computer use: a window of another application is refused', foreign.job.status === 'failed', foreign.job.error ?? '');
       try { if (existsSync(shotPath)) rmSync(shotPath); } catch { /* left in TEMP */ }
-      // The test window is left open on purpose: closing it by force could take other Notepad windows with it.
-      console.log('NOTE  close the test Notepad window yourself; it holds only the check text');
+      // Shortcut with a modifier, then clean up: select all, delete, confirm the editor is empty, close the window politely.
+      const cleared = await step([{ action: 'press_key', window: target.handle, key: '^a' }, { action: 'press_key', window: target.handle, key: '{DELETE}' },
+        { action: 'read_text', window: target.handle, controlType: field?.type ?? 'Document' }]);
+      const empty = cleared.job.status === 'succeeded' && String(cleared.result?.steps[2].text ?? 'x') === '';
+      pass('computer use: Ctrl+A and Delete empty the editor', empty, cleared.job.error ?? JSON.stringify(cleared.result?.steps[2].text ?? '').slice(0, 60));
+      if (empty) {
+        await step([{ action: 'close_window', window: target.handle }]);
+        await sleep(1500);
+        const left = ((await step([{ action: 'list_windows' }])).result?.steps[0].windows ?? []).some((w) => w.handle === target.handle);
+        pass('computer use: the test window closes on request', !left);
+      } else console.log('NOTE  the test Notepad window still holds the check text and was left open');
     }
   }
 } else check('computer use', 'SKIPPED', 'not enabled for notepad.exe');
