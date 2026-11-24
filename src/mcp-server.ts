@@ -31,6 +31,29 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy): Mcp
       return { ...response({ error: error instanceof Error ? error.message : String(error) }), isError: true };
     }
   });
+  server.registerTool('submit_browser_task', {
+    description: 'Queue a bounded browser navigation and declared Playwright actions.',
+    inputSchema: z.object({
+      url: z.url(),
+      steps: z.array(z.discriminatedUnion('action', [
+        z.object({ action: z.literal('click'), selector: z.string().min(1) }),
+        z.object({ action: z.literal('fill'), selector: z.string().min(1), value: z.string() }),
+        z.object({ action: z.literal('press'), selector: z.string().min(1), value: z.string() }),
+        z.object({ action: z.literal('wait_for'), selector: z.string().min(1) }),
+      ])).max(20).default([]),
+      screenshot: z.string().optional(),
+    }),
+  }, async ({ url, steps, screenshot }) => {
+    try {
+      const parsed = new URL(url);
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('Invalid browser URL');
+      if (screenshot) policy.write(screenshot);
+      const id = ledger.submit({ kind: 'browser_task', source: parsed.href, prompt: JSON.stringify(steps), destination: screenshot });
+      return response({ id, status: 'queued' });
+    } catch (error) {
+      return { ...response({ error: error instanceof Error ? error.message : String(error) }), isError: true };
+    }
+  });
   server.registerTool('get_status', {
     description: 'Get the stored status of one task.',
     inputSchema: z.object({ id: z.uuid() }),

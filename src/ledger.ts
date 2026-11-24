@@ -42,7 +42,7 @@ export class Ledger {
 
   submit(input: JobInput): string {
     if (!input || typeof input !== 'object') throw new Error('Invalid job');
-    if (!['verify_file', 'copy_file', 'agent_task'].includes(input.kind)) throw new Error('Unsupported job kind');
+    if (!['verify_file', 'copy_file', 'agent_task', 'browser_task'].includes(input.kind)) throw new Error('Unsupported job kind');
     if (typeof input.source !== 'string' || input.source.length === 0) throw new Error('Source is required');
     if (input.kind === 'copy_file' && !input.destination) throw new Error('Copy requires destination');
     if (input.destination !== undefined && typeof input.destination !== 'string') throw new Error('Invalid destination');
@@ -51,6 +51,12 @@ export class Ledger {
     if (input.kind === 'agent_task' && (!['codex', 'claude'].includes(input.engine ?? '') ||
         typeof input.prompt !== 'string' || input.prompt.trim().length === 0 || input.prompt.length > 100_000)) {
       throw new Error('Agent task requires engine and prompt (up to 100000 characters)');
+    }
+    if (input.kind === 'browser_task') {
+      const url = new URL(input.source);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Browser URL must be HTTP(S) without embedded credentials');
+      if (input.prompt !== undefined && (typeof input.prompt !== 'string' || input.prompt.length > 100_000)) throw new Error('Invalid browser steps');
+      if (input.destination && !/\.png$/i.test(input.destination)) throw new Error('Screenshot destination must be a .png file');
     }
     const id = randomUUID();
     const at = now();

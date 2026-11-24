@@ -1,23 +1,22 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { link, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import type { Job } from './types.js';
 import { ExecutionPolicy } from './policy.js';
 import { runLocalAgent } from './agent-adapters.js';
+import { runBrowserTask } from './browser.js';
+import { sha256 } from './hash.js';
 import type { Config } from './types.js';
-
-export async function sha256(path: string, signal: AbortSignal): Promise<string> {
-  const hash = createHash('sha256');
-  const stream = createReadStream(path, { signal });
-  for await (const chunk of stream) hash.update(chunk);
-  return hash.digest('hex');
-}
 
 export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSignal, config?: Config): Promise<string> {
   if (job.kind === 'agent_task') {
     if (!config || !job.engine || !job.prompt) throw new Error('Agent task is incomplete');
     return runLocalAgent(job.engine, policy.workspace(job.source), job.prompt, config, signal);
+  }
+  if (job.kind === 'browser_task') {
+    if (!config) throw new Error('Browser config is missing');
+    return runBrowserTask(job, policy, config, signal);
   }
   const source = policy.read(job.source);
   const sourceHash = await sha256(source, signal);

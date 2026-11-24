@@ -36,7 +36,7 @@ test('MCP control plane submits, reads and cancels scoped jobs', async () => {
     await client.connect(clientTransport);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(),
-      ['cancel_task', 'get_result', 'get_status', 'list_tasks', 'submit_task']);
+      ['cancel_task', 'get_result', 'get_status', 'list_tasks', 'submit_browser_task', 'submit_task']);
     const denied = await client.callTool({ name: 'submit_task', arguments: { kind: 'verify_file', source: join(root, 'outside.txt') } });
     assert.equal(denied.isError, true);
     assert.equal(ledger.list().length, 0);
@@ -51,6 +51,9 @@ test('MCP control plane submits, reads and cancels scoped jobs', async () => {
     ledger.submit({ kind: 'agent_task', source: root, engine: 'codex', prompt: 'private prompt' });
     const listed = await client.callTool({ name: 'list_tasks', arguments: {} });
     assert.equal(JSON.stringify(listed).includes('private prompt'), false);
+    const browserJob = await client.callTool({ name: 'submit_browser_task', arguments: { url: 'https://example.com/', steps: [] } });
+    assert.equal(browserJob.isError, undefined);
+    assert.equal(ledger.list().some((job) => job.kind === 'browser_task'), true);
   } finally {
     await client.close();
     await server.close();

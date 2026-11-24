@@ -1,6 +1,6 @@
-# NAS Agent Pro — Phase 01
+# NAS Agent Pro
 
-Local Windows oriented Node.js/TypeScript foundation. The daemon stores jobs in SQLite and executes only `verify_file` and `copy_file`. It has no unrestricted shell, elevated privilege, AI adapter, browser control, or desktop control.
+Local Windows oriented Node.js/TypeScript foundation. The daemon stores jobs in SQLite and executes four bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), and `browser_task` (declared headless browser steps). It has no unrestricted shell, elevated privilege, or desktop control.
 
 ## Setup
 
@@ -18,7 +18,7 @@ Access to the config and state directory is controlled by the local Windows user
 
 ## MCP control and hub
 
-Run `npm run mcp-server -- --config C:\path\to\config.json` as a local stdio MCP server. Its five tools are `submit_task`, `get_status`, `get_result`, `list_tasks`, and `cancel_task`. The daemon must run separately to process queued tasks. Submitted paths are checked against the configured roots before they enter the queue. This MCP server is suitable for a trusted local host that launches it; no remote endpoint or ChatGPT ordinary-chat connection is configured.
+Run `npm run mcp-server -- --config C:\path\to\config.json` as a local stdio MCP server. Its six tools are `submit_task`, `submit_browser_task`, `get_status`, `get_result`, `list_tasks`, and `cancel_task`. The daemon must run separately to process queued tasks. Submitted paths are checked against the configured roots before they enter the queue. This MCP server is suitable for a trusted local host that launches it; no remote endpoint or ChatGPT ordinary-chat connection is configured.
 
 `mcpServers` in the config is an explicit list of servers the local hub may contact. Each entry lists the tools NAS Agent may call. The CLI commands are `mcp-servers`, `mcp-tools <name>`, and `mcp-call <name> <tool> [json-arguments]`, all with `--config`.
 
@@ -44,3 +44,11 @@ Set `agentExecutables.codex` and `agentExecutables.claude` to absolute paths of 
 On Windows, build first, then run `scripts/install-windows-task.ps1 -ConfigPath C:\absolute\config.json -StartNow` to register `NASAgentPro-Daemon` for the current user's sign-in with limited privileges. The task restarts after failures. Inspect it with `Get-ScheduledTask -TaskName NASAgentPro-Daemon` and `Get-ScheduledTaskInfo -TaskName NASAgentPro-Daemon`.
 
 Optional `mcpHttpPort` starts an MCP endpoint on `127.0.0.1:<port>/mcp` with the daemon. The first start creates a random bearer token in `stateDir/mcp-local.token`; the token is never printed by the CLI. The endpoint rejects requests without the token and rejects unexpected Host and Origin headers. This is a **local** endpoint; it is not an OAuth server or a ChatGPT connection. Do not expose or tunnel it directly to the internet.
+
+## Browser tasks
+
+`browser_task` opens one HTTP(S) URL in a fresh headless browser context and runs up to 20 declared steps: `click`, `fill`, `press`, and `wait_for`, each with a selector. It uses the installed Microsoft Edge through `playwright-core`; set `browserExecutable` to an absolute path to use another Chromium build. No browser binaries are downloaded.
+
+Submit `{"kind":"browser_task","source":"https://example.com/","prompt":"[{\"action\":\"click\",\"selector\":\"#go\"}]","destination":"C:\\authorized\\capture.png"}` or call the MCP tool `submit_browser_task` with `url`, `steps`, and optional `screenshot`. The result holds the final URL, title, up to 40000 characters of page text, and, when a screenshot is requested, its path and SHA-256.
+
+Limits: URLs with embedded credentials and non-HTTP(S) schemes are rejected. The screenshot path must end in `.png`, sit in a write root, and not exist; an existing file is never overwritten. Downloads are disabled. Each context is new, so the task has no access to your signed-in browser profile, cookies, or saved passwords. There is no URL allowlist: any reachable HTTP(S) address, including loopback and LAN hosts, can be opened. Page text is untrusted content; a client that reads results must not treat it as instructions.

@@ -69,5 +69,10 @@ export function loadConfig(path: string): Config {
   if (mcpHttpPort !== undefined && (!Number.isInteger(mcpHttpPort) || (mcpHttpPort as number) < 1024 || (mcpHttpPort as number) > 65535)) {
     throw new Error('mcpHttpPort must be an integer from 1024 to 65535');
   }
-  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, mcpHttpPort: mcpHttpPort as number | undefined };
+  const browserExecutable = value.browserExecutable;
+  if (browserExecutable !== undefined && (typeof browserExecutable !== 'string' || !isAbsolute(browserExecutable))) {
+    throw new Error('browserExecutable must be an absolute path');
+  }
+  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables,
+    mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined };
 }
