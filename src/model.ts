@@ -36,3 +36,58 @@ export function openAiCompatibleClient(config: ModelConfig): ModelClient {
     },
   };
 }
+
+export interface ModelStatus { name: string; baseUrl: string; model: string; kind: 'local' | 'cloud'; reachable: boolean; modelListed: boolean | null; available: string[]; error?: string }
+
+const isLocal = (baseUrl: string): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(baseUrl).hostname);
+
+/** Asks every configured endpoint which models it serves. Nothing is assumed about an endpoint that does not answer. */
+export async function discoverModels(configs: ModelConfig[], signal?: AbortSignal): Promise<ModelStatus[]> {
+  return Promise.all(configs.map(async (config): Promise<ModelStatus> => {
+    const base: ModelStatus = { name: config.name, baseUrl: config.baseUrl, model: config.model, kind: isLocal(config.baseUrl) ? 'local' : 'cloud', reachable: false, modelListed: null, available: [] };
+    const key = config.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
+    if (config.apiKeyEnv && !key) return { ...base, error: `environment variable ${config.apiKeyEnv} is not set` };
+    try {
+      const reply = await fetch(`${config.baseUrl}/models`, { headers: key ? { authorization: `Bearer ${key}` } : {},
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000) });
+      if (!reply.ok) return { ...base, error: `HTTP ${reply.status}` };
+      const data = await reply.json() as { data?: { id?: unknown }[] };
+      const available = (data.data ?? []).map((entry) => String(entry.id ?? '')).filter(Boolean);
+      return { ...base, reachable: true, available: available.slice(0, 200), modelListed: available.length > 0 ? available.includes(config.model) : null };
+    } catch (error) { return { ...base, error: error instanceof Error ? error.message : String(error) }; }
+  }));
+}
+
+/**
+ * One client over several endpoints. Order is the config order unless `preferred` names one to try first.
+ * An endpoint that fails is skipped for a minute, so a dead local server costs one failed call, not one per step.
+ */
+export function modelRouter(configs: ModelConfig[], options: { preferred?: string; log?: (message: string) => void; client?: (config: ModelConfig) => ModelClient } = {}): ModelClient & { last(): string | undefined } {
+  if (configs.length === 0) throw new Error('No model is configured');
+  const ordered = [...configs].sort((a, b) => Number(b.name === options.preferred) - Number(a.name === options.preferred));
+  if (options.preferred && ordered[0]!.name !== options.preferred) throw new Error(`Model "${options.preferred}" is not configured`);
+  const clients = new Map(ordered.map((config) => [config.name, (options.client ?? openAiCompatibleClient)(config)]));
+  const coolingUntil = new Map<string, number>();
+  let last: string | undefined;
+  return {
+    last: () => last,
+    async complete(messages, tools, signal) {
+      const errors: string[] = [];
+      const ready = ordered.filter((config) => (coolingUntil.get(config.name) ?? 0) <= Date.now());
+      for (const config of ready.length > 0 ? ready : ordered) {
+        try {
+          const reply = await clients.get(config.name)!.complete(messages, tools, signal);
+          last = config.name;
+          return reply;
+        } catch (error) {
+          if (signal.aborted) throw error;
+          const reason = error instanceof Error ? error.message : String(error);
+          errors.push(`${config.name}: ${reason}`);
+          coolingUntil.set(config.name, Date.now() + 60_000);
+          options.log?.(`model ${config.name} failed (${reason}); trying the next one`);
+        }
+      }
+      throw new Error(`Every configured model failed. ${errors.join(' | ')}`);
+    },
+  };
+}

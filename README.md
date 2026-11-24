@@ -110,3 +110,41 @@ The daemon hosts the servers in `mcpServers`, keeps their connections open, reco
 ## After a Windows restart
 
 `scripts/verify-reboot.ps1 -ConfigPath data\config.json -Arm` queues a task behind the halt switch; after the restart and sign-in, the same script without `-Arm` reports whether the task started by itself, whether the queued task survived, and whether the relay reconnected.
+
+## Model providers
+
+`models` is an ordered list of OpenAI-compatible endpoints; `model` (single entry) still works and counts as the first.
+
+```json
+"models": [
+  { "name": "local", "baseUrl": "http://127.0.0.1:1234/v1", "model": "your-local-model" },
+  { "name": "cloud", "baseUrl": "https://api.example.com/v1", "model": "provider-model", "apiKeyEnv": "PROVIDER_API_KEY" }
+]
+```
+
+`npm run cli -- models --config ...` asks each endpoint which models it serves and reports whether it is reachable and whether the configured model is listed. The coding harness uses the first entry and moves to the next when a request fails; a failed endpoint is skipped for one minute. A task may name its starting entry with `"model": "cloud"` inside the `code_task` prompt. Keys are read from the named environment variable of the daemon's account; they are never written to the config, the ledger or the logs.
+
+## External engines
+
+`engines` lists agent programs that `agent_task` can run by name, next to the built-in read-only `codex` and `claude`:
+
+```json
+"engines": {
+  "opencode": { "executable": "C:\\path\\opencode.exe", "fixedArgs": ["run", "--model", "provider/model"], "promptVia": "arg", "write": true, "timeoutMs": 1200000 }
+}
+```
+
+The program starts in the task's workspace without a shell and with a reduced environment, signs in with its own stored credentials, and its output is returned as untrusted text. `"write": true` requires a workspace inside a write root and keeps the engine away from remote clients. Goose (`goose run`), OpenHands and Cline fit the same entry shape; none of them has been run here.
+
+An external engine uses its own tools. In the live check OpenCode 2.3.2 edited the file as asked with a real model and also executed a shell command, with `OPENCODE_CONFIG_CONTENT` set to deny it; that variable did not reach its background service. Until a working way to close its shell is confirmed, treat a write engine as able to run any command your account can.
+
+## Event feed for a desktop UI
+
+With `mcpHttpPort` set, `GET http://127.0.0.1:<port>/events` is a server-sent-event stream. It needs the bearer token in `stateDir/ui-events.token`, which is separate from the MCP token: the feed token cannot submit tasks and the MCP token cannot open the feed. Host and Origin rules are the same as for `/mcp`. The first event is `hello` with the schema version, halt state and task counts; then `agent` events as declared in `src/events.ts`: daemon started and stopping, task started, finished and requeued, halt changed, relay changed.
+
+## Hosted servers used here
+
+- **Desktop Commander**: file tools only are listed in `allowedTools`; its process tools are left out, so the hub cannot start programs through it.
+- **Playwright MCP**: started with `--proxy-server http://127.0.0.1:<guardProxyPort>` and `--proxy-bypass <-loopback>`, plus a config file that disables the browser's own name resolution. `guardProxyPort` makes the daemon keep a guard proxy open on that port; it allows public addresses only. Interactive browsing through the hub therefore cannot reach loopback or private addresses either.
+
+`node scripts/verify-local.mjs <config.json> [--engine <name>]` checks model endpoints, both hosted servers, the event feed and, with the flag, one real task by a write engine.

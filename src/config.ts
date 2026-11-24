@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import type { CommandSpec, Config, JobKind, McpServerConfig, ModelConfig, RemoteConfig } from './types.js';
+import type { CommandSpec, Config, EngineSpec, JobKind, McpServerConfig, ModelConfig, RemoteConfig } from './types.js';
 
 export function loadConfig(path: string): Config {
   const configPath = resolve(path);
@@ -124,10 +124,9 @@ export function loadConfig(path: string): Config {
       commands[name] = { executable, fixedArgs: fixedArgs as string[], allowExtraArgs: item.allowExtraArgs === true, shell, timeoutMs };
     }
   }
-  let model: ModelConfig | undefined;
-  if (value.model !== undefined) {
-    if (!value.model || typeof value.model !== 'object') throw new Error('Invalid model configuration');
-    const item = value.model as Record<string, unknown>;
+  const parseModel = (raw: unknown, fallbackName: string): ModelConfig => {
+    if (!raw || typeof raw !== 'object') throw new Error('Invalid model configuration');
+    const item = raw as Record<string, unknown>;
     if (typeof item.baseUrl !== 'string' || typeof item.model !== 'string' || !item.model) throw new Error('model.baseUrl and model.model are required');
     const base = new URL(item.baseUrl);
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
@@ -135,13 +134,43 @@ export function loadConfig(path: string): Config {
       throw new Error('model.baseUrl must be HTTPS, or HTTP on loopback, without credentials');
     }
     if (item.apiKeyEnv !== undefined && (typeof item.apiKeyEnv !== 'string' || !/^[A-Z_][A-Z0-9_]*$/.test(item.apiKeyEnv))) throw new Error('model.apiKeyEnv must name an environment variable');
+    const name = item.name === undefined ? fallbackName : item.name;
+    if (typeof name !== 'string' || !/^[a-z0-9_-]{1,40}$/.test(name)) throw new Error('model.name must be a short lowercase label');
     const maxSteps = item.maxSteps === undefined ? 40 : item.maxSteps;
     const contextChars = item.contextChars === undefined ? 120_000 : item.contextChars;
     if (typeof maxSteps !== 'number' || !Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 200) throw new Error('model.maxSteps must be 1 to 200');
     if (typeof contextChars !== 'number' || !Number.isInteger(contextChars) || contextChars < 8_000) throw new Error('model.contextChars must be at least 8000');
-    model = { baseUrl: base.href.replace(/\/$/, ''), model: item.model, apiKeyEnv: item.apiKeyEnv as string | undefined, maxSteps, contextChars };
+    return { name, baseUrl: base.href.replace(/\/$/, ''), model: item.model, apiKeyEnv: item.apiKeyEnv as string | undefined, maxSteps, contextChars };
+  };
+  const model = value.model === undefined ? undefined : parseModel(value.model, 'default');
+  if (value.models !== undefined && !Array.isArray(value.models)) throw new Error('models must be an array');
+  const models = [...(model ? [model] : []), ...((value.models as unknown[] | undefined) ?? []).map((entry, index) => parseModel(entry, `model-${index + 1}`))];
+  if (new Set(models.map((entry) => entry.name)).size !== models.length) throw new Error('Duplicate model name');
+  const engines: Record<string, EngineSpec> = {};
+  if (value.engines !== undefined) {
+    if (!value.engines || typeof value.engines !== 'object' || Array.isArray(value.engines)) throw new Error('engines must be an object');
+    for (const [name, entry] of Object.entries(value.engines as Record<string, unknown>)) {
+      if (!/^[a-z0-9_-]{1,40}$/.test(name) || name === 'codex' || name === 'claude') throw new Error(`Invalid engine name ${name}`);
+      if (!entry || typeof entry !== 'object') throw new Error(`Invalid engine ${name}`);
+      const item = entry as Record<string, unknown>;
+      if (typeof item.executable !== 'string' || !isAbsolute(item.executable)) throw new Error(`Engine ${name} needs an absolute executable path`);
+      const fixedArgs = item.fixedArgs ?? [];
+      if (!Array.isArray(fixedArgs) || !fixedArgs.every((arg) => typeof arg === 'string')) throw new Error(`Engine ${name} has invalid fixedArgs`);
+      const env = item.env ?? {};
+      if (!env || typeof env !== 'object' || !Object.entries(env as Record<string, unknown>).every(([key, val]) => /^[A-Z_][A-Z0-9_]*$/.test(key) && typeof val === 'string')) throw new Error(`Engine ${name} has invalid env`);
+      if (Object.keys(env as object).some((key) => /KEY|TOKEN|SECRET|PASSWORD/.test(key))) throw new Error(`Engine ${name}: secrets do not belong in the config`);
+      const timeoutMs = item.timeoutMs === undefined ? 1_800_000 : item.timeoutMs;
+      if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 7_200_000) throw new Error(`Engine ${name} has an invalid timeoutMs`);
+      engines[name] = { executable: resolve(item.executable), fixedArgs: fixedArgs as string[], promptVia: item.promptVia === 'stdin' ? 'stdin' : 'arg',
+        write: item.write === true, env: env as Record<string, string>, timeoutMs };
+    }
   }
-  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, commands, model,
+  const guardProxyPort = value.guardProxyPort;
+  if (guardProxyPort !== undefined && (!Number.isInteger(guardProxyPort) || (guardProxyPort as number) < 1024 || (guardProxyPort as number) > 65535)) {
+    throw new Error('guardProxyPort must be an integer from 1024 to 65535');
+  }
+  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, commands, model: models[0], models, engines,
+    guardProxyPort: guardProxyPort as number | undefined,
     mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
     browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote };
 }

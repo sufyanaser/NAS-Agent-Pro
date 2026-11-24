@@ -27,7 +27,7 @@ interface RpcMessage { type: 'rpc'; id: string; body: string; protocolVersion?: 
  * each one is answered by a local MCP server bound to the remote policy. No inbound port is opened.
  */
 export function startRelayClient(config: Config, ledger: Ledger, policy: ExecutionPolicy,
-  log: (message: string) => void = () => undefined): RelayClient {
+  log: (message: string) => void = () => undefined, onChange: (connected: boolean) => void = () => undefined): RelayClient {
   if (!config.remote) throw new Error('Remote control is not configured');
   const token = readDeviceToken(config.stateDir);
   const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { origin: 'remote', config }));
@@ -56,7 +56,7 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
     const current = new WebSocket(endpoint, ['nas-agent.v1', `token.${token}`]);
     socket = current;
     current.addEventListener('open', () => {
-      open = true; delay = 1_000; log('relay connected');
+      open = true; delay = 1_000; log('relay connected'); onChange(true);
       keepAlive = setInterval(() => { if (current.readyState === WebSocket.OPEN) current.send('ping'); }, 25_000);
       keepAlive.unref();
     });
@@ -72,7 +72,7 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
     });
     const dropped = (): void => {
       if (socket !== current) return;
-      socket = undefined; open = false;
+      socket = undefined; if (open) onChange(false); open = false;
       if (keepAlive) clearInterval(keepAlive);
       if (closed) return;
       log(`relay disconnected; retrying in ${delay} ms`);

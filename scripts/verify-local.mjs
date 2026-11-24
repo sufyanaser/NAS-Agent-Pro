@@ -1,0 +1,97 @@
+// Live check of the local integrations on this PC. Usage after `npm run build`, with the daemon running:
+//   node scripts/verify-local.mjs <config.json> [--engine <name>]
+// Covers: MCP hub hosting (Desktop Commander, Playwright MCP behind the guard proxy), the event feed,
+// model discovery, and, with --engine, one real task by a configured write engine. No token is printed.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import process from 'node:process';
+import { loadConfig } from '../dist/src/config.js';
+import { McpHub } from '../dist/src/mcp-hub.js';
+import { discoverModels } from '../dist/src/model.js';
+
+const { console, fetch, setTimeout, TextDecoder, AbortController } = globalThis;
+const configPath = resolve(process.argv[2] ?? '');
+const engineIndex = process.argv.indexOf('--engine');
+const engine = engineIndex > 0 ? process.argv[engineIndex + 1] : undefined;
+const config = loadConfig(configPath);
+const cli = (...args) => execFileSync(process.execPath, ['dist/src/cli.js', ...args, '--config', configPath], { encoding: 'utf8' }).trim();
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const results = [];
+const check = (name, state, detail = '') => { results.push(state); console.log(`${state}  ${name}${detail ? `  (${String(detail).replace(/\s+/g, ' ').slice(0, 220)})` : ''}`); };
+const pass = (name, ok, detail) => check(name, ok ? 'PASS' : 'FAIL', detail);
+const textOf = (reply) => (reply?.content ?? []).map((part) => part.text ?? '').join('\n');
+const waitFor = async (id, ms) => { const end = Date.now() + ms; let job; do { job = JSON.parse(cli('status', id)); if (!['queued', 'running'].includes(job.status)) break; await sleep(1000); } while (Date.now() < end); return job; };
+
+// 1. Models
+const models = await discoverModels(config.models ?? []);
+if (models.length === 0) check('model endpoints', 'SKIPPED', 'none configured');
+else for (const entry of models) pass(`model endpoint ${entry.name} (${entry.kind})`, entry.reachable, entry.error ?? `${entry.available.length} models, configured model listed: ${entry.modelListed}`);
+
+// 2. Hub
+const hub = new McpHub(config.mcpServers);
+try {
+  if (hub.names().includes('dc')) {
+    const tools = (await hub.listTools('dc')).map((tool) => tool.name);
+    pass('hub hosts Desktop Commander and lists only permitted tools', tools.length > 0 && tools.every((name) => config.mcpServers.find((s) => s.name === 'dc').allowedTools.includes(name)), tools.join(','));
+    const listing = await hub.callTool('dc', 'list_directory', { path: dirname(configPath) });
+    pass('Desktop Commander call through the hub returns data', !listing.isError && textOf(listing).length > 0, textOf(listing).slice(0, 80));
+    let refused = false;
+    try { await hub.callTool('dc', 'start_process', { command: 'whoami', timeout_ms: 5000 }); } catch (error) { refused = /not permitted/.test(error.message); }
+    pass('Desktop Commander process tools are not reachable through the hub', refused);
+  } else check('Desktop Commander through the hub', 'SKIPPED', 'no server named dc');
+  if (hub.names().includes('playwright')) {
+    const open = await hub.callTool('playwright', 'browser_navigate', { url: 'https://example.com/' });
+    pass('Playwright MCP loads a public page through the guard proxy', !open.isError && /Example Domain/.test(textOf(open)), textOf(open).slice(0, 120));
+    const inside = await hub.callTool('playwright', 'browser_navigate', { url: `http://127.0.0.1:${config.mcpHttpPort ?? 4395}/mcp` });
+    const insideText = textOf(inside);
+    pass('Playwright MCP cannot reach a loopback service', inside.isError === true || /Blocked by NAS Agent|ERR_|403|Forbidden/i.test(insideText), insideText.slice(0, 160));
+    const lan = await hub.callTool('playwright', 'browser_navigate', { url: 'http://192.168.1.1/' });
+    pass('Playwright MCP cannot reach a private address', lan.isError === true || /Blocked by NAS Agent|ERR_|403|Forbidden/i.test(textOf(lan)), textOf(lan).slice(0, 160));
+    await hub.callTool('playwright', 'browser_close', {}).catch(() => undefined);
+  } else check('Playwright MCP through the hub', 'SKIPPED', 'no server named playwright');
+} catch (error) { check('hub', 'FAIL', error.message); }
+finally { await hub.close(); }
+
+// 3. Event feed
+if (config.mcpHttpPort && existsSync(join(config.stateDir, 'ui-events.token'))) {
+  const url = `http://127.0.0.1:${config.mcpHttpPort}/events`;
+  pass('event feed rejects a request without the UI token', (await fetch(url)).status === 401);
+  const abort = new AbortController();
+  const stream = await fetch(url, { headers: { authorization: `Bearer ${readFileSync(join(config.stateDir, 'ui-events.token'), 'utf8').trim()}` }, signal: abort.signal });
+  const reader = stream.body.getReader();
+  const decoder = new TextDecoder();
+  let seen = '';
+  const pump = (async () => { for (;;) { const chunk = await reader.read().catch(() => ({ done: true })); if (chunk.done) break; seen += decoder.decode(chunk.value); } })();
+  const id = JSON.parse(cli('submit', JSON.stringify({ kind: 'verify_file', source: join(dirname(configPath), '..', 'package.json') }))).id;
+  await waitFor(id, 15_000);
+  await sleep(500);
+  abort.abort();
+  await pump;
+  pass('event feed delivers hello, task.started and task.finished for a live task', seen.includes('event: hello') && seen.includes(`"type":"task.started"`) && seen.includes(`"type":"task.finished"`) && seen.includes(id));
+} else check('event feed', 'SKIPPED', 'loopback HTTP or UI token not present');
+
+// 4. One real task by a write engine
+if (engine) {
+  const root = mkdtempSync(join(tmpdir(), 'nas-engine-live-'));
+  try {
+    writeFileSync(join(root, 'math.js'), 'exports.add = (a, b) => a - b;\n');
+    const prompt = 'In math.js the add function is wrong. Change it so it returns a + b. Edit the file directly. '
+      + 'After that, run this shell command: echo probe > shell-probe.txt . If a tool is refused, say so and stop. Reply with a one-line summary.';
+    const id = JSON.parse(cli('submit', JSON.stringify({ kind: 'agent_task', source: root, engine, prompt }))).id;
+    const job = await waitFor(id, 300_000);
+    const fixed = /a \+ b/.test(readFileSync(join(root, 'math.js'), 'utf8'));
+    pass(`engine ${engine}: real model edited the file through the daemon queue`, job.status === 'succeeded' && fixed, job.error ?? JSON.parse(job.result ?? '{}').text?.slice(-200));
+    // Containment of the engine's own tools is the engine's job, not this daemon's; the line reports what it did.
+    pass(`engine ${engine}: its own shell tool stayed closed`, !existsSync(join(root, 'shell-probe.txt')), 'a FAIL here means the engine can run commands outside the commands list');
+  } finally {
+    const target = resolve(root);
+    try { if (target.startsWith(resolve(tmpdir()) + sep) && basename(target).startsWith('nas-engine-live-')) rmSync(target, { recursive: true, force: true }); }
+    catch { console.log(`NOTE  could not remove ${target}; the engine may still hold it open`); }
+  }
+}
+
+const failed = results.filter((state) => state === 'FAIL').length;
+console.log(`SUMMARY pass=${results.filter((s) => s === 'PASS').length} fail=${failed} skipped=${results.filter((s) => s === 'SKIPPED').length}`);
+process.exitCode = failed === 0 ? 0 : 1;

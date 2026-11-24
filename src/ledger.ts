@@ -56,7 +56,7 @@ export class Ledger {
     if (input.destination !== undefined && typeof input.destination !== 'string') throw new Error('Invalid destination');
     if (input.expectedSha256 !== undefined && typeof input.expectedSha256 !== 'string') throw new Error('Invalid SHA-256');
     if (input.expectedSha256 && !/^[a-fA-F0-9]{64}$/.test(input.expectedSha256)) throw new Error('Invalid SHA-256');
-    if (input.kind === 'agent_task' && (!['codex', 'claude'].includes(input.engine ?? '') ||
+    if (input.kind === 'agent_task' && (!/^[a-z0-9_-]{1,40}$/.test(input.engine ?? '') ||
         typeof input.prompt !== 'string' || input.prompt.trim().length === 0 || input.prompt.length > 100_000)) {
       throw new Error('Agent task requires engine and prompt (up to 100000 characters)');
     }

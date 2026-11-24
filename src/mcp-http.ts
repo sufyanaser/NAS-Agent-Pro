@@ -10,9 +10,10 @@ import { ExecutionPolicy } from './policy.js';
 import type { Config } from './types.js';
 import { createNasMcpServer } from './mcp-server.js';
 import type { McpHub } from './mcp-hub.js';
+import { AGENT_EVENT_VERSION, type AgentEvents } from './events.js';
 
-function localToken(stateDir: string): string {
-  const path = join(stateDir, 'mcp-local.token');
+function localToken(stateDir: string, file = 'mcp-local.token'): string {
+  const path = join(stateDir, file);
   if (!existsSync(path)) {
     try { writeFileSync(path, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
@@ -22,9 +23,12 @@ function localToken(stateDir: string): string {
   return token;
 }
 
-export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy, hub?: McpHub): Promise<Server> {
+export const UI_EVENTS_TOKEN_FILE = 'ui-events.token';
+
+export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy, hub?: McpHub, events?: AgentEvents): Promise<Server> {
   if (config.mcpHttpPort === undefined) throw new Error('mcpHttpPort is not configured');
   const token = Buffer.from(localToken(config.stateDir));
+  const uiToken = events ? Buffer.from(localToken(config.stateDir, UI_EVENTS_TOKEN_FILE)) : undefined;
   const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config, hub }));
   const nodeHandler = toNodeHandler(handler);
   let port = config.mcpHttpPort;
@@ -36,9 +40,21 @@ export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: 
     if (origin && ![`http://127.0.0.1:${port}`, `http://localhost:${port}`].includes(origin)) {
       reply.writeHead(403).end(); return;
     }
-    if (request.url !== '/mcp') { reply.writeHead(404).end(); return; }
     const authorization = request.headers.authorization;
     const supplied = authorization?.startsWith('Bearer ') ? Buffer.from(authorization.slice(7)) : Buffer.alloc(0);
+    if (request.url === '/events' && events && uiToken) {
+      // Read-only feed for the desktop UI. It has its own token, so a UI never holds the credential that can submit tasks.
+      if (request.method !== 'GET') { reply.writeHead(405, { allow: 'GET' }).end(); return; }
+      if (supplied.length !== uiToken.length || !timingSafeEqual(supplied, uiToken)) { reply.writeHead(401).end(); return; }
+      reply.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+      const send = (name: string, data: unknown): void => { reply.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`); };
+      send('hello', { version: AGENT_EVENT_VERSION, at: new Date().toISOString(), halted: ledger.halted(), tasks: ledger.counts() });
+      const unsubscribe = events.subscribe((event) => send('agent', event));
+      const beat = setInterval(() => reply.write(': keep-alive\n\n'), 20_000);
+      request.on('close', () => { clearInterval(beat); unsubscribe(); });
+      return;
+    }
+    if (request.url !== '/mcp') { reply.writeHead(404).end(); return; }
     if (supplied.length !== token.length || !timingSafeEqual(supplied, token)) { reply.writeHead(401).end(); return; }
     void Promise.resolve(nodeHandler(request, reply)).catch(() => {
       if (!reply.headersSent) reply.writeHead(500);

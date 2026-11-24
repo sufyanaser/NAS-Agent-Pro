@@ -4,7 +4,7 @@ import { link, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import type { Job } from './types.js';
 import { ExecutionPolicy } from './policy.js';
-import { runLocalAgent } from './agent-adapters.js';
+import { engineSpec, runLocalAgent } from './agent-adapters.js';
 import { runBrowserTask } from './browser.js';
 import { sha256 } from './hash.js';
 import { runCodeTask } from './harness.js';
@@ -14,6 +14,8 @@ import type { Config } from './types.js';
 export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSignal, config?: Config): Promise<string> {
   if (job.kind === 'agent_task') {
     if (!config || !job.engine || !job.prompt) throw new Error('Agent task is incomplete');
+    const spec = engineSpec(config, job.engine);
+    if (spec !== 'builtin' && spec.write && job.origin === 'remote') throw new Error('Write engines cannot run for remote clients');
     const workspace = job.origin === 'remote' ? policy.readWorkspace(job.source) : policy.workspace(job.source);
     return runLocalAgent(job.engine, workspace, job.prompt, config, signal);
   }

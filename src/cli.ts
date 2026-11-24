@@ -53,6 +53,11 @@ async function main(): Promise<void> {
   if (command === 'daemon') { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`) }).run(); return; }
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
+  if (command === 'models') {
+    const { discoverModels } = await import('./model.js');
+    console.log(JSON.stringify(await discoverModels(config.models ?? []), null, 2));
+    return;
+  }
   if (command === 'mcp-servers') { console.log(JSON.stringify(config.mcpServers.map((server) => server.name))); return; }
   if (command === 'mcp-tools' || command === 'mcp-call') {
     const hub = new McpHub(config.mcpServers);
@@ -82,7 +87,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-status, remote-approve, remote-revoke');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-status, remote-approve, remote-revoke, models');
     }
   } finally { ledger.close(); }
 }

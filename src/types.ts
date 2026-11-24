@@ -7,7 +7,8 @@ export interface JobInput {
   source: string;
   destination?: string;
   expectedSha256?: string;
-  engine?: 'codex' | 'claude';
+  /** `codex` and `claude` are built in and read-only; any other name refers to an entry in `engines`. */
+  engine?: string;
   prompt?: string;
   origin?: JobOrigin;
 }
@@ -44,6 +45,24 @@ export interface Config {
   commands?: Record<string, CommandSpec>;
   /** OpenAI-compatible chat endpoint for the native coding harness; local or cloud. */
   model?: ModelConfig;
+  /** Ordered list of model endpoints. The first reachable one is used; the next is tried when a request fails. */
+  models?: ModelConfig[];
+  /** External agent programs (OpenCode, Goose, OpenHands, ...) run as engines for `agent_task`. */
+  engines?: Record<string, EngineSpec>;
+  /** Fixed loopback port of a long-lived guard proxy for hosted browser servers such as Playwright MCP. */
+  guardProxyPort?: number;
+}
+
+export interface EngineSpec {
+  executable: string;
+  fixedArgs: string[];
+  /** How the task text reaches the program: appended as the last argument, or written to standard input. */
+  promptVia: 'arg' | 'stdin';
+  /** A write engine may change files in its workspace. It needs a workspace inside a write root and is never offered remotely. */
+  write: boolean;
+  /** Extra non-secret environment values, for example a permission profile for the engine. */
+  env: Record<string, string>;
+  timeoutMs: number;
 }
 
 export interface CommandSpec {
@@ -59,6 +78,8 @@ export interface CommandSpec {
 }
 
 export interface ModelConfig {
+  /** Short label used in logs, discovery output and per-task selection. */
+  name: string;
   baseUrl: string;
   model: string;
   /** Name of the environment variable that holds the API key. The key itself never goes in the config. */

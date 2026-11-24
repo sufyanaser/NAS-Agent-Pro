@@ -2,6 +2,17 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 — Model providers, external engines, event transport, hosted DC and Playwright MCP
+
+- Tool/author: Claude.
+- Branch: `develop`, continuing from `f1580e3`.
+- Changed area: `src/model.ts` (discovery, router, fallback), `src/config.ts`, `src/types.ts` (`models`, `engines`, `guardProxyPort`), `src/agent-adapters.ts`, `src/operations.ts`, `src/ledger.ts`, `src/mcp-server.ts` (generic engines), `src/mcp-http.ts`, `src/daemon.ts`, `src/relay-client.ts` (event transport, halt and relay events), `src/guard-proxy.ts` (fixed port), `src/harness.ts` (router), `src/cli.ts` (`models`), `scripts/verify-local.mjs` (new), `test/platform.test.ts` (new), dependency `@playwright/mcp`, documentation.
+- Reason: owner instruction of 18:54: real-model verification, configurable providers, Desktop Commander through the hub, OpenCode engine, Playwright MCP behind the guard, UFO and Cua, event transport, Goose and OpenHands preparation.
+- Outside the repository: private `data/config.json` gained `guardProxyPort`, two `mcpServers` (Desktop Commander from `G:\PROJECTS\10- DC\dist`, Playwright MCP), three `commands`; `data/playwright-mcp.json` created; scheduled task restarted; one paid model call through OpenCode's stored Anthropic sign-in for the engine test and one more for a probe that hung and was stopped; temporary folders created under %TEMP% and removed. The `engines.opencode` entry was added for the test and removed afterwards.
+- Checks: typecheck PASS; lint PASS; build PASS; 29 tests PASS; relay typecheck PASS; `verify-local` hub, Playwright and event checks PASS; OpenCode edit with a real model PASS; OpenCode shell containment FAIL. Native harness with a real model NOT VERIFIED. UFO and Cua NOT DONE. Goose, OpenHands and ACP prepared only.
+- Commit: this local change set; no push.
+- Remaining: listed under Next step in `PROJECT_STATUS.md`.
+
 ## 2026-11-24 — Guard proxy, coding harness, command policy, MCP hub host/server, audit
 
 - Tool/author: Claude.

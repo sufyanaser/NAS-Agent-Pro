@@ -3,7 +3,7 @@
 Updated: 2026-11-24 (Asia/Baghdad)
 Canonical path: `G:\PROJECTS\nas-agent`
 Branch: `develop`
-Latest implementation commit before this task: `050d346` — Document roadmap: desktop UI, Mini & Pets, open-source evolution
+Latest implementation commit before this task: `f1580e3` — Add guard proxy, native coding harness, command policy and MCP hub host
 Remote: no Git remote configured; nothing pushed.
 Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker `nas-agent-relay`, deployed 2026-11-24).
 
@@ -15,7 +15,11 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 - Job kinds: `verify_file`, `copy_file`, `agent_task` (read-only Codex/Claude), `browser_task` (declared steps, optional `.png` screenshot, never overwrites), `command_task` (one program from the configured `commands` list, no shell, reduced environment, local only), `code_task` (native coding harness).
 - Native coding harness: plan tool, directory listing, ranged reads, literal search, exact-match edits, file writes, named verification commands, repair rounds, rollback from per-file checkpoints, context shortening, OpenAI-compatible model client with retry for local or cloud endpoints.
 - MCP hub as host (persistent connections, one reconnect), client (allow-listed tools) and server (`hub_*` tools on local connections only).
-- Typed in-process event feed (`src/events.ts`, version 1) for the future desktop UI and computer-use adapters.
+- Event feed (`src/events.ts`, version 1) served as authenticated server-sent events on loopback `/events` with a separate read-only token; emits daemon, task, halt and relay events.
+- Model providers: ordered `models` list, discovery (`models` command), per-task selection, fallback with a one-minute cooldown.
+- External engines: generic `engines` adapter for `agent_task` (OpenCode, Goose, OpenHands, Cline shape); write engines are local only.
+- Shared guard proxy on `guardProxyPort` for hosted browser servers.
+- Live private config now hosts Desktop Commander (file tools only) and Playwright MCP (behind the guard proxy) through the hub, and lists three commands: `npm-typecheck`, `npm-lint`, `npm-test`. No engine and no model endpoint is configured.
 - Revocation: a cutoff time stored in the relay's Durable Object invalidates every earlier token immediately; grant records in KV are then removed.
 - Browser network guard: start URL and every page request are refused when they target loopback, private, link-local or internal hosts, or a name resolving to one. Every browser connection goes through a per-task loopback proxy that resolves once and connects to the checked address, with the browser's own resolver, QUIC and non-proxied WebRTC UDP disabled, which closes DNS rebinding. Remote-origin tasks are always guarded. Results are labelled untrusted.
 - MCP control plane: `get_capabilities`, `submit_task`, `submit_browser_task`, `submit_agent_task`, `submit_code_task`, `submit_command_task`, `get_status`, `get_result`, `list_tasks`, `cancel_task`, plus `hub_*` when servers are configured. Available over stdio and bearer-protected loopback HTTP. The remote relay gets the task tools only: no command tool, no hub, and `submit_code_task` only if `remote.allowedKinds` lists it (it does not in the live config).
@@ -25,25 +29,24 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 
 ## Verification evidence (2026-11-24, latest run)
 
-- `npm run typecheck`: PASS. `npm run lint`: PASS. `npm run build`: PASS. Tests: 26 of 26 PASS. `npm --prefix relay run typecheck`: PASS.
-- New tests: coding harness accept-after-repair, rollback, refusal of secrets, outside paths, `.git`, interpreters and unknown checks; command runner without shell and without inherited secrets; context shortening; hub host and server roles with remote exclusion; a page on a name that exists in no DNS loading only through the guard proxy; a name whose DNS answer flips to loopback being refused; junction escape and write-outside refusal on the remote plane; event feed order.
-- Live relay, `node scripts/verify-remote.mjs data\config.json`: 25 of 25 PASS after the revocation fix, including browser tasks through the guard proxy (public page succeeds, loopback blocked). The run with `--restart-task` just before that fix: 27 of 28 PASS; the one FAIL was revocation (see log), since fixed and re-verified without the restart flag. Kill-and-restart recovery itself passed in that run.
-- Scheduled task re-registered with battery and idle stop rules off; state Running; tunnel connected; zero grants listed.
+- `npm run typecheck`: PASS. `npm run lint`: PASS. `npm run build`: PASS. Tests: 29 of 29 PASS. `npm --prefix relay run typecheck`: PASS.
+- `node scripts/verify-local.mjs data\config.json`: Desktop Commander through the hub (tool filter, live listing, process tool refused), Playwright MCP through the guard proxy (public page loads; loopback and `192.168.1.1` get 403), event feed (401 without token; hello, task.started and task.finished for a live task): all PASS. Model endpoints: SKIPPED, none configured.
+- Real model, through the daemon queue: an `agent_task` on the OpenCode engine with `anthropic/claude-haiku-4-5` corrected a file as instructed, PASS. In the same run OpenCode executed a shell command it had been configured to refuse, FAIL for containment. The engine entry was then removed from the live config.
+- Live relay check after these changes: see the development log entry for the result of the final run.
 
 ## Known limits
 
-- Native coding harness against a real model: NOT VERIFIED. No model endpoint is configured on this PC (no Ollama or LM Studio listening, no API key variable). All harness tests use a scripted model.
-- Restart of Windows: NOT VERIFIED. It needs the owner to restart; `scripts/verify-reboot.ps1` is ready and its arm and check steps have not been run.
-- Connection from an actual ChatGPT conversation: NOT VERIFIED, and whether the owner's plan permits write tools is unchecked.
-- `commands` is empty in the live config, so `command_task` and harness checks have nothing to run until the owner lists programs.
-- Open-source audit: licences, releases and activity are verified from the GitHub API; capabilities were not checked against source code; no project has been integrated. See `docs/OSS-AUDIT.md`.
-- Hub: one reconnect attempt per call, no background health checks, no server manager UI. Hosting Playwright MCP or Desktop Commander has not been tried.
-- Event feed is in-process only; no loopback transport, no phase events inside a task.
-- Computer use (mouse, keyboard, screen) is not built.
-- Guard proxy: plain HTTP is forwarded and HTTPS is tunnelled without inspection; it filters by address, not by content.
-- A coding task killed with the process and then cancelled before it runs again leaves its partial edits in place; the backups stay under `stateDir/checkpoints/<job>`.
+- Native coding harness against a real model: NOT VERIFIED. No OpenAI-compatible endpoint is available: Ollama has no models, LM Studio is not running, and the only stored model credentials belong to OpenCode's own sign-in, which this daemon does not read.
+- OpenCode's shell tool could not be closed from outside (see `docs/OSS-AUDIT.md`). A write engine is as powerful as the account it runs under.
+- Microsoft UFO and Cua: not installed, not run, not integrated. Computer use is not built.
+- Goose and OpenHands: not installed; only the adapter shape is ready. No ACP client or server.
+- Restart of Windows: NOT VERIFIED; `scripts/verify-reboot.ps1` has not been run.
+- Connection from an actual ChatGPT conversation: NOT VERIFIED.
+- Open-source capabilities were not checked against source code.
+- Hub: one reconnect per call, no background health checks. Each CLI or MCP process that uses the hub starts its own copies of the hosted servers.
+- Guard proxy filters by address, not by content. The shared proxy has no per-client authentication; it listens on loopback only.
+- A coding task killed with the process and then cancelled before it runs again leaves its partial edits; backups stay under `stateDir/checkpoints/<job>`.
 - Approval is bound to the browser that opened the authorization page; approve only self-initiated requests.
-- Remote `agent_task` returns model text about files under the remote read root to the remote client.
 - No Git remote.
 
 ## Roadmap
@@ -52,4 +55,4 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 
 ## Next step
 
-Owner actions: (1) name a model endpoint in `model` and list programs in `commands`, then run one real `code_task`; (2) run `scripts\verify-reboot.ps1 -Arm`, restart Windows, run it again; (3) connect ChatGPT to `https://nas-agent-relay.sufianaser.workers.dev/mcp` and approve the code. Development: OpenCode engine adapter spike, Playwright MCP through the hub with the guard proxy, loopback event transport.
+Owner: (1) provide one OpenAI-compatible endpoint for the native harness, either a local model loaded in LM Studio or Ollama, or a cloud base URL with its key in an environment variable; (2) decide whether a write engine with its own shell (OpenCode) may be enabled; (3) approve installing UFO and Cua for a computer-use spike, since both take control of the live desktop; (4) run the reboot check; (5) connect ChatGPT. Development without the owner: ACP client, phase events inside tasks, hub health checks.

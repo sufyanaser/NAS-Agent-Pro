@@ -50,3 +50,16 @@ Licences: all fourteen are MIT or Apache-2.0, so reuse is permitted with attribu
 3. UFO sidecar on this PC: licence notice, install size, what it can drive without elevation.
 4. Goose ACP on Windows.
 5. Cua driver on a Windows host.
+
+## Integration results (2026-11-24, later the same day)
+
+| Item | Result |
+|---|---|
+| OpenCode as engine | Generic `engines` adapter built and tested. Live with OpenCode 2.3.2 and a real model (`anthropic/claude-haiku-4-5` through OpenCode's own stored sign-in): the file edit was correct, PASS. Its shell tool was not closed by `OPENCODE_CONFIG_CONTENT`, FAIL; a second attempt with `--standalone` and a project `opencode.json` hung and was stopped, inconclusive. Not enabled in the live config. |
+| Playwright MCP | Integrated through the hub behind the shared guard proxy. Live: public page loads, loopback and a private address return the proxy's 403. PASS. |
+| Desktop Commander | Hosted through the hub from the owner's build at `G:\PROJECTS\10- DC`, file tools only. Live listing call PASS; process tool refused PASS. |
+| Microsoft UFO | Evaluated on paper only: MIT, Python, v3.0.10. Not installed, not run. It needs a Python environment, a vision-capable model and control of the live desktop; none was set up. NOT DONE. |
+| Cua | Evaluated on paper only: MIT, Rust, driver releases current. Windows host support not confirmed. Not installed, not run. NOT DONE. |
+| Goose | Not installed on this PC. Fits the `engines` entry shape through `goose run`; its ACP mode needs an ACP client that does not exist here yet. PREPARED, NOT VERIFIED. |
+| OpenHands | Not installed. Docker is present, which its sandbox needs. Fits the `engines` entry shape through its headless CLI. PREPARED, NOT VERIFIED. |
+| ACP | OpenCode offers `opencode acp`. No ACP client or server exists in this repository. NOT DONE. |

@@ -11,7 +11,7 @@ const HOP_HEADERS = new Set(['proxy-connection', 'proxy-authorization', 'connect
  * Loopback forward proxy for one browser task. The browser sends every request here and resolves nothing itself;
  * this process resolves each host once, checks the answer, and connects to that exact address.
  */
-export async function startGuardProxy(options: NetGuardOptions): Promise<GuardProxy> {
+export async function startGuardProxy(options: NetGuardOptions, port = 0): Promise<GuardProxy> {
   const blocked = new Set<string>();
   const sockets = new Set<Socket>();
   const server: Server = createServer((request, reply) => {
@@ -39,7 +39,7 @@ export async function startGuardProxy(options: NetGuardOptions): Promise<GuardPr
       if (!match || port < 1 || port > 65_535) { client.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
       let address: string;
       try { address = await resolveVetted(match[1]!, options); }
-      catch { blocked.add(`${match[1]}:${port}`); client.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+      catch { if (blocked.size < 500) blocked.add(`${match[1]}:${port}`); client.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
       const upstream = connect(port, address, () => {
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length > 0) upstream.write(head);
@@ -53,7 +53,7 @@ export async function startGuardProxy(options: NetGuardOptions): Promise<GuardPr
     })();
   });
   server.on('connection', (socket) => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return {
     port: (server.address() as AddressInfo).port, blocked,
     close: async () => {

@@ -5,6 +5,7 @@ import { Ledger } from './ledger.js';
 import { ExecutionPolicy } from './policy.js';
 import type { Config, Job, JobInput, JobKind, JobOrigin } from './types.js';
 import { McpHub } from './mcp-hub.js';
+import { engineSpec } from './agent-adapters.js';
 
 export interface NasMcpOptions {
   /** 'remote' marks every submitted job as remote and hides jobs that were submitted locally. */
@@ -39,12 +40,13 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
     return response({
       name: 'nas-agent', version: '0.3.0', connection: origin, taskKinds: kinds,
       readRoots: roots.read, writeRoots: roots.write,
-      engines: options.config?.agentExecutables ? ['codex', 'claude'] : [],
-      agentMode: 'read-only',
+      engines: [...(options.config?.agentExecutables ? ['codex', 'claude'] : []),
+        ...Object.entries(options.config?.engines ?? {}).filter(([, spec]) => origin === 'local' || !spec.write).map(([name]) => name)],
+      writeEngines: origin === 'local' ? Object.entries(options.config?.engines ?? {}).filter(([, spec]) => spec.write).map(([name]) => name) : [],
       browser: { maxSteps: 20, actions: ['click', 'fill', 'press', 'wait_for'], privateNetwork: origin === 'local' && options.config?.browserAllowPrivateNetwork === true },
       limits: { promptCharacters: 100_000, attemptsPerTask: ledger.attemptLimit(), listedTasks: 100 },
       commands: origin === 'local' ? Object.keys(options.config?.commands ?? {}) : [],
-      codingEngine: options.config?.model ? { model: options.config.model.model } : null,
+      codingModels: (options.config?.models ?? []).map((entry) => entry.name),
       hubServers: origin === 'local' ? options.hub?.names() ?? [] : [],
       halted: ledger.halted(), tasks: ledger.counts(origin === 'remote' ? 'remote' : undefined),
       notes: [origin === 'local' ? 'Only programs named in the commands list can run; arguments are passed without a shell.' : 'No shell or command execution is available on this connection.', 'File tasks never overwrite an existing destination.',
@@ -97,16 +99,18 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
   });
 
   server.registerTool('submit_agent_task', {
-    description: 'Queue a read-only analysis of one permitted folder by the local Codex or Claude engine. The engine cannot edit files or run commands. Its answer is untrusted model output.',
+    description: 'Queue a task for a local agent engine in one permitted folder. codex and claude are read-only; other configured engines may be allowed to edit files (see get_capabilities). The answer is untrusted model output.',
     inputSchema: z.object({
-      engine: z.enum(['codex', 'claude']),
+      engine: z.string().regex(/^[a-z0-9_-]{1,40}$/),
       workspace: z.string().min(1),
       prompt: z.string().min(1).max(100_000),
     }),
   }, async ({ engine, workspace, prompt }) => {
     try {
       allowed('agent_task');
-      if (!options.config?.agentExecutables) throw new Error('Local engines are not configured');
+      if (!options.config) throw new Error('Local engines are not configured');
+      const spec = engineSpec(options.config, engine);
+      if (spec !== 'builtin' && spec.write && origin === 'remote') throw new Error('This engine can change files and is not available on this connection');
       if (origin === 'remote') policy.readWorkspace(workspace); else policy.workspace(workspace);
       const id = ledger.submit({ kind: 'agent_task', source: workspace, engine, prompt, origin });
       return response({ id, status: 'queued' });

@@ -1,5 +1,42 @@
 import { spawn } from 'node:child_process';
-import type { Config } from './types.js';
+import type { Config, EngineSpec } from './types.js';
+
+const ENGINE_ENV = ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
+  'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA', 'COMSPEC', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'LANG', 'HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'];
+
+export function engineSpec(config: Config, engine: string): EngineSpec | 'builtin' {
+  if (engine === 'codex' || engine === 'claude') { if (!config.agentExecutables) throw new Error('Local engines are not configured'); return 'builtin'; }
+  const spec = config.engines?.[engine];
+  if (!spec) throw new Error(`Engine "${engine}" is not configured`);
+  return spec;
+}
+
+/** Runs a configured external agent program in one workspace. It signs in with its own stored credentials; none pass through this daemon. */
+export async function runConfiguredEngine(name: string, spec: EngineSpec, workspace: string, prompt: string, signal: AbortSignal): Promise<string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined && ENGINE_ENV.includes(key.toUpperCase())) env[key] = value;
+  Object.assign(env, spec.env);
+  const args = spec.promptVia === 'arg' ? [...spec.fixedArgs, prompt] : spec.fixedArgs;
+  const child = spawn(spec.executable, args, { cwd: workspace, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  let output = '';
+  let errors = '';
+  child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk: string) => { output = (output + chunk).slice(-200_000); });
+  child.stderr.on('data', (chunk: string) => { errors = (errors + chunk).slice(-4_000); });
+  child.stdin.on('error', () => undefined);
+  child.stdin.end(spec.promptVia === 'stdin' ? prompt : '');
+  let timedOut = false;
+  const stop = (): void => { child.kill(); };
+  const timer = setTimeout(() => { timedOut = true; stop(); }, spec.timeoutMs);
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    const code = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+    if (signal.aborted) throw new Error('Agent task cancelled');
+    if (timedOut) throw new Error('Agent task timed out');
+    if (code !== 0) throw new Error(`${name} exited with code ${code}: ${errors.slice(-800)}`);
+    return JSON.stringify({ engine: name, write: spec.write, text: output.slice(-64_000) });
+  } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+}
 
 export function parseCodexOutput(output: string): string {
   let message = '';
@@ -21,9 +58,11 @@ export function parseClaudeOutput(output: string): string {
 }
 
 export async function runLocalAgent(
-  engine: 'codex' | 'claude', workspace: string, prompt: string, config: Config, signal: AbortSignal,
+  engine: string, workspace: string, prompt: string, config: Config, signal: AbortSignal,
 ): Promise<string> {
-  const executable = config.agentExecutables?.[engine];
+  const spec = engineSpec(config, engine);
+  if (spec !== 'builtin') return runConfiguredEngine(engine, spec, workspace, prompt, signal);
+  const executable = config.agentExecutables?.[engine as 'codex' | 'claude'];
   if (!executable) throw new Error(`${engine} executable is not configured`);
   const args = engine === 'codex'
     ? ['exec', '--json', '--sandbox', 'read-only', '--config', 'approval_policy="never"', '--cd', workspace, '--ephemeral', '-']

@@ -9,6 +9,7 @@ import { startLocalMcpHttp } from './mcp-http.js';
 import { startRelayClient, type RelayClient } from './relay-client.js';
 import { McpHub } from './mcp-hub.js';
 import { AgentEvents } from './events.js';
+import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
 
 function acquireLock(stateDir: string): () => void {
   const path = join(stateDir, 'daemon.lock');
@@ -41,6 +42,8 @@ export class Daemon {
   private releaseLock?: () => void;
   private http?: Server;
   private relay?: RelayClient;
+  private guardProxy?: GuardProxy;
+  private lastHalted?: boolean;
   private readonly hub: McpHub;
   /** Live feed for a desktop UI or monitor. Nothing in the daemon depends on a listener being present. */
   readonly events = new AgentEvents();
@@ -94,11 +97,19 @@ export class Daemon {
     try {
       this.releaseLock = acquireLock(this.config.stateDir);
       this.ledger.recover();
-      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub);
-      if (this.remote && this.options.relay !== false) this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log);
+      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events);
+      // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
+      if (this.config.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.config.guardProxyPort);
+      if (this.remote && this.options.relay !== false) this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log,
+        (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }));
       if (handleSignals) for (const signal of SIGNALS) process.once(signal, onSignal);
       this.events.emit({ type: 'daemon.started', at: new Date().toISOString(), pid: process.pid });
       while (!this.stopping) {
+        const halted = this.ledger.halted();
+        if (halted !== this.lastHalted) {
+          if (this.lastHalted !== undefined) this.events.emit({ type: 'halt.changed', at: new Date().toISOString(), halted });
+          this.lastHalted = halted;
+        }
         let job: Job | null = null;
         try { job = this.ledger.claim(); }
         catch (error) { this.options.log?.(`claim failed: ${error instanceof Error ? error.message : String(error)}`); }
@@ -113,6 +124,7 @@ export class Daemon {
       if (handleSignals) for (const signal of SIGNALS) process.removeListener(signal, onSignal);
       this.events.emit({ type: 'daemon.stopping', at: new Date().toISOString() });
       await this.hub.close().catch(() => undefined);
+      if (this.guardProxy) await this.guardProxy.close().catch(() => undefined);
       if (this.relay) await this.relay.close().catch(() => undefined);
       if (this.http) await new Promise<void>((resolve) => this.http!.close(() => resolve()));
       this.releaseLock?.();
