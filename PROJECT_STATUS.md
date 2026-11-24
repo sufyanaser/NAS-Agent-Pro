@@ -37,6 +37,14 @@ Everything from `84b3504` is kept (daemon and ledger, recovery, job kinds, nativ
 - **Grants:** all leftover OAuth records were revoked on the owner's instruction (16, then 5 that the first listing did not show); every grant created by the verification runs was revoked afterwards; `remote-status` reports **0 grants** before ChatGPT is connected.
 - **Permissions preserved:** read and write roots, `commands`, hub servers, models, engines and computer-use settings in the private config are identical to the backup taken before the interactive features were enabled; only `remote.interactive`, two `remote.allowedKinds`, `gitExecutable` and `bridge` were added then.
 
+## ChatGPT connector: attempted, blocked by a defect found in a real browser (2026-11-24, night)
+
+On the owner's instruction the connector was added in ChatGPT on the web (Chrome, signed in): custom MCP server **"NAS Agent Pro MCP"**, URL `https://nas-agent-relay.sufianaser.workers.dev/mcp`, OAuth. (The name "NAS Agent Pro" was taken by an older uploaded plugin of the same owner, left untouched.) The relay's authorization page appeared with ChatGPT's stable redirect URI, the code was approved on the PC, and then **the browser blocked the redirect back to ChatGPT**: the page serves `form-action 'self'`, and Chromium applies it to the redirect after the POST. Result: **not connected**. The ChatGPT desktop app was not used (access to it was declined three times).
+- Cause proven and fix tested in Chrome on a local copy: `relay/proposed/authorize-form-action.patch` (allow the form to redirect to the validated redirect URI's origin only). **Not deployed: it needs the owner's approval** (Worker change).
+- `scripts/verify-chatgpt-readiness.mjs` now checks for it and fails 2 checks on the live Worker until the patch is deployed (29 of 31 PASS now).
+- One orphaned grant from the attempt is on the relay (`remote-status`: 1).
+- **Another tool edited `relay/src/index.ts` and `relay/proposed/e2e-node.mjs` in this repository at the same time** (diagnostic logging in the authorization handler, uncommitted). I left those two files exactly as found and committed only my own files; whoever is making that change should know it will be deployed together with anything deployed from `relay/src`.
+
 ## Known limits
 
 - **Real ChatGPT conversation driving the tools: NOT VERIFIED.** The owner has not added the connector. OpenAI's help article says custom MCP servers have full support on Business and Enterprise/Edu on the web and read and fetch permissions for Pro; which applies to this owner's plan, how many of the 54 tools are allowed, whether image results render and how often ChatGPT confirms are unknown. The scripts behave like ChatGPT's client; they are not ChatGPT.
@@ -55,4 +63,4 @@ Everything from `84b3504` is kept (daemon and ledger, recovery, job kinds, nativ
 
 ## Next step
 
-Owner, in this order: (1) connect ChatGPT with the setup card in `docs/CHATGPT-CONNECTOR.md` (URL `https://nas-agent-relay.sufianaser.workers.dev/mcp`, OAuth, approve the code on the PC) and run the test conversation there; (2) if the web channel is wanted, `npm run cli -- bridge-login chatgpt` (and `claude`), enable it in the config and verify against the real sites; (3) reboot check. Development: a ChatGPT-driven chained task across hub, browser and computer use; idle close for the browser; session journal pruning; per-grant revocation if the owner wants it.
+Owner, in this order: (1) decide whether to deploy `relay/proposed/authorize-form-action.patch` (the connector cannot finish connecting without it); then open "NAS Agent Pro MCP" in ChatGPT, connect again, approve the new code (`npm run cli -- remote-approve <CODE> --config data\config.json`) and run the test conversation (`docs/CHATGPT-CONNECTOR.md`); (2) if the web channel is wanted, `npm run cli -- bridge-login chatgpt` (and `claude`), enable it in the config and verify against the real sites; (3) reboot check. Development: a ChatGPT-driven chained task across hub, browser and computer use; idle close for the browser; session journal pruning; per-grant revocation if the owner wants it.

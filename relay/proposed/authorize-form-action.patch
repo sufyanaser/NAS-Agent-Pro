@@ -1,0 +1,29 @@
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -76,7 +76,7 @@
+   return `${chars.slice(0, 4).join('')}-${chars.slice(4).join('')}`;
+ }
+ 
+-function page(title: string, body: string, script = ''): Response {
++function page(title: string, body: string, script = '', redirectOrigin = ''): Response {
+   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title>
+ <style>
+@@ -91,7 +91,7 @@
+ </style></head><body><main>${body}</main>${script}</body></html>`;
+   return new Response(html, { headers: {
+     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
++    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'${redirectOrigin ? ` ${redirectOrigin}` : ''}; base-uri 'none'; frame-ancestors 'none'`,
+   } });
+ }
+ 
+@@ -168,7 +168,7 @@
+ else if(d.status==='expired'){s.textContent='انتهت المهلة. أعد المحاولة من التطبيق.';}
+ else setTimeout(tick,2000);}).catch(function(){setTimeout(tick,4000)});}
+ setTimeout(tick,2000);})();
+-</script>`);
++</script>`, new URL(authRequest.redirectUri).origin);
+       reply.headers.append('set-cookie', `__Host-nas_auth=${id}; Path=/; Max-Age=${PENDING_TTL_SECONDS}; HttpOnly; Secure; SameSite=Lax`);
+       return reply;
+     }

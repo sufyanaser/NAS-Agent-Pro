@@ -47,6 +47,7 @@ async function connect(redirectUri, scope) {
   authorize.search = new URLSearchParams(params).toString();
   const consent = await fetch(authorize, { redirect: 'manual' });
   const cookie = (consent.headers.get('set-cookie') ?? '').split(';')[0];
+  const consentCsp = consent.headers.get('content-security-policy') ?? '';
   const code = /class="code ltr"[^>]*>([A-Z0-9]{4}-[A-Z0-9]{4})</.exec(await consent.text())?.[1];
   if (!code) return { ok: false, why: `no approval code (HTTP ${consent.status})` };
   cli('remote-approve', code);
@@ -55,7 +56,7 @@ async function connect(redirectUri, scope) {
   const tokenReply = await fetch(asMeta.token_endpoint, form({ grant_type: 'authorization_code', code: location.searchParams.get('code') ?? '', redirect_uri: redirectUri, client_id: registration.client_id, code_verifier: verifier, resource: prm.resource }));
   const tokens = await tokenReply.json();
   grants.push({ clientId: registration.client_id, refresh: tokens.refresh_token });
-  return { ok: true, location, state, tokens, tokenStatus: tokenReply.status, clientId: registration.client_id };
+  return { ok: true, location, state, tokens, tokenStatus: tokenReply.status, clientId: registration.client_id, consentCsp, redirectOrigin: new URL(redirectUri).origin };
 }
 let access;
 for (const [label, redirectUri, scope] of [
@@ -66,6 +67,11 @@ for (const [label, redirectUri, scope] of [
   if (!flow.ok) { check(`OAuth flow, ${label}`, false, flow.why); continue; }
   const returned = flow.location.href.startsWith(redirectUri) && flow.location.searchParams.get('state') === flow.state && Boolean(flow.location.searchParams.get('code'));
   check(`OAuth flow, ${label}: redirects to the exact URI with code and state`, returned, flow.location.origin + flow.location.pathname);
+  // A browser (Chromium) applies the page's form-action rule to the redirect that follows the form's POST. If the authorization page
+  // allows only 'self', the browser refuses to go back to ChatGPT and the page hangs on "completing", although every server-side step
+  // passes. A script that is not a browser cannot see this, so the header itself is checked. (Found 2026-11-24 in a real Chrome run.)
+  check(`OAuth flow, ${label}: the authorization page's CSP lets its form redirect to ${flow.redirectOrigin}, and only there`,
+    new RegExp(`form-action 'self' ${flow.redirectOrigin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(;|$)`).test(flow.consentCsp), flow.consentCsp.match(/form-action[^;]*/)?.[0] ?? 'no form-action');
   check(`OAuth flow, ${label}: the redirect carries iss equal to the issuer (RFC 9207)`, flow.location.searchParams.get('iss') === asMeta.issuer, `iss=${flow.location.searchParams.get('iss')}`);
   check(`OAuth flow, ${label}: token exchange with PKCE and the resource parameter, no client secret`, flow.tokenStatus === 200 && flow.tokens.token_type?.toLowerCase() === 'bearer' && typeof flow.tokens.refresh_token === 'string' && Number(flow.tokens.expires_in) > 0, `HTTP ${flow.tokenStatus}, expires_in ${flow.tokens.expires_in}`);
   access ??= flow.tokens.access_token;

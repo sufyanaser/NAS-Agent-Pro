@@ -2,6 +2,19 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 (late night) — Claude — ChatGPT connector added in the browser; blocked by a CSP defect; fix prepared, not deployed
+
+- Tool/author: Claude. Branch: `develop` (docs, script and a patch file only). Nothing pushed, nothing deployed.
+- Request (owner): add the NAS Agent Pro connector to ChatGPT. Access to the ChatGPT desktop app was declined three times, so the owner chose the web: signed-in Chrome on chatgpt.com. The user denied the desktop app's access dialog; it was not worked around.
+- Done: Settings, Plugins, Add, custom MCP server: name "NAS Agent Pro MCP" (the name "NAS Agent Pro" was refused as taken; it belongs to an older uploaded plugin by the same owner, inspected read-only and left alone), URL `https://nas-agent-relay.sufianaser.workers.dev/mcp`, OAuth, risk acknowledgement ticked as part of the request. The relay's authorization page appeared (client ChatGPT, redirect host chatgpt.com); the code was approved on the PC; one grant was created.
+- Failed: the browser never returned to ChatGPT. Cause found and proven in Chrome with a `securitypolicyviolation` event on a local scratch copy of the Worker: the authorization page's `form-action 'self'` blocks the 302 to ChatGPT's origin. The same copy with `form-action 'self' <redirect origin>` redirected correctly. All earlier scripts used HTTP calls, so none could see it.
+- Prepared, not deployed: `relay/proposed/authorize-form-action.patch` (applies cleanly to `HEAD`). Deploying a Worker change is the owner's decision. `scripts/verify-chatgpt-readiness.mjs` gained a check for the header; against the live Worker it now reports 29 PASS and 2 FAIL, which is the true state.
+- Mistakes on the way: a first local test hung because I re-fetched the authorization page from inside it (new pending request, cookie replaced); a first edit script replaced only part of the change (CRLF line endings; a plain string used as a template). Both found and corrected before anything was recorded as a result.
+- Concurrent edits by another tool: `relay/src/index.ts` and `relay/proposed/e2e-node.mjs` were modified (uncommitted) by someone else during this work. I reverted only my own hunks, left theirs, and committed only my files. Checks run on `relay/src` earlier in the session were against the committed code.
+- Cleanup: the scratch Worker was stopped (no listener on 8799); my extra Chrome tabs were closed; the stuck authorization tab was left in place. One orphaned relay grant remains (clear it with the reconnect or `remote-revoke`).
+- NOT VERIFIED: ChatGPT actually calling a NAS tool; any ChatGPT-side behaviour after authorization.
+- Commit: my files only.
+
 ## 2026-11-24 (night) — Claude — OAuth storage fix deployed to the live Worker and verified
 
 - Tool/author: Claude. Branch: `deploy/oauth-do-store` from `develop` at `1488b71`, then merged into `develop` locally. Nothing pushed.

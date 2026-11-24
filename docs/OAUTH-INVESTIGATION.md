@@ -189,3 +189,15 @@ The repository checks pass with the change: typecheck, lint, build, 50 of 50 tes
 ### What this does and does not show
 
 It shows that the Worker behaves exactly as before for every client-visible flow, that OAuth records now live in the Durable Object and persist, and that listing and revocation are exact immediately, which is where the old design visibly lagged. It does not show a change in the earlier 1-in-7 failure (it never recurred, so there is nothing to compare), nor behaviour from another region or from ChatGPT's own backend.
+
+## 11. A browser-only defect found while connecting ChatGPT (2026-11-24, night)
+
+**Symptom.** Adding the connector in ChatGPT on the web (Add, custom MCP server, OAuth) reached the relay's authorization page, the code was approved on the PC (`approved: true`, one grant created), and the page then stayed on "approved, completing" forever. ChatGPT never received its authorization code, so the connector could not finish connecting.
+
+**Cause, proven.** The authorization page is served with `form-action 'self'`. When the page submits its hidden form to `/authorize/complete`, the Worker answers with a 302 to ChatGPT's redirect URI on another origin. Chromium applies the page's `form-action` rule to that redirect, so the browser refuses to follow it. Reproduced in Chrome against a local copy of the Worker: a `securitypolicyviolation` event for `form-action`, the page unchanged. Every earlier check (`verify-remote`, the probe, the workflow, the readiness script) drives the flow with HTTP calls, not a browser, so none could see it.
+
+**Fix, tested in Chrome locally, not deployed.** Let the authorization page allow its form to redirect to the origin of the redirect URI that was just validated against the allow-list, and only that origin: `form-action 'self' https://chatgpt.com`. In the same Chrome run, the fixed copy sent the browser to `.../callback?code=...&state=...&iss=...`. No redirect rule, allow-list or token logic changes. Patch: `relay/proposed/authorize-form-action.patch` (three small hunks in `relay/src/index.ts`; applies cleanly to `HEAD`; `git apply --ignore-whitespace` from `relay`). A test mistake worth recording: reading the authorization page a second time from inside the page creates a new pending request and replaces the cookie, which looks like a failure of the fix and is not.
+
+**Guard against regression.** `scripts/verify-chatgpt-readiness.mjs` now checks the page's CSP header for each redirect shape. Against the current live Worker it **fails 2 checks** (`form-action 'self'` only); it will pass after the patch is deployed.
+
+**State.** The connector exists in ChatGPT as "NAS Agent Pro MCP" but is not authorized; one orphaned grant on the relay belongs to that attempt. Deploying the patch is the owner's decision. Afterwards: apply the patch, `npm --prefix relay run typecheck`, `npx wrangler deploy` (rollback target `448f39d3-e233-4df3-9e7e-5fcef7adb568`), run the readiness check, then reconnect from the connector's page in ChatGPT and approve the new code.
