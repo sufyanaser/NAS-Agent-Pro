@@ -2,6 +2,15 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 (end of night, second entry) — Claude — real interactive session driven from ChatGPT
+
+- Tool/author: Claude drove ChatGPT (web, Chrome) as the owner asked ("do all of it"). Branch `develop`. Nothing pushed, no code or Worker change in this entry; only a workspace folder `remote\chat-demo` (ignored by Git) was created by me, empty, as `docs/CHATGPT-CONNECTOR.md` prescribes.
+- What ChatGPT did through "NAS Agent Pro MCP", checked afterwards by me on disk and in `data/workbench.db`: opened session `b5f453d2-9682-4daa-9c92-97cacbf6b5cf` on `remote\chat-demo`; wrote `package.json`, `sum.js` (bug) and `sum.test.js`; `npm-test` failed with `-1 !== 5`; checkpoint `good-start` (my prompt placed it before the fix, my mistake, noted by ChatGPT); `fs_edit` fix, `npm-test` passed, diff shown; Git refused ("The workspace is not a Git repository root. Use the init operation first", exit 128) and ChatGPT stopped, as instructed, instead of working around it; after my go-ahead: checkpoint `good-fixed`, Git init, branch `fix-sum`, commit `27af400d38a17ab7953c8a2655daec98e08d5ea7` ("Fix sum", 3 files); deliberate bad change (`return "oops"`), `npm-test` failed (`'oops' !== 5`); rollback to `good-fixed` (1 change reverted, 0 conflicts, SHA-256 match); `npm-test` passed again; memory note `f1ad7ee5-567d-4dee-ab0f-17911482f6cb` saved.
+- Independent checks by me: `sum.js` returns `a + b`; `git log` shows the one commit with that id; branch `fix-sum`; working tree clean; `node --test` 1 of 1 PASS; the note id exists in the `notes` table; the session is `open`, origin `remote`; no `data/relay-refused.log` was created (no request was refused in the whole run); relay grants stay 1 (ChatGPT's).
+- New conversation, connector memory only: ChatGPT retrieved the note by id and reported session, both checkpoints, the commit id and the four test outcomes, all matching the above. It said it did not re-run anything.
+- Findings: the guard behaved as designed (Git outside a repository root refuses with a plain message; ChatGPT stops on a refusal when told to). ChatGPT needed no confirmation prompts for reads, edits, commands, checkpoints, Git or memory in this plan, and each reply took 5 to 56 s. The 104 rows in `interactive_audit` include this run.
+- Not verified: the browser, bridge-to-Claude and computer tools from ChatGPT; image results; the plan's limit on the number of tools (all tools used here were available); behaviour after the access token expires (3600 s) during a long chat. The demo session was left open and `remote\chat-demo` was left in place (a nested Git repository inside the Git-ignored `remote\` folder).
+
 ## 2026-11-24 (end of night) — Claude — CSP fix deployed, ChatGPT connected, newer MCP protocol handled, first real tool call
 
 - Tool/author: Claude. Branch: `develop`. Nothing pushed. One Worker deployment, on the owner's explicit "انشر".
