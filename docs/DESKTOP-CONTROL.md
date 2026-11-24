@@ -1,0 +1,106 @@
+# Universal Desktop Control
+
+Started 2026-11-25 (Asia/Baghdad). Branch `feature/universal-desktop-control`, from `develop` (rollback tag `rollback/pre-desktop-control`). Brief: let ChatGPT operate the owner's desktop and local applications through NAS Agent Pro, with evidence returned to the conversation. ChatGPT stays the intelligence; NAS Agent Pro stays the local execution platform. No new AI engine, no Rust, no change of the base architecture, the Desktop UI and Mini & Pets are kept.
+
+Status labels used below and in the reports: **VERIFIED** (observed working, evidence named), **FAILED**, **NOT VERIFIED** (built but not observed, or observed only partly), **PENDING** (not started).
+
+## 1. What exists today (read 2026-11-25)
+
+| Part | Where | What it does | Limit that matters |
+|---|---|---|---|
+| Windows driver | `scripts/computer-use.ps1`, `src/computer-use.ts` | `list_windows`, `tree` (200 controls), `read_text`, `set_value`, `invoke`, `type_text`, `press_key`, `click` (inside the window), `screenshot`, `close_window`, on windows of `computerUse.allowedApps` only | A **new PowerShell process per call** (slow, no reuse, no telemetry); one PNG window shot, scaled by width only; no displays, regions, tiling or JPEG; the live config permits `notepad.exe` only |
+| Interactive facade | `src/interactive.ts` (`ComputerFacade`) | `computer_windows`, `computer_tree`, `computer_screenshot`, `computer_act`; one lease so the PC and a remote client never drive the desktop together; calls serialised; audit rows; untrusted labelling | The remote switch `remote.interactive.computer` is **off**; remote images above 70,000 base64 characters were silently dropped by ChatGPT (measured: 69,224 arrived, 97,440 did not) so a PNG window shot rarely arrives |
+| Browser | `src/interactive.ts` (`BrowserFacade`), hosted Playwright MCP | `browser_*` on public pages | A page image over the limit is replaced by a note, not made smaller |
+| Hub | `src/mcp-hub.ts`, `src/hub-guard.ts` | Hosts stdio/HTTP MCP servers (`dc`, `playwright`), lists their permitted tools | Local only; no health check, no latency, connects lazily |
+| Policy | `src/policy.ts`, `src/path-guard.ts` | Path guard for files, commands without a shell | Nothing for applications, windows or input |
+| Audit | `src/store.ts` (`interactive_audit`) | One row per call (time, origin, tool, 300 characters) | No duration, outcome, approval or window |
+
+## 2. Gaps against the brief
+
+1. **Application Manager**: no discovery of installed applications, no launch, no status monitoring, close only as a polite window close. *PENDING.*
+2. **Window Manager**: list and close only; no focus as a tool, move, resize, minimise, maximise. *PENDING.*
+3. **Display Manager**: none. *Reading displays done in phase 1 (`desktop_displays`); switching or moving between displays PENDING (phase 2).*
+4. **Screen Vision**: window PNG only; no display, region, tiling, adaptive compression; images are dropped by ChatGPT above ~70k characters. *Done in phase 1, see section 7; arrival inside the ChatGPT interface NOT VERIFIED.*
+5. **UI Automation**: tree, read, set value, invoke exist; no search by query, toggle, select, expand, scroll, element capture. *PENDING.*
+6. **Input Control**: left click, typed text, a small key set; no double or right click, drag and drop, scroll, wider shortcuts. *PENDING.*
+7. **Application Integration**: no registry that prefers a native API or an MCP server over screen driving. *PENDING.*
+8. **MCP Hub Manager**: no health, latency or integration view. *PENDING.*
+9. **Task Orchestrator**: `computer_task` runs up to 30 declared steps, no expectations, no evidence bundle, no multi-application plans. *PENDING.*
+10. **Remote model**: desktop control cannot be given to a remote client in any graded way; no approvals, no emergency stop, no protection against capturing credentials on screen. *PENDING (phase 3, before any remote enablement).*
+11. **Invocation experience**: per-call process start, no session reuse, no reconnect, no latency telemetry. *Done in phase 1 for pictures (persistent host, replaced automatically, `desktop_status`); the input steps still start one PowerShell per call until phase 4.*
+
+## 3. Permission model for remote desktop control (design)
+
+Rule: **nothing the current restrictions block is opened until its safe replacement exists and has been tested.** Enabling any of this for a remote client is a change to the owner's private config and needs the owner's approval.
+
+- **Per-application grants**, not one global switch: each permitted application is named by process (`desktop.apps`), with a tier: `observe` (list windows, screenshots, read text), `interact` (UI Automation actions, input inside that application's windows), `manage` (launch, close, move, resize). A tier never implies the one above it.
+- **Origin is separate from grant**: the PC always has what is configured; a remote client has only the tiers listed under `remote.interactive.desktop`, per application.
+- **Local approvals** for sensitive operations (launch, close, typing into an unnamed field, anything the owner marks `approval: always`): a pending request is recorded and shown to the owner (Mini & Pets panel, CLI); the remote call answers `approval_required` with an id and does not wait past the relay's 25 s limit.
+- **Emergency stop**: one switch, separate from the job halt, that refuses every desktop call at once, ends the host process, and can be thrown from the CLI and the companion.
+- **Audit**: every call is recorded with origin, tool, application, window, duration, outcome and approval id; the Activity screen shows it.
+- **Concurrency**: one desktop lease (already present); a second origin is refused with who holds it and until when.
+- **Credential and private data protection**: configured `deniedApps` (password managers and similar) are never captured, listed with titles, or typed into; a display or region capture that overlaps such a window is refused or has the window masked. Window titles and control text are untrusted data.
+- **No Administrator by default**: the host runs at the signed-in user's normal integrity; an elevated window is reported as not controllable instead of being forced.
+
+## 4. Order of integration for an application
+
+Native API, then MCP, then UI Automation, then visual computer use. The registry (phase 5) records, per application, which of these exist **and have been tested**; no application is claimed as supported before a real test on it. Target applications named in the brief (Figma and Figwright, Photoshop, Illustrator, Premiere Pro, After Effects, DaVinci Resolve, Cubase Pro, VS Code, Claude Desktop, Codex): **NOT VERIFIED, none tested.** Testing starts with test applications (Notepad, a test window of our own) and moves to these only after the owner approves.
+
+## 5. Phases and what proves each
+
+| Phase | Scope | Proof required |
+|---|---|---|
+| 1 | Persistent desktop host (session reuse, auto reconnect, latency telemetry); Display Manager (read); Screen Vision: display, window and region capture, adaptive compression, resizing and tiling; browser screenshots fitted the same way | Real captures of a test window with known colours survive compression (pixels checked); every output within its budget; tiles cover the capture; a rich-page browser screenshot that was dropped before arrives in ChatGPT |
+| 2 | Application Manager and Window Manager (permitted applications) | Launch and close a test application, move and resize its window, read it back |
+| 3 | Permission tiers, approvals, emergency stop, audit, denied applications | Each refusal and the stop tested; no regression of the existing tools |
+| 4 | UI Automation search and patterns, Input Control (double and right click, drag and drop, scroll, shortcuts) | A scripted edit in Notepad and a drag in a test window, verified |
+| 5 | Integration registry and Hub Manager (health, latency) | Registry reports only tested routes; hub health matches a deliberately stopped server |
+| 6 | Task Orchestrator (multi-step, expectations, evidence, more than one application) | A plan across two applications with a deliberate failure that is reported with evidence |
+| 7 | From ChatGPT: end-to-end acceptance on test applications, then target applications after approval | Evidence from inside ChatGPT conversations |
+
+## 6. Constraints kept
+
+Typecheck, lint, build and tests after each effective phase; no commit when they fail; no push or deploy without approval; documentation and `DEVELOPMENT_LOG.md` updated; Arabic and right-to-left for anything shown to the owner (the Desktop UI already does this; tool results stay machine-readable English with fields the assistant can render in Arabic).
+
+## 7. Phase 1 result (2026-11-25)
+
+**What was built**
+
+- `scripts/desktop-host.ps1`: one long-running, hidden Windows PowerShell host. Its C# helpers (System.Drawing, user32, dwmapi, shcore) are compiled once. It is DPI-aware and speaks JSON lines `{rid, action, args}`. Actions: `ping`, `displays`, `window_bounds` (permitted applications only), `capture`, `external`, `fit`, `drop`. Captures are kept in memory: 12 at most, for 5 minutes.
+- `src/desktop-host.ts`: the client.
+  - Starts on first use and serialises calls.
+  - Replaces a host that hangs (timeout) or exits, on the next call.
+  - Keeps latency telemetry per action (count, errors, p50, p95, max).
+- `src/vision.ts`: budgets per connection, 66,000 base64 characters for remote and 600,000 for the PC.
+  - **Fitting:** PNG first, then JPEG at quality 85 down to 40, and only then a smaller size.
+  - **Tiles:** a grid of tiles of at most 1280x720 capture pixels.
+  - **Ownership:** a connection sees only its own captures.
+  - **Coordinate mapping:** every picture comes with a text block that maps it back to the screen.
+- **Tools.**
+  - `desktop_displays`, `desktop_capture` (a window, plus a display or region only when `computerUse.screenCapture` is true), `vision_view` (a tile or region of a capture) and `desktop_status`.
+  - `computer_screenshot` and `browser_screenshot` now return fitted pictures with a `captureId`. A page picture is fitted instead of being dropped.
+  - The desktop tools follow the existing `computer` switch, so they stay local while `remote.interactive.computer` is off.
+  - `vision_view` and `desktop_status` appear remotely because the remote browser is on.
+
+**Evidence**
+
+- Unit tests (`test/vision.test.ts`): tiles cover every pixel exactly once, invalid tiles and regions are refused, the remote budget cannot be raised by the caller, another connection's capture is unknown, and an over-budget result is refused. The host client handles noise, keeps order, recovers from a hang and from a crash, and a permanent stop is final. These tests found and fixed a real defect: the late exit of a replaced host failed the new host's start.
+- Live (`node scripts/verify-vision.mjs`, 12/12):
+  - **Known colours:** a test window's pure red, green, blue, white and black came back exactly after fitting.
+  - **Budgets and tiles:**
+    - Display 0 (3840x1080) arrives at 1344x378, JPEG, about 64k characters.
+    - Display 1 (2560x1080) and display 2 (1920x1080, at negative coordinates) also fit within the remote budget.
+    - Six 1280x540 tiles of display 0 each fit at full scale.
+    - The PC gets display 0 at full scale, about 468k characters.
+  - **Refusals:** a window of an application that is not permitted is refused, and so is a capture owned by the other connection.
+  - **Latency:** host start about 0.4 s, capture 20–30 ms, fit 20–500 ms.
+- Through the public relay (`verify-workflow`, 41/41): `browser_screenshot` arrives as a fitted 40 KB PNG. Relay regression is 25/25.
+
+**Not verified or open**
+
+- Seeing the picture inside the ChatGPT interface. Claude in Chrome refused every page action in this session (its tab-group check failed), so it could not be driven.
+- Two input checks fail in this session:
+  - `verify-interactive-local` 7/8: `^a` arrived as a literal "a", so the test Notepad was not emptied.
+  - `verify-local`: a typed-text read-back.
+  - Both are in `scripts/computer-use.ps1` (SendKeys), which phase 1 did not change. The owner's desktop also appeared to be in use during the runs.
+  - This is carried into phase 4, which replaces SendKeys with SendInput and virtual keys.

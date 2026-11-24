@@ -125,6 +125,7 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
   registerSearchTools(server, bench);
   bench.browser?.register(server, bench.origin);
   bench.computer?.register(server, bench.origin);
+  bench.vision?.register(server, bench.origin);
   bench.bridge?.register(server, ledger);
 
   const memory = bench.memory;

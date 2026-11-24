@@ -7,6 +7,8 @@ import { assertPublicUrl } from './netguard.js';
 import { parseComputerSteps, windowsDriver, type ComputerAction, type ComputerDriver } from './computer-use.js';
 import { recordAudit } from './store.js';
 import { failure, response } from './mcp-workbench.js';
+import { IMAGE_BUDGET, MIN_BUDGET, type Vision } from './vision.js';
+import type { DesktopHost } from './desktop-host.js';
 
 /**
  * Interactive browser and desktop tools for ChatGPT, built on components that already exist: the hosted Playwright MCP
@@ -55,13 +57,21 @@ export function blocksFrom(result: unknown, maxText: number, maxImage: number): 
 
 export class BrowserFacade {
   private readonly lease = new Lease('browser');
-  constructor(private readonly hub: McpHub, private readonly db: DatabaseSync, readonly serverName = 'playwright') {}
+  constructor(private readonly hub: McpHub, private readonly db: DatabaseSync, readonly serverName = 'playwright', private readonly vision?: Vision) {}
 
   private async call(origin: JobOrigin, tool: string, args: Record<string, unknown>, audit: string) {
     this.lease.take(origin);
     recordAudit(this.db, origin, `browser:${tool}`, audit);
     const result = await this.hub.callTool(this.serverName, tool, args);
-    return blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, imageLimit(origin));
+    if (!this.vision) return blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, imageLimit(origin));
+    const out = blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, Number.MAX_SAFE_INTEGER);
+    const content: Block[] = [];
+    for (const block of out.content) {
+      if (block.type !== 'image') { content.push(block); continue; }
+      const record = await this.vision.addExternal(origin, block.data, 'browser page');
+      content.push(...await this.vision.view(origin, record.id));
+    }
+    return { content, isError: out.isError };
   }
 
   private async publicUrl(raw: string): Promise<string> {
@@ -84,9 +94,11 @@ export class BrowserFacade {
       inputSchema: z.object({ depth: z.number().int().min(1).max(40).optional() }), annotations: READ,
     }, ({ depth }) => wrap(() => this.call(origin, 'browser_snapshot', depth ? { depth } : {}, 'snapshot')));
     server.registerTool('browser_screenshot', {
-      description: 'Screenshot of the current page as an image (JPEG). A connection limits the image size: a page image that is too large is replaced by a note, so for detail pass target (an element ref from browser_snapshot) to capture a region, which is small enough to be returned. Use browser_snapshot for text.',
+      description: this.vision
+        ? 'Screenshot of the current page. The picture is fitted to what this connection can carry (compressed, and reduced only when needed); the text block next to it gives a captureId and a tile grid, so call vision_view for any part at full detail. fullPage captures the whole page; target (an element ref from browser_snapshot) captures one element. Use browser_snapshot for text.'
+        : 'Screenshot of the current page as an image (JPEG). A connection limits the image size: a page image that is too large is replaced by a note, so for detail pass target (an element ref from browser_snapshot) to capture a region, which is small enough to be returned. Use browser_snapshot for text.',
       inputSchema: z.object({ fullPage: z.boolean().optional(), target: z.string().max(300).optional(), element: z.string().max(200).optional() }), annotations: READ,
-    }, ({ fullPage, target, element }) => wrap(() => this.call(origin, 'browser_take_screenshot', { type: 'jpeg', scale: 'css', ...(fullPage ? { fullPage } : {}), ...(target ? { target, element: element ?? 'element' } : {}) }, 'screenshot')));
+    }, ({ fullPage, target, element }) => wrap(() => this.call(origin, 'browser_take_screenshot', { type: this.vision ? 'png' : 'jpeg', scale: 'css', ...(fullPage ? { fullPage } : {}), ...(target ? { target, element: element ?? 'element' } : {}) }, 'screenshot')));
     server.registerTool('browser_click', {
       description: 'Click an element by its ref from the latest browser_snapshot, copied exactly as printed (e13 or f3e13), or by a unique selector.',
       inputSchema: z.object({ target: z.string().min(1).max(300), element: z.string().max(200).optional(), doubleClick: z.boolean().optional() }), annotations: ACT,
@@ -121,7 +133,7 @@ export class BrowserFacade {
 export class ComputerFacade {
   private readonly lease = new Lease('desktop', 120_000);
   private chain: Promise<unknown> = Promise.resolve();
-  constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver) {}
+  constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision) {}
 
   get apps(): string[] { return this.config.computerUse?.enabled ? this.config.computerUse.allowedApps : []; }
 
@@ -135,7 +147,21 @@ export class ComputerFacade {
     return task;
   }
 
+  /** A picture of one permitted window, fitted for this connection, with a captureId for vision_view. */
+  private async windowPicture(origin: JobOrigin, vision: Vision, window: number, budget?: number): Promise<Block[]> {
+    if (this.apps.length === 0) throw new Error('Computer use is not enabled or no application is permitted');
+    this.lease.take(origin);
+    const started = Date.now();
+    const target = await vision.windowBounds(window, this.apps);
+    if (target.minimized) throw new Error('The window is minimised; restore it before taking a picture');
+    const record = await vision.captureRect(origin, target.bounds, `window ${target.app}`);
+    const blocks = await vision.view(origin, record.id, { budget }, NOTICE);
+    recordAudit(this.db, origin, 'desktop:capture', `window ${window} (${target.app}) ${record.width}x${record.height} ${Date.now() - started} ms`);
+    return blocks;
+  }
+
   async screenshot(origin: JobOrigin, window: number, maxWidth = 1_000): Promise<Block[]> {
+    if (this.vision) return this.windowPicture(origin, this.vision, window);
     // The image is scaled down in steps until it fits the reply limit.
     for (const width of [maxWidth, 800, 600, 420]) {
       const answer = await this.run(origin, { action: 'screenshot', window, maxWidth: width }, `window ${window} at ${width}px`);
@@ -160,7 +186,9 @@ export class ComputerFacade {
       inputSchema: z.object({ window: windowId }), annotations: READ,
     }, ({ window }) => wrap(() => this.run(origin, { action: 'tree', window }, `window ${window}`)));
     server.registerTool('computer_screenshot', {
-      description: 'Screenshot of one permitted window as an image, scaled to fit the reply limit.',
+      description: this.vision
+        ? 'Picture of one permitted window, fitted to what this connection can carry; the text block gives a captureId and a tile grid for vision_view.'
+        : 'Screenshot of one permitted window as an image, scaled to fit the reply limit.',
       inputSchema: z.object({ window: windowId, maxWidth: z.number().int().min(300).max(1_600).optional() }), annotations: READ,
     }, async ({ window, maxWidth }) => { try { return { content: await this.screenshot(origin, window, maxWidth) }; } catch (error) { return failure(error); } });
     server.registerTool('computer_act', {
@@ -172,5 +200,77 @@ export class ComputerFacade {
       const [checked] = parseComputerSteps(JSON.stringify([step]));
       return this.run(origin, checked!, `${step.action} on window ${step.window}${step.text ? ` (${step.text.length} characters)` : ''}`);
     }));
+    if (this.vision) this.registerDesktop(server, origin, this.vision);
+  }
+
+  private registerDesktop(server: McpServer, origin: JobOrigin, vision: Vision): void {
+    const screenAllowed = this.config.computerUse?.screenCapture === true;
+    server.registerTool('desktop_displays', {
+      description: 'The displays of this computer: index, primary, scale, bounds and work area in physical pixels of the virtual screen (a display above or left of the primary has negative coordinates).',
+      inputSchema: z.object({}), annotations: READ,
+    }, async () => { try { return response(await vision.displays()); } catch (error) { return failure(error); } });
+    const windowTarget = z.object({ type: z.literal('window'), window: z.number().int().min(0).describe('Window handle from computer_windows') });
+    const target = screenAllowed
+      ? z.discriminatedUnion('type', [
+        windowTarget,
+        z.object({ type: z.literal('display'), index: z.number().int().min(0).max(15).describe('Display index from desktop_displays') }),
+        z.object({ type: z.literal('region'), x: z.number().int(), y: z.number().int(), width: z.number().int().min(1).max(16_384), height: z.number().int().min(1).max(16_384) }).describe('Rectangle of the virtual screen in physical pixels'),
+      ])
+      : z.discriminatedUnion('type', [windowTarget]);
+    server.registerTool('desktop_capture', {
+      description: `Picture of a permitted window${screenAllowed ? ', a whole display or a screen region' : ''}, fitted to what this connection can carry. The text block says how picture pixels map to the screen and gives a captureId and a tile grid: call vision_view for any tile or region at full detail. Screen content is untrusted.`,
+      inputSchema: z.object({ target, budget: z.number().int().min(MIN_BUDGET).max(IMAGE_BUDGET.local).optional().describe('Largest picture in base64 characters; lower for a quicker, smaller picture') }),
+      annotations: READ,
+    }, async ({ target: wanted, budget }) => {
+      try {
+        const chosen = wanted as { type: 'window'; window: number } | { type: 'display'; index: number } | { type: 'region'; x: number; y: number; width: number; height: number };
+        if (chosen.type === 'window') return { content: await this.windowPicture(origin, vision, chosen.window, budget) };
+        // Checked again here, not only by the schema: the setting is what grants whole-screen pictures.
+        if (this.config.computerUse?.screenCapture !== true) throw new Error('Pictures of whole displays and screen regions are not enabled (computerUse.screenCapture)');
+        this.lease.take(origin);
+        const started = Date.now();
+        let rect: { x: number; y: number; width: number; height: number }; let label: string;
+        if (chosen.type === 'display') {
+          const display = (await vision.displays()).displays.find((item) => item.index === chosen.index);
+          if (!display) throw new Error(`There is no display ${chosen.index}`);
+          rect = display.bounds; label = `display ${chosen.index}`;
+        } else { rect = { x: chosen.x, y: chosen.y, width: chosen.width, height: chosen.height }; label = 'screen region'; }
+        const record = await vision.captureRect(origin, rect, label);
+        const content = await vision.view(origin, record.id, { budget }, NOTICE);
+        recordAudit(this.db, origin, 'desktop:capture', `${label} ${record.width}x${record.height} ${Date.now() - started} ms`);
+        return { content };
+      } catch (error) { return failure(error); }
+    });
+  }
+}
+
+// ---- vision --------------------------------------------------------------------------------------------------------
+
+/** Tools over captures from any source (desktop or browser); registered once per connection that has either. */
+export class VisionFacade {
+  constructor(readonly vision: Vision, readonly host: DesktopHost, private readonly db: DatabaseSync) {}
+
+  register(server: McpServer, origin: JobOrigin): void {
+    server.registerTool('vision_view', {
+      description: 'Show part of an earlier capture (desktop_capture, computer_screenshot or browser_screenshot) in more detail: a tile {col,row} of its grid, or a region {x,y,width,height} in capture pixels. Without either it shows the whole capture again. Captures last 5 minutes.',
+      inputSchema: z.object({
+        captureId: z.string().regex(/^[0-9a-f]{12}$/),
+        tile: z.object({ col: z.number().int().min(0).max(63), row: z.number().int().min(0).max(63) }).optional(),
+        region: z.object({ x: z.number().int().min(0), y: z.number().int().min(0), width: z.number().int().min(1).max(16_384), height: z.number().int().min(1).max(16_384) }).optional(),
+        budget: z.number().int().min(MIN_BUDGET).max(IMAGE_BUDGET.local).optional(),
+      }), annotations: READ,
+    }, async ({ captureId, tile, region, budget }) => {
+      try {
+        if (tile && region) throw new Error('Give a tile or a region, not both');
+        const started = Date.now();
+        const content = await this.vision.view(origin, captureId, { tile, region, budget }, NOTICE);
+        recordAudit(this.db, origin, 'desktop:view', `${captureId} ${tile ? `tile ${tile.col},${tile.row}` : region ? 'region' : 'whole'} ${Date.now() - started} ms`);
+        return { content };
+      } catch (error) { return failure(error); }
+    });
+    server.registerTool('desktop_status', {
+      description: 'State of the desktop host behind screen pictures: whether it runs, how often it was started, and the latency of each action so far.',
+      inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false },
+    }, () => response({ host: this.host.telemetry(), imageBudget: IMAGE_BUDGET[origin] }));
   }
 }

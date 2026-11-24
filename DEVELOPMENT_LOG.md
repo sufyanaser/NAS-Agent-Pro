@@ -2,6 +2,42 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude — Universal Desktop Control, phase 1: Screen Vision and the persistent desktop host
+
+- **Tool/author:** Claude.
+- **Branch:** `feature/universal-desktop-control`, from `develop` `a1b1629`; tag `rollback/pre-desktop-control`. Nothing pushed; no Worker change.
+- **Request (owner):** develop NAS Agent Pro into a desktop-control platform for ChatGPT (brief "Universal Desktop Control"). Gap analysis and phases are in `docs/DESKTOP-CONTROL.md`.
+- **Added:**
+  - `scripts/desktop-host.ps1`: persistent host with C# helpers; capture, fit and tile.
+  - `src/desktop-host.ts`: client with lazy start, auto replacement and telemetry.
+  - `src/vision.ts`: budgets, adaptive fitting, tiles, per-connection ownership.
+  - `test/vision.test.ts`: 4 tests.
+  - `scripts/verify-vision.mjs` and `scripts/vision-test-window.ps1`: live check with a window of known colours.
+- **Changed:**
+  - `src/interactive.ts`:
+    - new tools `desktop_displays`, `desktop_capture`, `vision_view`, `desktop_status`;
+    - `computer_screenshot` and `browser_screenshot` now return fitted pictures (`browser_screenshot` asks for a PNG source).
+  - `src/workbench.ts`: one shared host and Vision, stopped on close.
+  - `src/mcp-workbench.ts`: registration.
+  - `src/types.ts` and `src/config.ts`: `computerUse.screenCapture`, false by default, gates display and region pictures.
+- **Defect found by the new tests and fixed:** a replaced (timed-out) host's late exit failed the new host's start handshake.
+- **Checks (actual):**
+  - Typecheck PASS. Lint PASS outside the untracked `ui/` leftover from `feature/desktop-ui`, which is not part of this change.
+  - Build PASS. Tests 57/57 PASS.
+  - `verify-vision` 12/12: colours exact after fitting; displays 3840x1080, 2560x1080 and 1920x1080 at (1079,-1080) each within 66k; 3x2 tiles; ownership; one host for all calls.
+  - Daemon restarted onto the build.
+  - `verify-remote` 25/25.
+  - `verify-workflow --skip-bridge` 41/41: the remote `browser_screenshot` is a fitted 40 KB PNG.
+  - `verify-interactive-local` 7/8 FAIL: `^a` typed "a", and the test Notepad was left with text.
+  - `verify-local` 21 PASS, 2 FAIL: `bonsai-local` not running (known), and the keyboard read-back.
+  - Both failures are in the SendKeys path of `scripts/computer-use.ps1`, which this phase did not change. The keyboard layout was checked (en-US, `a` maps normally), so that is not the cause. The desktop appeared to be in use: a test window received text the tests never type. The test Notepad windows were closed.
+- **Not verified:** the picture seen inside ChatGPT. The Chrome extension refused every page action (tab not in group) even after selecting the local browser. A ChatGPT tab was opened in the owner's Chrome and left there.
+- **Commit:** my files only. The other tool's edits to `relay/src/index.ts` and `relay/proposed/e2e-node.mjs`, and the untracked `ui/`, stay out.
+- **Next:**
+  - Phase 2: application and window managers.
+  - Phase 3: permissions, approvals, emergency stop and audit, before any remote desktop enablement.
+  - Phase 4: input through SendInput, which addresses the two failures above.
+
 ## 2026-11-24 (end of night, second entry) — Claude — real interactive session driven from ChatGPT
 
 - Tool/author: Claude drove ChatGPT (web, Chrome) as the owner asked ("do all of it"). Branch `develop`. Nothing pushed, no code or Worker change in this entry; only a workspace folder `remote\chat-demo` (ignored by Git) was created by me, empty, as `docs/CHATGPT-CONNECTOR.md` prescribes.

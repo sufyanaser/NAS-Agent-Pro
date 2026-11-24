@@ -54,7 +54,8 @@ export interface Config {
   /** Order in which `engine: "auto"` tries engines. Unlisted engines are not used by auto. */
   engineOrder?: string[];
   /** Desktop control. Off unless enabled, and limited to the listed process names (for example `notepad.exe`). */
-  computerUse?: { enabled: boolean; allowedApps: string[] };
+  /** screenCapture also allows pictures of whole displays and screen regions, which can show any application; off unless set. */
+  computerUse?: { enabled: boolean; allowedApps: string[]; screenCapture?: boolean };
   /** Extra files or folders that no job, session or hosted tool may read or write, on top of the state directory and this config file. */
   protectedPaths?: string[];
   /** Absolute path of git.exe for the Git tools and `git_task`. Without it Git tools are unavailable. */

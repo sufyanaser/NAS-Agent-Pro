@@ -198,7 +198,8 @@ export function loadConfig(path: string): Config {
     if (!item || typeof item !== 'object' || !Array.isArray(apps) || !apps.every((app) => typeof app === 'string' && /^[a-z0-9._-]{1,60}\.exe$/i.test(app))) {
       throw new Error('computerUse.allowedApps must list process names such as notepad.exe');
     }
-    computerUse = { enabled: item.enabled === true, allowedApps: (apps as string[]).map((app) => app.toLowerCase()) };
+    if (item.screenCapture !== undefined && typeof item.screenCapture !== 'boolean') throw new Error('computerUse.screenCapture must be true or false');
+    computerUse = { enabled: item.enabled === true, allowedApps: (apps as string[]).map((app) => app.toLowerCase()), ...(item.screenCapture === true ? { screenCapture: true } : {}) };
   }
   const protectedPathsRaw = value.protectedPaths ?? [];
   if (!Array.isArray(protectedPathsRaw) || !protectedPathsRaw.every((path) => typeof path === 'string' && isAbsolute(path))) throw new Error('protectedPaths must contain absolute paths');

@@ -6,6 +6,24 @@ Branch: `develop` (`feature/interactive-sessions` was merged into it at `1488b71
 Remote: no Git remote configured; nothing pushed.
 Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`448f39d3-e233-4df3-9e7e-5fcef7adb568`** (OAuth storage moved from KV to the Durable Object, deployed 2026-11-24 on the owner's instruction). Previous version, the rollback target: `c8a167a6-6edf-4bcc-965a-0831ee7240e3`.
 
+## Current work: Universal Desktop Control (2026-11-25)
+
+- **Branch:** `feature/universal-desktop-control`, cut from `develop` at `a1b1629`. Tag `rollback/pre-desktop-control` marks that state.
+- **Design and phase plan:** `docs/DESKTOP-CONTROL.md`.
+- **Phase 1 (Screen Vision, persistent desktop host):**
+  - **Done:** see section 7 of that file.
+  - **VERIFIED:** fitting, tiles and budgets; known colours checked live (12/12); every display; recovery of the host; relay workflow 41/41 with a fitted browser screenshot; relay regression 25/25; 57/57 tests.
+  - **NOT VERIFIED:** seeing the picture inside the ChatGPT interface, because the Chrome extension refused page actions this session.
+  - **FAILED, not caused by phase 1:**
+    - `verify-interactive-local` 7/8: `^a` typed a literal "a".
+    - `verify-local`: the typed-text read-back (plus the known `bonsai-local`).
+    - Both are in the unchanged SendKeys input path, carried into phase 4.
+- **Pending:**
+  - Phase 2: applications and windows.
+  - Phase 3: permission tiers, approvals, emergency stop and audit. This comes before any remote desktop enablement, which needs the owner's approval.
+  - Phases 4–7: input, integration registry, orchestrator, and ChatGPT acceptance on test applications, then on target applications after approval. No target application is claimed as supported.
+- **Daemon:** restarted on 2026-11-25 to load this build (scheduled task, no reboot). `remote.interactive.computer` is still off.
+
 ## Direction (owner, 2026-11-24)
 
 ChatGPT is the primary intelligence and orchestration engine; NAS Agent Pro is its local execution platform. No further models or agent engines. Claude, Codex and OpenCode stay as they are. Details: `AGENTS.md`, `docs/ROADMAP.md`.

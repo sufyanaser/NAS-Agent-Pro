@@ -5,8 +5,10 @@ import type { McpHub } from './mcp-hub.js';
 import { openStore } from './store.js';
 import { SessionService } from './sessions.js';
 import { MemoryService } from './memory.js';
-import { BrowserFacade, ComputerFacade } from './interactive.js';
+import { BrowserFacade, ComputerFacade, VisionFacade } from './interactive.js';
 import { BridgeService } from './bridge.js';
+import { DesktopHost } from './desktop-host.js';
+import { Vision } from './vision.js';
 
 /**
  * Everything the interactive tools need for one kind of connection. The PC (local) gets every configured feature; a
@@ -24,6 +26,8 @@ export interface Workbench {
   browser?: BrowserFacade;
   computer?: ComputerFacade;
   bridge?: BridgeService;
+  /** Screen Vision (Windows): fitted, tiled pictures for the browser and desktop tools. Present when either of them is. */
+  vision?: VisionFacade;
 }
 
 export interface Workbenches {
@@ -43,11 +47,16 @@ export function featureNames(bench: Workbench | undefined): string[] {
 export function createWorkbenches(config: Config, local: ExecutionPolicy, remote?: ExecutionPolicy, db: DatabaseSync = openStore(config.stateDir), hub?: McpHub): Workbenches {
   const gitReady = Boolean(config.gitExecutable);
   // One browser and one desktop exist, so one facade each serves both connections; its lease keeps the two apart.
-  const browser = hub?.names().includes('playwright') ? new BrowserFacade(hub, db) : undefined;
-  const computer = config.computerUse?.enabled && config.computerUse.allowedApps.length > 0 ? new ComputerFacade(config, db) : undefined;
+  const wantsBrowser = hub?.names().includes('playwright') === true;
+  const wantsComputer = config.computerUse?.enabled === true && config.computerUse.allowedApps.length > 0;
+  // One long-running desktop host serves both connections; it is started on first use, not here.
+  const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? new DesktopHost() : undefined;
+  const vision = host ? new VisionFacade(new Vision(host), host, db) : undefined;
+  const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision) : undefined;
+  const computer = wantsComputer ? new ComputerFacade(config, db, undefined, vision?.vision) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const localBench: Workbench = {
-    origin: 'local', config, policy: local, git: gitReady, browser, computer,
+    origin: 'local', config, policy: local, git: gitReady, browser, computer, vision,
     sessions: new SessionService({ db, stateDir: config.stateDir, policy: local, config, origin: 'local', commands: nonShell(config) }),
     memory: new MemoryService(db, 'local'),
     bridge: bridgeOn ? new BridgeService({ db, config, policy: local, origin: 'local' }) : undefined,
@@ -59,6 +68,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       origin: 'remote', config, policy: remote, git: switches.git && gitReady,
       browser: switches.browser ? browser : undefined,
       computer: switches.computer ? computer : undefined,
+      vision: (switches.browser && browser) || (switches.computer && computer) ? vision : undefined,
       sessions: switches.sessions ? new SessionService({ db, stateDir: config.stateDir, policy: remote, config, origin: 'remote',
         commands: switches.commands.filter((name) => nonShell(config).includes(name)) }) : undefined,
       memory: switches.memory ? new MemoryService(db, 'remote') : undefined,
@@ -70,6 +80,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     close: async () => {
       // Commands still running at shutdown are stopped, then given a moment to record their end.
       localBench.sessions?.cancelAll(); remoteBench?.sessions?.cancelAll();
+      host?.stop(true);
       await Promise.all([localBench.sessions?.idle(), remoteBench?.sessions?.idle()]);
       db.close();
     },
