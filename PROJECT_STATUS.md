@@ -37,6 +37,12 @@ Everything from `84b3504` is kept (daemon and ledger, recovery, job kinds, nativ
 - **Grants:** all leftover OAuth records were revoked on the owner's instruction (16, then 5 that the first listing did not show); every grant created by the verification runs was revoked afterwards; `remote-status` reports **0 grants** before ChatGPT is connected.
 - **Permissions preserved:** read and write roots, `commands`, hub servers, models, engines and computer-use settings in the private config are identical to the backup taken before the interactive features were enabled; only `remote.interactive`, two `remote.allowedKinds`, `gitExecutable` and `bridge` were added then.
 
+## Desktop UI and Mini & Pets (2026-11-25, branch `feature/desktop-ui`)
+
+Stage 1 built and verified: `ui/` (Electron, React, TypeScript, GSAP), separate from the daemon, which was not changed. Design system, shell, navigation, live connection to the daemon's event feed and capabilities, Overview, Activity, Settings, Arabic RTL and English LTR, light, dark and system themes, the original NASai mascot (hash-checked copies, original animation sequences in GSAP). `ui`: **84 of 84 tests**, lint, typecheck and build PASS; `verify-app.mjs` against the live daemon **19 of 19 PASS**; root project 53 of 53 tests PASS. Seven screens are in the navigation as honest "not built yet" pages (tasks, MCP servers, memory, bridge, computer control, workspace, skills); the companion, voice and the setup wizard are not built. Light palette is derived and needs the owner's approval; the Arabic text needs a native read. Details: `docs/DESKTOP-UI.md`.
+
+**An acceptance round was interrupted and is unfinished** (see `DEVELOPMENT_LOG.md`, 2026-11-25): adaptive screenshot compression and tiling, the OAuth refresh proof, the real reboot test, web-channel navigation on the real sites and repeated watchdog runs are still open. Committed from it: the remote image limit and the scheduled-task watchdog.
+
 ## ChatGPT connector: connected and calling tools (2026-11-24, night)
 
 On the owner's instruction the connector was added in ChatGPT on the web (Chrome, signed in): custom MCP server **"NAS Agent Pro MCP"**, URL `https://nas-agent-relay.sufianaser.workers.dev/mcp`, OAuth, review status DEVELOPMENT. (The name "NAS Agent Pro" was taken by an older uploaded plugin of the same owner, left untouched.) The ChatGPT desktop app was not used (access to it was declined three times). Two real defects stood between the relay and ChatGPT; both are fixed.

@@ -57,7 +57,9 @@ Constraints from the brief: keep everything that works now; take a component, no
 
 Resolved on 2026-11-24 by the owner's instruction: local terminal capability is provided through an enforceable policy. Only programs named in `commands` run, without a shell, inside a permitted workspace, never for remote clients; an interpreter must be marked `"shell": true` by the owner and is still refused to the coding harness.
 
-## Track C — desktop UI (future)
+## Track C — desktop UI (stage 1 built 2026-11-25, see `docs/DESKTOP-UI.md`)
+
+Started on the owner's instruction of 2026-11-25 although the stability gate above (reboot recovery verified) is still open; the UI changes nothing in the daemon. Built: design system, shell, navigation, live connection, Overview, Activity, Settings, RTL and LTR, three themes. Not built: the other screens, wizard, companion, voice.
 
 Requirements, as given by the owner:
 

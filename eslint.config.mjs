@@ -6,7 +6,7 @@ const nodeGlobals = Object.fromEntries(['console', 'process', 'Buffer', 'URL', '
   'setInterval', 'clearInterval', 'AbortController', 'AbortSignal', 'WebSocket', 'TextEncoder', 'TextDecoder', 'crypto', 'structuredClone'].map((name) => [name, 'readonly']));
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', 'relay/node_modules/**', 'relay/.wrangler/**', 'data/**', 'lab/**', 'remote/**', 'work/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'relay/node_modules/**', 'relay/.wrangler/**', 'data/**', 'lab/**', 'remote/**', 'work/**', 'ui/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['**/*.mjs'], languageOptions: { globals: nodeGlobals } },

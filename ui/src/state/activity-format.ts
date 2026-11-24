@@ -1,0 +1,23 @@
+import type { AgentEvent } from '../../shared/contracts';
+import type { Lang, MessageKey } from '../i18n';
+import { translate } from '../i18n';
+
+export type FeedGroup = 'tasks' | 'system';
+export interface Described { group: FeedGroup; tone: 'ok' | 'bad' | 'warn' | 'idle'; text: string; id?: string }
+
+/** Turns one daemon event into a line of text in the chosen language. Names of task kinds and statuses stay as the daemon reports them. */
+export function describeEvent(lang: Lang, event: AgentEvent): Described {
+  const t = (key: MessageKey, params?: Record<string, string | number>): string => translate(lang, key, params);
+  switch (event.type) {
+    case 'daemon.started': return { group: 'system', tone: 'ok', text: t('event.daemon.started', { pid: event.pid }) };
+    case 'daemon.stopping': return { group: 'system', tone: 'warn', text: t('event.daemon.stopping') };
+    case 'task.started': return { group: 'tasks', tone: 'idle', id: event.id, text: t('event.task.started', { kind: event.kind, origin: t(event.origin === 'local' ? 'origin.local' : 'origin.remote'), attempt: event.attempt }) };
+    case 'task.finished': {
+      const tone = event.status === 'succeeded' ? 'ok' : event.status === 'failed' ? 'bad' : 'idle';
+      return { group: 'tasks', tone, id: event.id, text: t('event.task.finished', { kind: event.kind, status: t(`status.${event.status}` as MessageKey) }) };
+    }
+    case 'task.requeued': return { group: 'tasks', tone: 'warn', id: event.id, text: t('event.task.requeued', { kind: event.kind, reason: event.reason }) };
+    case 'halt.changed': return { group: 'system', tone: event.halted ? 'warn' : 'ok', text: t(event.halted ? 'event.halt.on' : 'event.halt.off') };
+    case 'relay.changed': return { group: 'system', tone: event.connected ? 'ok' : 'warn', text: t(event.connected ? 'event.relay.up' : 'event.relay.down') };
+  }
+}

@@ -12,3 +12,8 @@ data/
 # Experiments (UFO clone, Cua venv) and the remote clients' workspace live inside the project folder but are not part of the repository.
 lab/
 remote/
+# Desktop UI build output and the hash-checked copies of the NASai assets (copied by ui/scripts/sync-assets.mjs, never committed).
+ui/dist-electron/
+ui/public/nasai/
+ui/install.log
+ui/.verify/

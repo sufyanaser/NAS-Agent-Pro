@@ -1,0 +1,197 @@
+import { EventEmitter } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import {
+  type DaemonState, EVENT_VERSION, type FeedEntry, parseAgentEvent, parseCapabilities, parseHello,
+} from '../shared/contracts.js';
+import { SseParser } from './sse.js';
+
+export const EVENTS_TOKEN_FILE = 'ui-events.token';
+export const LOCAL_TOKEN_FILE = 'mcp-local.token';
+const FEED_LIMIT = 500;
+const SILENCE_MS = 45_000; // the daemon sends a keep-alive comment every 20 s
+const RECONNECT_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+
+export interface DaemonConnection { configPath: string; stateDir: string; port: number; relayUrl?: string }
+
+/** Reads only the three settings the UI needs from the daemon's private config. Secrets are not in that file; tokens are separate files. */
+export function loadConnection(configPath: string): DaemonConnection {
+  if (!existsSync(configPath)) throw new Error(`The daemon configuration was not found at ${configPath}. Set NAS_AGENT_CONFIG to its path.`);
+  const raw = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+  const stateDir = typeof raw.stateDir === 'string' ? (isAbsolute(raw.stateDir) ? raw.stateDir : resolve(dirname(configPath), raw.stateDir)) : '';
+  const port = raw.mcpHttpPort;
+  if (!stateDir) throw new Error('The daemon configuration has no stateDir.');
+  if (typeof port !== 'number' || !Number.isInteger(port)) throw new Error('The daemon configuration has no mcpHttpPort, so there is no local event feed to follow.');
+  const remote = raw.remote !== null && typeof raw.remote === 'object' ? (raw.remote as Record<string, unknown>) : {};
+  return { configPath, stateDir, port, relayUrl: typeof remote.relayUrl === 'string' ? remote.relayUrl : undefined };
+}
+
+export function readToken(stateDir: string, file: string): string | undefined {
+  const path = join(stateDir, file);
+  if (!existsSync(path)) return undefined;
+  const token = readFileSync(path, 'utf8').trim();
+  return /^[a-f0-9]{64}$/.test(token) ? token : undefined;
+}
+
+export interface LinkOptions { fetchImpl?: typeof fetch; relayPollMs?: number; silenceMs?: number; reconnectMs?: number[] }
+
+/**
+ * Follows the daemon from outside: the read-only event feed with its own token, plus get_capabilities through the local MCP endpoint for
+ * counts and capability flags. Holds no daemon state of its own beyond what it last heard. The daemon runs fine without it.
+ */
+export class DaemonLink extends EventEmitter {
+  state: DaemonState = { link: 'connecting', counts: {}, relay: 'unknown' };
+  readonly feed: FeedEntry[] = [];
+  private seq = 0;
+  private abort?: AbortController;
+  private stopped = true;
+  private attempt = 0;
+  private timer?: NodeJS.Timeout;
+  private relayTimer?: NodeJS.Timeout;
+  private refreshTimer?: NodeJS.Timeout;
+  private readonly fetcher: typeof fetch;
+  private readonly silenceMs: number;
+  private readonly backoff: number[];
+
+  constructor(private readonly connection: DaemonConnection | { error: string; configPath?: string }, private readonly options: LinkOptions = {}) {
+    super();
+    this.fetcher = options.fetchImpl ?? fetch;
+    this.silenceMs = options.silenceMs ?? SILENCE_MS;
+    this.backoff = options.reconnectMs ?? RECONNECT_MS;
+    if ('error' in connection) this.state = { link: 'unconfigured', detail: connection.error, counts: {}, relay: 'unknown', configPath: connection.configPath };
+    else this.state = { link: 'connecting', counts: {}, relay: 'unknown', port: connection.port, configPath: connection.configPath };
+  }
+
+  start(): void {
+    if (!this.stopped || 'error' in this.connection) return;
+    this.stopped = false;
+    void this.connect();
+    void this.pollRelay();
+    this.relayTimer = setInterval(() => { void this.pollRelay(); }, this.options.relayPollMs ?? 30_000);
+    this.relayTimer.unref();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.abort?.abort();
+    for (const timer of [this.timer, this.relayTimer, this.refreshTimer]) if (timer) clearTimeout(timer);
+  }
+
+  private update(patch: Partial<DaemonState>): void {
+    this.state = { ...this.state, ...patch };
+    this.emit('state', this.state);
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped || 'error' in this.connection) return;
+    const { stateDir, port } = this.connection;
+    const token = readToken(stateDir, EVENTS_TOKEN_FILE);
+    if (!token) {
+      this.update({ link: 'unauthorized', detail: `The event token ${EVENTS_TOKEN_FILE} is missing from the daemon state folder. Start the daemon once, then reopen this window.` });
+      return this.scheduleReconnect();
+    }
+    this.update({ link: 'connecting', detail: undefined });
+    const controller = new AbortController();
+    this.abort = controller;
+    let watchdog: NodeJS.Timeout | undefined;
+    const arm = (): void => { if (watchdog) clearTimeout(watchdog); watchdog = setTimeout(() => controller.abort(), this.silenceMs); };
+    try {
+      arm();
+      const response = await this.fetcher(`http://127.0.0.1:${port}/events`, { headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' }, signal: controller.signal });
+      if (response.status === 401) { this.update({ link: 'unauthorized', detail: 'The daemon refused the event token. It may have been replaced; reopen this window.' }); return this.scheduleReconnect(); }
+      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+      const parser = new SseParser();
+      const decoder = new TextDecoder();
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        arm();
+        for (const message of parser.push(decoder.decode(value, { stream: true }))) this.handle(message.event, message.data);
+      }
+    } catch (error) {
+      if (this.stopped) return;
+      this.update({ link: 'offline', detail: error instanceof Error && error.name !== 'AbortError' ? error.message : 'The daemon stopped sending events.' });
+    } finally {
+      if (watchdog) clearTimeout(watchdog);
+    }
+    if (!this.stopped && this.state.link === 'online') this.update({ link: 'offline', detail: 'The connection to the daemon closed.' });
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped) return;
+    const wait = this.backoff[Math.min(this.attempt, this.backoff.length - 1)] ?? 15_000;
+    this.attempt += 1;
+    this.timer = setTimeout(() => { void this.connect(); }, wait);
+    this.timer.unref();
+  }
+
+  private handle(name: string, data: string): void {
+    let value: unknown;
+    try { value = JSON.parse(data); } catch { return; }
+    if (name === 'hello') {
+      const hello = parseHello(value);
+      if (!hello) return;
+      this.attempt = 0;
+      if (hello.version !== EVENT_VERSION) { this.update({ link: 'unauthorized', detail: `The daemon speaks event version ${hello.version}; this UI understands version ${EVENT_VERSION}.`, eventVersion: hello.version }); return; }
+      this.update({ link: 'online', detail: undefined, eventVersion: hello.version, halted: hello.halted, counts: hello.tasks, lastEventAt: hello.at });
+      void this.refreshCapabilities();
+      return;
+    }
+    if (name !== 'agent') return;
+    const event = parseAgentEvent(value);
+    if (!event) return;
+    const entry: FeedEntry = { seq: ++this.seq, event };
+    this.feed.push(entry);
+    if (this.feed.length > FEED_LIMIT) this.feed.shift();
+    const patch: Partial<DaemonState> = { lastEventAt: event.at };
+    if (event.type === 'halt.changed') patch.halted = event.halted;
+    if (event.type === 'relay.changed') patch.relay = event.connected ? 'connected' : 'disconnected';
+    this.update(patch);
+    this.emit('event', entry);
+    if (event.type.startsWith('task.')) this.scheduleRefresh();
+  }
+
+  /** Counts and capability flags come from the daemon itself, not from arithmetic on events. */
+  private scheduleRefresh(): void {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => { void this.refreshCapabilities(); }, 400);
+    this.refreshTimer.unref();
+  }
+
+  private async refreshCapabilities(): Promise<void> {
+    if (this.stopped || 'error' in this.connection) return;
+    const token = readToken(this.connection.stateDir, LOCAL_TOKEN_FILE);
+    if (!token) return;
+    try {
+      const response = await this.fetcher(`http://127.0.0.1:${this.connection.port}/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'mcp-protocol-version': '2025-06-18' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_capabilities', arguments: {} } }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      const text = await response.text();
+      const json = (response.headers.get('content-type') ?? '').includes('event-stream')
+        ? text.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('') : text;
+      const content = (JSON.parse(json) as { result?: { content?: { type: string; text?: string }[] } }).result?.content?.[0]?.text;
+      if (!content) return;
+      const parsed = JSON.parse(content) as Record<string, unknown>;
+      const capabilities = parseCapabilities(parsed);
+      const tasks = parsed.tasks !== null && typeof parsed.tasks === 'object' ? (parsed.tasks as Record<string, unknown>) : undefined;
+      const counts: Record<string, number> = {};
+      if (tasks) for (const [key, count] of Object.entries(tasks)) if (typeof count === 'number') counts[key] = count;
+      this.update({ ...(capabilities ? { capabilities } : {}), ...(tasks ? { counts } : {}), ...(typeof parsed.halted === 'boolean' ? { halted: parsed.halted } : {}) });
+    } catch { /* the feed stays authoritative; capabilities are refreshed on the next task event */ }
+  }
+
+  /** The relay's public health endpoint tells whether the PC tunnel is up, including at the moment the UI starts. */
+  private async pollRelay(): Promise<void> {
+    if (this.stopped || 'error' in this.connection || !this.connection.relayUrl) return;
+    try {
+      const response = await this.fetcher(new URL('/health', this.connection.relayUrl), { signal: AbortSignal.timeout(8_000) });
+      const body = (await response.json()) as { deviceConnected?: unknown };
+      this.update({ relay: body.deviceConnected === true ? 'connected' : 'disconnected' });
+    } catch { this.update({ relay: 'unknown' }); }
+  }
+}

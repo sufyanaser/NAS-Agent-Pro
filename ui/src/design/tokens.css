@@ -1,0 +1,129 @@
+/*
+ * NAS Agent Pro design tokens.
+ * Dark: the NASai palette, taken as-is from H:\Projects\NASai\src\styles.css (:root), plus the derived tokens marked "derived".
+ * Light: NASai has no light theme. This palette is DERIVED from the dark one (same hues, inverted lightness, contrast-checked by
+ * test/renderer/palette.test.ts) and is pending the owner's approval; it is not an existing NASai asset.
+ */
+:root {
+  --font-sans: "DM Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --text-xs: 12px;
+  --text-sm: 13.5px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --sidebar-width: 256px;
+  --rail-width: 72px;
+  --target-min: 36px;
+  --focus-ring: 0 0 0 3px var(--color-focus);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #080b10;
+  --color-surface: #0d1218;
+  --color-surface-raised: #121820;
+  --color-surface-soft: #172019;
+  --color-border: #242d36;
+  --color-border-strong: #34404b;
+  --color-text: #f5f7fb;
+  --color-text-muted: #8f99a6;
+  --color-text-subtle: #626d79;
+  --color-accent: #62e5b6;
+  --color-accent-strong: #39cca0;
+  --color-accent-soft: #153129;
+  --color-danger: #ff7885;
+  --color-danger-soft: #35191f;
+  --color-on-accent: #07110e; /* derived */
+  --color-warning: #f2c46d; /* derived */
+  --color-warning-soft: #2e2511; /* derived */
+  --color-focus: #62e5b660; /* derived from accent */
+  --color-scrim: #03080c99; /* derived */
+  --shadow-card: 0 22px 60px #0000002e;
+  --glow-canvas: radial-gradient(circle at 62% 8%, #12211f 0, transparent 28%);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-canvas: #f3f6f5; /* derived */
+  --color-surface: #ffffff; /* derived */
+  --color-surface-raised: #f8faf9; /* derived */
+  --color-surface-soft: #e7f5ee; /* derived */
+  --color-border: #d9e1de; /* derived */
+  --color-border-strong: #bcc9c4; /* derived */
+  --color-text: #0d1a16; /* derived */
+  --color-text-muted: #485752; /* derived */
+  --color-text-subtle: #5d6c67; /* derived */
+  --color-accent: #0a7d5c; /* derived: darker so accent text keeps contrast on white */
+  --color-accent-strong: #08664a; /* derived */
+  --color-accent-soft: #d6f1e6; /* derived */
+  --color-danger: #b3202f; /* derived */
+  --color-danger-soft: #fce6e8; /* derived */
+  --color-on-accent: #ffffff; /* derived */
+  --color-warning: #8a5400; /* derived */
+  --color-warning-soft: #fdf0d3; /* derived */
+  --color-focus: #0a7d5c55; /* derived */
+  --color-scrim: #0d1a1666; /* derived */
+  --shadow-card: 0 14px 40px #0d1a1614;
+  --glow-canvas: radial-gradient(circle at 62% 8%, #dff3ea 0, transparent 30%);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--glow-canvas), var(--color-canvas);
+  background-attachment: fixed;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[lang="ar"] body { line-height: 1.7; }
+
+h1, h2, h3, p { margin: 0; }
+button { font: inherit; color: inherit; }
+a { color: inherit; }
+::selection { background: var(--color-accent); color: var(--color-on-accent); }
+
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; box-shadow: var(--focus-ring); border-radius: var(--radius-xs); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.skip-link {
+  position: fixed; inset-block-start: var(--space-2); inset-inline-start: var(--space-2); z-index: 100;
+  padding: var(--space-2) var(--space-4); border-radius: var(--radius-sm);
+  background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; text-decoration: none;
+  transform: translateY(-200%);
+}
+.skip-link:focus { transform: none; }
+
+/* Numbers, ids and paths keep their own direction inside right-to-left text. */
+.ltr { direction: ltr; unicode-bidi: isolate; }
+.mono { font-family: var(--font-mono); font-size: 0.92em; }
+.nowrap { white-space: nowrap; overflow-wrap: normal; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}
