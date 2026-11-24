@@ -24,6 +24,10 @@ function fake(handler: (request: ApiRequest) => ApiReply<unknown>, state: Daemon
     getSnapshot: async () => ({ state, feed: [], settings: { ...DEFAULT_SETTINGS, language: lang }, systemLanguage: 'en-US' }),
     onState: () => () => undefined,
     onEvent: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    onSettings: () => () => undefined,
+    control: async () => ({ ok: false as const, error: 'not used in this test' }),
+    openApp: () => undefined,
+    companion: { getLayout: async () => ({ mode: 'compact' as const, edge: null }), onLayout: () => () => undefined, moveBy: () => undefined, drop: async () => ({ mode: 'compact' as const, edge: null }), setMode: async () => ({ mode: 'compact' as const, edge: null }), dock: async () => ({ mode: 'docked' as const, edge: 'right' as const }) },
     setSettings: async (next) => next,
     request: (async (request: ApiRequest) => { requests.push(request); return handler(request); }) as NasBridge['request'],
   };

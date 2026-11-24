@@ -2,6 +2,17 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 (later still) — Claude — Mini & Pets companion (stage 5)
+
+- Tool/author: Claude. Branch `feature/desktop-ui`. Nothing pushed, no daemon file changed. Owner chose "Companion" as the next step.
+- Built: `electron/companion.ts` (window controller) and `electron/geometry.ts` (pure geometry), `electron/control.ts` (the daemon's own halt and resume), tray with close-to-tray and a settings channel that keeps both windows in agreement, sender-aware IPC (only the companion window may move or dock the companion), `src/companion/` (view, commands, speech), companion settings (show, tray, speak, reset), English and Arabic strings.
+- Decisions and limits: no AI behind the command box (it runs fixed commands and says so otherwise); spoken status uses the Windows voices already installed (no cloud, nothing added); **voice input not built** because the speech engine is the owner's open decision; no microphone control exists.
+- Checks (actual): `ui`: lint, typecheck, **160 of 160 tests**, build PASS; `verify-app.mjs` **32 of 32 PASS**; `verify-companion.mjs` **33 of 33 PASS** against the live daemon and the real desktop (OS-level: tray icon owned by the app, window visible and topmost at the saved place, transparency measured from desktop pixels, drag, docking flush at the edge, restart restores the place; daemon-level: cancel, halt and resume read back from the daemon). Root: typecheck, lint, 53 of 53 tests PASS.
+- Defects found by the checks and fixed: after a restart a docked companion came back misplaced if its panel had been open (the open panel's window geometry had been saved; now the resting place is saved and a docked window is snapped to its edge on start); my first Windows probes assumed style flags that Electron does not use (`PowerShell` also passed `$null` as an empty string to `FindWindow`); Electron's debug port has no `Browser.getWindowForTarget`.
+- Findings: this PC has 3 English Windows voices and no Arabic voice; the taskbar absence of the companion cannot be read from outside.
+- Not verified: Arabic speech; two screens or mixed scaling live; a human hand dragging; the Arabic text by a native reader.
+- Not built: Conversation bridge and Computer control screens, workspace, Skills, setup wizard, voice input.
+
 ## 2026-11-25 (later) — Claude — desktop UI stage 2: Tasks, MCP servers and Memory screens
 
 - Tool/author: Claude. Branch `feature/desktop-ui`. Nothing pushed, no daemon file changed. Owner: "Yes, stage 2".

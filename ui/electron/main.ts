@@ -1,83 +1,168 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IPC } from '../shared/contracts.js';
+import { IPC, SCREEN_IDS, parseSettings, type CompanionSettings, type ScreenId, type UiSettings } from '../shared/contracts.js';
+import { Companion } from './companion.js';
+import { runControl, controlSpec } from './control.js';
 import { DaemonLink, loadConnection } from './daemon-link.js';
 import { handleApi } from './local-api.js';
 import { SettingsStore } from './settings-store.js';
+import { trayLabels } from './tray-labels.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
+const projectRoot = resolve(root, '..');
 const devServer = process.env.VITE_DEV_SERVER_URL;
 const BACKGROUND = { dark: '#080b10', light: '#f4f7f6' } as const;
+const preload = join(here, 'preload.cjs');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const settings = new SettingsStore(join(app.getPath('userData'), 'ui-settings.json'));
 let link: DaemonLink;
-let window: BrowserWindow | undefined;
+let mainWindow: BrowserWindow | undefined;
+let companion: Companion;
+let tray: Tray | undefined;
+let quitting = false;
 
-function locateConfig(): string {
-  // The UI sits in <project>/ui; the daemon's private config is <project>/data/config.json unless told otherwise.
-  return resolve(process.env.NAS_AGENT_CONFIG ?? join(root, '..', 'data', 'config.json'));
-}
+const configPath = (): string => resolve(process.env.NAS_AGENT_CONFIG ?? join(projectRoot, 'data', 'config.json'));
 
 function startLink(): DaemonLink {
-  const configPath = locateConfig();
-  try { return new DaemonLink(loadConnection(configPath)); }
-  catch (error) { return new DaemonLink({ error: error instanceof Error ? error.message : String(error), configPath }); }
+  try { return new DaemonLink(loadConnection(configPath())); }
+  catch (error) { return new DaemonLink({ error: error instanceof Error ? error.message : String(error), configPath: configPath() }); }
 }
 
-/** Only our own window may call the main process; anything else (a frame that navigated away, a webview) is refused. */
-function trusted(event: IpcMainInvokeEvent): boolean {
+type Sender = 'main' | 'companion' | null;
+
+/** Only our own two windows may call the main process; anything else (a frame that navigated away, a webview) is refused. */
+function senderOf(event: IpcMainInvokeEvent | IpcMainEvent): Sender {
   const url = event.senderFrame?.url ?? '';
-  return window !== undefined && event.sender === window.webContents && (devServer ? url.startsWith(devServer) : url.startsWith('file://'));
+  const ours = devServer ? url.startsWith(devServer) : url.startsWith('file://');
+  if (!ours) return null;
+  if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) return 'main';
+  if (companion?.isSender(event.sender)) return 'companion';
+  return null;
 }
 
-function createWindow(): void {
+function broadcast(channel: string, payload: unknown): void {
+  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(channel, payload);
+}
+
+function showMain(screen?: ScreenId): void {
+  if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+  const window = mainWindow;
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+  // The screen id is checked against the fixed list before it is put in the script.
+  if (screen && (SCREEN_IDS as readonly string[]).includes(screen)) void window.webContents.executeJavaScript(`window.location.hash = ${JSON.stringify(`#/${screen}`)}`);
+}
+
+function createMainWindow(): void {
   const current = settings.load();
   nativeTheme.themeSource = current.theme;
   const icon = join(root, 'public', 'nasai', 'nasai-app-icon.png');
-  window = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1280, height: 800, minWidth: 1040, minHeight: 680, show: false, title: 'NAS Agent Pro',
     backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
     ...(existsSync(icon) ? { icon } : {}),
-    webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
+    webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
   });
+  mainWindow = window;
   window.setMenuBarVisibility(false);
-  window.once('ready-to-show', () => window?.show());
+  window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  window.on('closed', () => { window = undefined; });
+  // Tray mode: closing the window hides it and leaves the companion and the tray icon running. "Quit" in the tray menu really quits.
+  window.on('close', (event) => {
+    if (!quitting && settings.load().companion.tray && tray) { event.preventDefault(); window.hide(); }
+  });
+  window.on('closed', () => { mainWindow = undefined; });
   if (devServer) void window.loadURL(devServer);
   else void window.loadFile(join(root, 'dist', 'index.html'));
 }
 
+function buildTray(): void {
+  const icon = join(root, 'public', 'nasai', 'nasai-app-icon.png');
+  if (!existsSync(icon)) return;
+  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 16, height: 16 }));
+  tray.setToolTip('NAS Agent Pro');
+  const refresh = (): void => {
+    if (!tray) return;
+    const labels = trayLabels(settings.load().language, app.getLocale());
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: labels.toggle(companion.isVisible()), click: () => { const next = !companion.isVisible(); const saved = settings.save({ ...settings.load(), companion: { ...settings.load().companion, enabled: next } }); companion.apply(saved.companion); broadcast(IPC.settings, saved); refresh(); } },
+      { label: labels.open, click: () => showMain() },
+      { type: 'separator' },
+      { label: labels.quit, click: () => { quitting = true; app.quit(); } },
+    ]));
+  };
+  tray.on('click', () => showMain());
+  refresh();
+  link.on('state', refresh);
+}
+
+function saveCompanion(patch: Partial<CompanionSettings>): void {
+  const current = settings.load();
+  settings.save({ ...current, companion: { ...current.companion, ...patch } });
+}
+
 app.whenReady().then(() => {
   link = startLink();
+  companion = new Companion({ root, preload, devServer, read: () => settings.load().companion, save: saveCompanion });
+
   ipcMain.handle(IPC.snapshot, (event) => {
-    if (!trusted(event)) throw new Error('Refused');
+    if (!senderOf(event)) throw new Error('Refused');
     return { state: link.state, feed: link.feed, settings: settings.load(), systemLanguage: app.getLocale() };
   });
   ipcMain.handle(IPC.setSettings, (event, value: unknown) => {
-    if (!trusted(event)) throw new Error('Refused');
-    const saved = settings.save(value);
+    if (!senderOf(event)) throw new Error('Refused');
+    const saved: UiSettings = settings.save(value);
     nativeTheme.themeSource = saved.theme;
+    companion.apply(saved.companion);
+    broadcast(IPC.settings, saved);
     return saved;
   });
   ipcMain.handle(IPC.api, (event, request: unknown) => {
-    if (!trusted(event)) throw new Error('Refused');
+    if (!senderOf(event)) throw new Error('Refused');
     return handleApi(request, (name, args) => link.callTool(name, args));
   });
-  link.on('state', (state) => window?.webContents.send(IPC.state, state));
-  link.on('event', (entry) => window?.webContents.send(IPC.event, entry));
+  ipcMain.handle(IPC.control, (event, method: unknown) => {
+    if (!senderOf(event)) throw new Error('Refused');
+    if (method !== 'halt' && method !== 'resume') return { ok: false, error: 'Only halt and resume are allowed.' };
+    return runControl(controlSpec(method, projectRoot, configPath()));
+  });
+  ipcMain.on(IPC.openApp, (event, screen: unknown) => {
+    if (!senderOf(event)) return;
+    showMain(typeof screen === 'string' ? (screen as ScreenId) : undefined);
+  });
+
+  // Moving and resizing the companion window: the companion's own page only.
+  ipcMain.handle(IPC.getLayout, (event) => { if (senderOf(event) !== 'companion') throw new Error('Refused'); return companion.layout(); });
+  ipcMain.on(IPC.move, (event, dx: unknown, dy: unknown) => {
+    if (senderOf(event) !== 'companion' || typeof dx !== 'number' || typeof dy !== 'number' || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    companion.moveBy(Math.max(-2000, Math.min(2000, dx)), Math.max(-2000, Math.min(2000, dy)));
+  });
+  ipcMain.handle(IPC.drop, (event) => { if (senderOf(event) !== 'companion') throw new Error('Refused'); return companion.drop(); });
+  ipcMain.handle(IPC.dock, (event) => { if (senderOf(event) !== 'companion') throw new Error('Refused'); return companion.dock(); });
+  ipcMain.handle(IPC.setMode, (event, mode: unknown) => {
+    if (senderOf(event) !== 'companion' || (mode !== 'compact' && mode !== 'expanded')) throw new Error('Refused');
+    return companion.setMode(mode);
+  });
+
+  link.on('state', (state) => broadcast(IPC.state, state));
+  link.on('event', (entry) => broadcast(IPC.event, entry));
   link.start();
-  createWindow();
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  createMainWindow();
+  const initial = parseSettings(settings.load());
+  buildTray();
+  if (initial.companion.enabled) companion.show();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); else showMain(); });
 });
 
-app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
-app.on('before-quit', () => link?.stop());
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('second-instance', () => showMain());
+app.on('before-quit', () => { quitting = true; link?.stop(); companion?.destroy(); tray?.destroy(); });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin' && (quitting || !tray)) app.quit(); });

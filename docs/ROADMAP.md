@@ -108,7 +108,9 @@ Shape of the interface. Built so far is listed at the end of this section.
 1. Which speech engines: no local or cloud provider has been chosen or tested for Arabic.
 2. Theme tokens. Light and dark palettes are to be taken from the existing NASai styles, not invented. The extraction has not been done.
 
-## Track D — Mini & Pets (future)
+## Track D — Mini & Pets (built 2026-11-25 except voice input; see `docs/DESKTOP-UI.md`)
+
+The floating companion, drag, docking, tray mode, compact commands and live status are built and verified; spoken status uses installed Windows voices. Voice input is open until the owner chooses speech engines. The original requirements follow.
 
 A floating desktop companion with text commands, voice interaction and task status, using the official NASai pet assets.
 

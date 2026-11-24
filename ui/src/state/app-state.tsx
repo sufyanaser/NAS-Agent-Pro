@@ -18,6 +18,8 @@ export interface AppValue {
   dateTime: (iso: string) => string;
   /** Asks the daemon one of the fixed questions in shared/api.ts. Outside the desktop shell it answers that there is no connection. */
   request: NasBridge['request'];
+  /** The main-process bridge, or undefined outside the desktop shell. Components use it for the companion window and the halt switch only. */
+  bridge: NasBridge | undefined;
 }
 
 const NOT_IN_ELECTRON: DaemonState = {
@@ -59,7 +61,8 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
     });
     const offState = bridge.onState((next) => setState(next));
     const offEvent = bridge.onEvent((entry) => setFeed((current) => [...current.slice(-499), entry]));
-    return () => { active = false; offState(); offEvent(); };
+    const offSettings = bridge.onSettings((next) => setSettingsState(next));
+    return () => { active = false; offState(); offEvent(); offSettings(); };
   }, [bridge]);
 
   const setSettings = useCallback((next: UiSettings) => {
@@ -82,6 +85,7 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
     num: (n) => formatNumber(lang, n),
     time: (iso) => formatTime(lang, iso),
     dateTime: (iso) => formatDateTime(lang, iso),
+    bridge,
     request: (req) => (bridge ? bridge.request(req) : Promise.resolve({ ok: false as const, error: 'This window has no connection to the daemon.' })),
   }), [state, feed, settings, setSettings, lang, dir, theme, bridge]);
 

@@ -175,3 +175,44 @@
 
 .tool-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; max-height: 360px; overflow: auto; }
 .tool-list li { display: flex; flex-direction: column; padding: var(--space-2) 0; border-block-end: 1px solid var(--color-border); }
+
+/* Companion window (Mini & Pets). The window itself is transparent; only the character and the panel are drawn. */
+html[data-view="companion"], html[data-view="companion"] body, html[data-view="companion"] #root { background: transparent; overflow: hidden; }
+html[data-view="companion"] body { user-select: none; }
+.companion { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; padding: var(--space-2); gap: var(--space-2); }
+.companion-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--space-1); flex: none; transform-origin: 50% 70%; }
+.companion-character { position: relative; display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; border-radius: 50%; }
+.companion-character:active { cursor: grabbing; }
+.companion-character .mascot { width: 156px; height: 156px; }
+.companion-character .mascot img { width: 140px; height: 140px; pointer-events: none; -webkit-user-drag: none; }
+.companion[data-mode="docked"] .companion-character .mascot { width: 76px; height: 76px; }
+.companion[data-mode="docked"] .companion-character .mascot img { width: 68px; height: 68px; }
+.companion[data-mode="expanded"] .companion-character .mascot { width: 104px; height: 104px; }
+.companion[data-mode="expanded"] .companion-character .mascot img { width: 92px; height: 92px; }
+.companion-badge {
+  position: absolute; inset-block-start: 6px; inset-inline-end: 6px; min-width: 22px; height: 22px; padding: 0 6px; display: grid; place-items: center; border-radius: 999px;
+  background: var(--color-accent); color: var(--color-on-accent); font-size: var(--text-xs); font-weight: 700; font-variant-numeric: tabular-nums; border: 2px solid var(--color-canvas);
+}
+.companion-status {
+  max-width: 200px; padding: 3px var(--space-3); border-radius: 999px; border: 1px solid var(--color-border-strong); background: var(--color-surface); color: var(--color-text);
+  font-size: var(--text-sm); font-weight: 600; text-align: center; box-shadow: 0 6px 18px #0000002e;
+}
+.companion-status[data-tone="ok"] { border-color: var(--color-accent); color: var(--color-accent); }
+.companion-status[data-tone="warn"] { border-color: var(--color-warning); color: var(--color-warning); background: var(--color-warning-soft); }
+.companion-status[data-tone="bad"] { border-color: var(--color-danger); color: var(--color-danger); background: var(--color-danger-soft); }
+.companion-panel {
+  flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3);
+  background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-lg); box-shadow: 0 10px 30px #00000040;
+}
+.companion-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.companion-panel-head .btn { min-width: 32px; min-height: 32px; padding: 0 var(--space-2); }
+.companion-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-2); background: var(--color-canvas); }
+.log-line { overflow-wrap: anywhere; }
+.log-echo { color: var(--color-text-muted); }
+.log-ok { color: var(--color-text); }
+.log-bad { color: var(--color-danger); }
+.log-info { color: var(--color-text); }
+.companion-form { display: flex; gap: var(--space-2); }
+.companion-form .input { min-width: 0; }
+.switch-row { display: flex; align-items: center; gap: var(--space-3); min-height: var(--target-min); }
+.switch-row input { width: 18px; height: 18px; accent-color: var(--color-accent); }

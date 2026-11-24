@@ -1,25 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { FeedEntry } from '../../shared/contracts';
+import { useRef, type ReactNode } from 'react';
 import { Mascot } from '../components/Mascot';
 import { useStagger } from '../motion/transitions';
 import { useApp } from '../state/app-state';
-import { deriveMascot, nextExpiry } from '../state/mascot-state';
+import { useClock } from '../state/clock';
+import { deriveMascot } from '../state/mascot-state';
 import { pillOf } from '../components/StatusPill';
 import type { MessageKey } from '../i18n';
 
 const STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
-
-/** Re-derives "now" whenever events arrive and when a reaction (success, failure, ...) is due to expire. */
-function useClock(feed: FeedEntry[]): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const soon = setTimeout(() => setNow(Date.now()), 0);
-    const expiry = nextExpiry(feed, Date.now());
-    const later = expiry === null ? undefined : setTimeout(() => setNow(Date.now()), expiry + 50);
-    return () => { clearTimeout(soon); if (later) clearTimeout(later); };
-  }, [feed]);
-  return now;
-}
 
 function List({ items, empty }: { items: string[]; empty: string }): ReactNode {
   if (items.length === 0) return <span>{empty}</span>;

@@ -1,6 +1,6 @@
 // Sandboxed preload: it can only require "electron", so the channel names are repeated here (a test checks they match shared/contracts.ts).
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DaemonState, FeedEntry, NasBridge, UiSettings } from '../shared/contracts.js';
+import type { CompanionLayout, DaemonState, FeedEntry, NasBridge, UiSettings } from '../shared/contracts.js';
 
 const bridge: NasBridge = {
   getSnapshot: () => ipcRenderer.invoke('nas:snapshot'),
@@ -14,8 +14,27 @@ const bridge: NasBridge = {
     ipcRenderer.on('nas:event', handler);
     return () => { ipcRenderer.off('nas:event', handler); };
   },
+  onSettings: (listener) => {
+    const handler = (_event: unknown, settings: UiSettings): void => listener(settings);
+    ipcRenderer.on('nas:settings', handler);
+    return () => { ipcRenderer.off('nas:settings', handler); };
+  },
   setSettings: (settings: UiSettings) => ipcRenderer.invoke('nas:set-settings', settings),
   request: (request) => ipcRenderer.invoke('nas:api', request),
+  control: (method) => ipcRenderer.invoke('nas:control', method),
+  openApp: (screen) => ipcRenderer.send('nas:open-app', screen),
+  companion: {
+    getLayout: () => ipcRenderer.invoke('nas:get-layout'),
+    onLayout: (listener) => {
+      const handler = (_event: unknown, layout: CompanionLayout): void => listener(layout);
+      ipcRenderer.on('nas:layout', handler);
+      return () => { ipcRenderer.off('nas:layout', handler); };
+    },
+    moveBy: (dx, dy) => ipcRenderer.send('nas:move', dx, dy),
+    drop: () => ipcRenderer.invoke('nas:drop'),
+    setMode: (mode) => ipcRenderer.invoke('nas:set-mode', mode),
+    dock: () => ipcRenderer.invoke('nas:dock'),
+  },
 };
 
 contextBridge.exposeInMainWorld('nas', bridge);

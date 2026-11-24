@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { IPC, parseAgentEvent, parseCapabilities, parseHello, parseSettings } from '../../shared/contracts';
+import { DEFAULT_COMPANION, DEFAULT_SETTINGS, IPC, parseAgentEvent, parseCapabilities, parseCompanion, parseHello, parseSettings } from '../../shared/contracts';
 
 const at = '2026-11-25T00:00:00.000Z';
 
@@ -36,9 +36,17 @@ describe('other parsers', () => {
   });
 
   it('parseSettings falls back to defaults for anything invalid', () => {
-    expect(parseSettings({ theme: 'neon', language: 42 })).toEqual({ theme: 'system', language: 'system' });
-    expect(parseSettings({ theme: 'dark', language: 'ar' })).toEqual({ theme: 'dark', language: 'ar' });
-    expect(parseSettings(undefined)).toEqual({ theme: 'system', language: 'system' });
+    expect(parseSettings({ theme: 'neon', language: 42 })).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings({ theme: 'dark', language: 'ar' })).toEqual({ ...DEFAULT_SETTINGS, theme: 'dark', language: 'ar' });
+    expect(parseSettings(undefined)).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('parseCompanion keeps valid flags, a docked edge and a position, and drops everything else', () => {
+    expect(parseCompanion({ enabled: false, speak: true, tray: false, docked: 'left', x: 10.4, y: -3 })).toEqual({ enabled: false, speak: true, tray: false, docked: 'left', x: 10, y: -3 });
+    expect(parseCompanion({ enabled: 'yes', docked: 'middle', x: 5 })).toEqual({ enabled: true, speak: false, tray: true, docked: null });
+    expect(parseCompanion({ x: 1e9, y: 4 })).toEqual(DEFAULT_COMPANION);
+    expect(parseCompanion(null)).toEqual(DEFAULT_COMPANION);
+    expect(parseSettings({ companion: { speak: true } }).companion).toEqual({ ...DEFAULT_COMPANION, speak: true });
   });
 });
 

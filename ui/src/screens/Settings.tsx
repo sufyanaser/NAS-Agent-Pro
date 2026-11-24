@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import type { LanguageChoice, ThemeChoice } from '../../shared/contracts';
+import type { CompanionSettings, LanguageChoice, ThemeChoice } from '../../shared/contracts';
+import { useSpeechSupport } from '../companion/speech';
 import { Segmented } from '../components/Segmented';
 import { pillOf } from '../components/StatusPill';
 import { useApp } from '../state/app-state';
@@ -7,6 +8,11 @@ import { useApp } from '../state/app-state';
 export function Settings(): ReactNode {
   const { settings, setSettings, state, t } = useApp();
   const pill = pillOf(state.link, state.halted, state.relay);
+  const voice = useSpeechSupport();
+  const companion = settings.companion;
+  const setCompanion = (patch: Partial<CompanionSettings>): void => setSettings({ ...settings, companion: { ...companion, ...patch } });
+  // Forgetting the remembered position (and the docked edge) sends the companion back to its starting corner.
+  const resetPosition = (): void => setSettings({ ...settings, companion: { enabled: companion.enabled, speak: companion.speak, tray: companion.tray, docked: null } });
   return (
     <>
       <p className="page-intro">{t('settings.intro')}</p>
@@ -26,6 +32,18 @@ export function Settings(): ReactNode {
             <p className="page-intro">{t('settings.languageHint')}</p>
           </dd>
         </dl>
+      </section>
+      <section className="card" aria-labelledby="set-companion">
+        <h2 id="set-companion">{t('settings.companion')}</h2>
+        <p className="page-intro">{t('settings.companionHint')}</p>
+        <div className="stack">
+          <label className="switch-row"><input type="checkbox" checked={companion.enabled} onChange={(event) => setCompanion({ enabled: event.target.checked })} />{t('settings.companionShow')}</label>
+          <label className="switch-row"><input type="checkbox" checked={companion.tray} onChange={(event) => setCompanion({ tray: event.target.checked })} />{t('settings.companionTray')}</label>
+          <label className="switch-row"><input type="checkbox" checked={companion.speak} onChange={(event) => setCompanion({ speak: event.target.checked })} />{t('settings.companionSpeak')}</label>
+          <p className="page-intro">{voice.available ? t('settings.voiceState', { n: voice.voices, arabic: t(voice.arabic ? 'common.yes' : 'common.no') }) : t('settings.voiceNone')}</p>
+          <p className="page-intro">{t('settings.voiceInput')}</p>
+          <div><button type="button" className="btn" onClick={resetPosition}>{t('settings.companionReset')}</button></div>
+        </div>
       </section>
       <section className="card" aria-labelledby="set-connection">
         <h2 id="set-connection">{t('settings.connection')}</h2>

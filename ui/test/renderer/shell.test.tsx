@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type DaemonState, type FeedEntry, type NasBridge, type UiSettings } from '../../shared/contracts';
+import { DEFAULT_COMPANION, DEFAULT_SETTINGS, type DaemonState, type FeedEntry, type NasBridge, type UiSettings } from '../../shared/contracts';
 import { AppShell } from '../../src/shell/AppShell';
 import { ROUTES } from '../../src/shell/routes';
 import { AppStateProvider } from '../../src/state/app-state';
@@ -21,6 +21,10 @@ function harness(state: DaemonState, settings: UiSettings = DEFAULT_SETTINGS, fe
     getSnapshot: async () => ({ state, feed, settings, systemLanguage }),
     onState: (listener) => { stateListeners.add(listener); return () => { stateListeners.delete(listener); }; },
     onEvent: (listener) => { eventListeners.add(listener); return () => { eventListeners.delete(listener); }; },
+    onSettings: () => () => undefined,
+    control: async () => ({ ok: false as const, error: 'not used in this test' }),
+    openApp: () => undefined,
+    companion: { getLayout: async () => ({ mode: 'compact' as const, edge: null }), onLayout: () => () => undefined, moveBy: () => undefined, drop: async () => ({ mode: 'compact' as const, edge: null }), setMode: async () => ({ mode: 'compact' as const, edge: null }), dock: async () => ({ mode: 'docked' as const, edge: 'right' as const }) },
     setSettings: async (next) => { saved.push(next); return next; },
     request: request ?? (async () => ({ ok: false as const, error: 'not used in this test' })),
   };
@@ -133,11 +137,11 @@ describe('language, direction and theme', () => {
     fireEvent.click(screen.getByRole('button', { name: /Switch language to العربية/ }));
     expect(document.documentElement.dir).toBe('rtl');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('نظرة عامة');
-    expect(h.saved.at(-1)).toEqual({ theme: 'system', language: 'ar' });
+    expect(h.saved.at(-1)).toEqual({ ...DEFAULT_SETTINGS, theme: 'system', language: 'ar' });
   });
 
   it('the theme button cycles system, light, dark and the document follows', async () => {
-    const h = harness(ONLINE, { theme: 'light', language: 'en' });
+    const h = harness(ONLINE, { ...DEFAULT_SETTINGS, theme: 'light', language: 'en' });
     await mount(h);
     expect(document.documentElement.dataset.theme).toBe('light');
     fireEvent.click(screen.getByRole('button', { name: /Theme: Light/ }));
@@ -146,15 +150,36 @@ describe('language, direction and theme', () => {
   });
 
   it('settings radio groups reflect and change the saved preferences', async () => {
-    const h = harness(ONLINE, { theme: 'dark', language: 'en' });
+    const h = harness(ONLINE, { ...DEFAULT_SETTINGS, theme: 'dark', language: 'en' });
     await mount(h, '#/settings');
     expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'Light' }));
     expect(document.documentElement.dataset.theme).toBe('light');
     fireEvent.click(screen.getByRole('radio', { name: 'العربية' }));
     expect(document.documentElement.dir).toBe('rtl');
-    expect(h.saved.at(-1)).toEqual({ theme: 'light', language: 'ar' });
+    expect(h.saved.at(-1)).toEqual({ ...DEFAULT_SETTINGS, theme: 'light', language: 'ar' });
     expect(screen.getByText('G:\\nas\\data\\config.json')).toBeInTheDocument();
+  });
+});
+
+describe('companion settings', () => {
+  it('the toggles save through the bridge, and Reset forgets the remembered position and dock', async () => {
+    const h = harness(ONLINE, { ...DEFAULT_SETTINGS, companion: { ...DEFAULT_COMPANION, x: 100, y: 200, docked: 'left' } });
+    await mount(h, '#/settings');
+    expect(screen.getByRole('checkbox', { name: 'Show the companion' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Speak important status aloud' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Speak important status aloud' }));
+    expect(h.saved.at(-1)?.companion).toMatchObject({ speak: true, x: 100, docked: 'left' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show the companion' }));
+    expect(h.saved.at(-1)?.companion.enabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /^Reset the companion.s position$/ }));
+    expect(h.saved.at(-1)?.companion).toEqual({ enabled: false, speak: true, tray: true, docked: null });
+  });
+
+  it('says honestly that voice input is not built, and what voice output has to work with', async () => {
+    await mount(harness(ONLINE), '#/settings');
+    expect(screen.getByText(/Voice input is not built/)).toBeInTheDocument();
+    expect(screen.getByText(/No Windows voice is available|Windows voices installed/)).toBeInTheDocument();
   });
 });
 

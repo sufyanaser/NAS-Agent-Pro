@@ -114,14 +114,37 @@ export type ThemeChoice = (typeof THEMES)[number];
 export const LANGUAGES = ['system', 'ar', 'en'] as const;
 export type LanguageChoice = (typeof LANGUAGES)[number];
 
-export interface UiSettings { theme: ThemeChoice; language: LanguageChoice }
-export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system' };
+export type DockEdge = 'left' | 'right' | 'top' | 'bottom';
+export type CompanionMode = 'compact' | 'expanded' | 'docked';
+export const DOCK_EDGES: readonly DockEdge[] = ['left', 'right', 'top', 'bottom'];
+
+/** The floating Mini & Pets companion. Position is remembered between runs; speak is spoken status through the Windows voices (no cloud). */
+export interface CompanionSettings { enabled: boolean; speak: boolean; tray: boolean; x?: number; y?: number; docked: DockEdge | null }
+export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings }
+export const DEFAULT_COMPANION: CompanionSettings = { enabled: true, speak: false, tray: true, docked: null };
+export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION };
+
+export interface CompanionLayout { mode: CompanionMode; edge: DockEdge | null }
+
+/** Screens a window may ask the main window to open. */
+export const SCREEN_IDS = ['overview', 'workspace', 'tasks', 'mcp', 'bridge', 'computer', 'skills', 'memory', 'activity', 'settings'] as const;
+export type ScreenId = (typeof SCREEN_IDS)[number];
+
+const coordinate = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 100_000 ? Math.round(value) : undefined);
+
+export function parseCompanion(value: unknown): CompanionSettings {
+  const raw = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const flag = (key: 'enabled' | 'speak' | 'tray'): boolean => (typeof raw[key] === 'boolean' ? (raw[key] as boolean) : DEFAULT_COMPANION[key]);
+  const x = coordinate(raw.x); const y = coordinate(raw.y);
+  return { enabled: flag('enabled'), speak: flag('speak'), tray: flag('tray'), docked: (DOCK_EDGES as readonly unknown[]).includes(raw.docked) ? (raw.docked as DockEdge) : null, ...(x !== undefined && y !== undefined ? { x, y } : {}) };
+}
 
 export function parseSettings(value: unknown): UiSettings {
   const raw = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   return {
     theme: (THEMES as readonly unknown[]).includes(raw.theme) ? (raw.theme as ThemeChoice) : DEFAULT_SETTINGS.theme,
     language: (LANGUAGES as readonly unknown[]).includes(raw.language) ? (raw.language as LanguageChoice) : DEFAULT_SETTINGS.language,
+    companion: parseCompanion(raw.companion),
   };
 }
 
@@ -130,9 +153,25 @@ export interface NasBridge {
   getSnapshot(): Promise<{ state: DaemonState; feed: FeedEntry[]; settings: UiSettings; systemLanguage: string }>;
   onState(listener: (state: DaemonState) => void): () => void;
   onEvent(listener: (entry: FeedEntry) => void): () => void;
+  /** Settings saved from either window, so both always agree. */
+  onSettings(listener: (settings: UiSettings) => void): () => void;
   setSettings(settings: UiSettings): Promise<UiSettings>;
   /** One of the fixed, validated requests in shared/api.ts. */
   request<M extends ApiMethod>(request: Extract<ApiRequest, { method: M }>): Promise<ApiReply<ApiResults[M]>>;
+  /** The daemon's halt switch, through its own command line. */
+  control(method: 'halt' | 'resume'): Promise<ApiReply<{ output: string }>>;
+  /** Brings the main window forward on a screen. Allowed from the companion. */
+  openApp(screen?: ScreenId): void;
+  /** Only the companion window may use these; they move and resize the companion window itself. */
+  companion: {
+    getLayout(): Promise<CompanionLayout>;
+    onLayout(listener: (layout: CompanionLayout) => void): () => void;
+    moveBy(dx: number, dy: number): void;
+    drop(): Promise<CompanionLayout>;
+    setMode(mode: 'compact' | 'expanded'): Promise<CompanionLayout>;
+    dock(): Promise<CompanionLayout>;
+  };
 }
 
-export const IPC = { snapshot: 'nas:snapshot', state: 'nas:state', event: 'nas:event', setSettings: 'nas:set-settings', api: 'nas:api' } as const;
+export const IPC = { snapshot: 'nas:snapshot', state: 'nas:state', event: 'nas:event', setSettings: 'nas:set-settings', api: 'nas:api', control: 'nas:control', openApp: 'nas:open-app',
+  settings: 'nas:settings', layout: 'nas:layout', getLayout: 'nas:get-layout', move: 'nas:move', drop: 'nas:drop', setMode: 'nas:set-mode', dock: 'nas:dock' } as const;

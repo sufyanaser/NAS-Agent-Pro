@@ -56,7 +56,7 @@ const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
 const app = { close: async () => { await browser.close().catch(() => undefined); try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already gone */ } } };
 const consoleErrors = [];
 try {
-  const win = await until(async () => browser.contexts()[0]?.pages().find((page) => page.url().startsWith('file:')), 30_000);
+  const win = await until(async () => browser.contexts()[0]?.pages().find((page) => page.url().startsWith('file:') && !page.url().includes('view=companion')), 30_000);
   win.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   win.on('pageerror', (error) => consoleErrors.push(error.message));
   await win.waitForSelector('.sidebar');
@@ -67,7 +67,9 @@ try {
   check('window title is the product name', (await win.title()).includes('NAS Agent Pro'), await win.title());
   const exposure = await win.evaluate(() => ({ require: typeof require, process: typeof process, nas: Object.keys(window.nas ?? {}).sort().join(',') }));
   check('renderer has no Node access (no require, no process)', exposure.require === 'undefined' && exposure.process === 'undefined', JSON.stringify(exposure));
-  check('the preload exposes only the five narrow functions (no generic tool call)', exposure.nas === 'getSnapshot,onEvent,onState,request,setSettings', exposure.nas);
+  check('the preload exposes exactly nine narrow members, none of them a generic tool call', exposure.nas === 'companion,control,getSnapshot,onEvent,onSettings,onState,openApp,request,setSettings', exposure.nas);
+  const refusedByMain = await win.evaluate(async () => { try { await window.nas.companion.drop(); return 'allowed'; } catch (error) { return String(error.message).includes('Refused') ? 'refused' : String(error.message); } });
+  check('the main window is refused the companion window controls (the main process checks which window is asking)', refusedByMain === 'refused', refusedByMain);
 
   // 2. Real connection.
   const online = await until(async () => (await win.locator('[role=status]').innerText()).includes('Daemon online') || (await win.locator('[role=status]').innerText()).includes('Halted') || (await win.locator('[role=status]').innerText()).includes('Relay'));
