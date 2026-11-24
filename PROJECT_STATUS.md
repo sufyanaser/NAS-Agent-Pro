@@ -24,8 +24,8 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
   - The launch, window and close tools need `computerUse.manage`, which is off in the owner's config; turning it on is the owner's decision.
   - Other applications: NOT VERIFIED.
 - **Phase 3 (permission model):**
-  - **Done:** see section 9: tiers, denied applications blacked out of pictures, emergency stop ( / , owner only), remote approvals with the CLI, audit, and no elevated host.
-  - **VERIFIED:**  16/16 live; 67/67 tests; no regression.
+  - **Done:** see section 9: tiers, denied applications blacked out of pictures, emergency stop (`desktop-stop` / `desktop-resume`, owner only), remote approvals with the CLI, audit, and no elevated host.
+  - **VERIFIED:** `verify-guard` 16/16 live; 67/67 tests; no regression.
   - Approvals in the companion UI: PENDING.
 - **Pending:**
   - Phases 4–7: input, integration registry, orchestrator, and ChatGPT acceptance on test applications, then on target applications after approval. No target application is claimed as supported.

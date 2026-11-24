@@ -23,7 +23,7 @@ Record each coherent development or modification task here. Use the date in Asia
   - Typecheck PASS, lint PASS (excluding the untracked `ui/`), tests 67/67.
   - `verify-guard` 16/16, `verify-windows` 16/16, `verify-vision` 12/12.
   - After a daemon restart: `verify-remote` 25/25, `verify-workflow --skip-bridge` 41/41.
-  - `verify-interactive-local` 7/8: the known SendKeys `^a` defect, for phase 4. Its test Notepad was closed.
+  - `verify-interactive-local` 7/8: the known SendKeys `^a` defect, for phase 4. Its test Notepad (with test text) was left open: force-closing it was blocked by the permission check.
 - **Next:** phases 4 (input), 5 (integration registry and hub health) and 6 (orchestrator) in parallel agents on separate worktrees, at the owner's request.
 
 ## 2026-11-25 — Claude — Universal Desktop Control, phase 2: application and window managers
