@@ -4,12 +4,13 @@ import type { Server } from 'node:http';
 import type { Config, Job } from './types.js';
 import { Ledger } from './ledger.js';
 import { ExecutionPolicy, remotePolicy } from './policy.js';
-import { execute } from './operations.js';
+import { execute, type JobServices } from './operations.js';
 import { startLocalMcpHttp } from './mcp-http.js';
 import { startRelayClient, type RelayClient } from './relay-client.js';
 import { McpHub } from './mcp-hub.js';
 import { AgentEvents } from './events.js';
 import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
+import { createWorkbenches, type Workbenches } from './workbench.js';
 
 function acquireLock(stateDir: string): () => void {
   const path = join(stateDir, 'daemon.lock');
@@ -25,7 +26,7 @@ function acquireLock(stateDir: string): () => void {
   return () => { try { if (readFileSync(path, 'utf8') === String(process.pid)) unlinkSync(path); } catch { return; } };
 }
 
-type Executor = (job: Job, policy: ExecutionPolicy, signal: AbortSignal, config: Config) => Promise<string>;
+type Executor = (job: Job, policy: ExecutionPolicy, signal: AbortSignal, config: Config, services?: JobServices) => Promise<string>;
 export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void }
 
 const SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'];
@@ -45,6 +46,7 @@ export class Daemon {
   private guardProxy?: GuardProxy;
   private lastHalted?: boolean;
   private readonly hub: McpHub;
+  private readonly benches: Workbenches;
   /** Live feed for a desktop UI or monitor. Nothing in the daemon depends on a listener being present. */
   readonly events = new AgentEvents();
 
@@ -55,7 +57,9 @@ export class Daemon {
     this.ledger = new Ledger(config.stateDir, { maxAttempts: config.maxAttempts });
     this.policy = new ExecutionPolicy(config);
     this.remote = config.remote ? remotePolicy(config) : undefined;
-    this.hub = new McpHub(config.mcpServers);
+    // Every hosted MCP tool call passes the same path policy as a job does.
+    this.hub = new McpHub(config.mcpServers, { policy: this.policy });
+    this.benches = createWorkbenches(config, this.policy, this.remote, undefined, this.hub);
   }
 
   /** Graceful stop: the running job is aborted and returned to the queue, then the loop exits. */
@@ -74,7 +78,8 @@ export class Daemon {
       const policy = job.origin === 'remote' ? this.remote : this.policy;
       if (!policy) throw new Error('Remote control is not configured');
       this.events.emit({ type: 'task.started', at: new Date().toISOString(), id: job.id, kind: job.kind, origin: job.origin ?? 'local', attempt: job.attempts });
-      const result = await this.executor(job, policy, controller.signal, this.config);
+      const result = await this.executor(job, policy, controller.signal, this.config,
+        { bridge: (job.origin === 'remote' ? this.benches.remote : this.benches.local)?.bridge });
       this.ledger.finish(job.id, 'succeeded', result, null);
     } catch (error) {
       if (this.ledger.get(job.id)?.cancelRequested || interruption === 'cancel') this.ledger.finish(job.id, 'cancelled', null, 'Cancelled');
@@ -97,11 +102,13 @@ export class Daemon {
     try {
       this.releaseLock = acquireLock(this.config.stateDir);
       this.ledger.recover();
-      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events);
+      // No command survives a restart: runs still marked as running belong to the previous process.
+      for (const bench of [this.benches.local, this.benches.remote]) bench?.sessions?.recoverRuns();
+      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events, this.benches.local);
       // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
       if (this.config.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.config.guardProxyPort);
       if (this.remote && this.options.relay !== false) this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log,
-        (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }));
+        (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote);
       if (handleSignals) for (const signal of SIGNALS) process.once(signal, onSignal);
       this.events.emit({ type: 'daemon.started', at: new Date().toISOString(), pid: process.pid });
       while (!this.stopping) {
@@ -127,6 +134,7 @@ export class Daemon {
       if (this.guardProxy) await this.guardProxy.close().catch(() => undefined);
       if (this.relay) await this.relay.close().catch(() => undefined);
       if (this.http) await new Promise<void>((resolve) => this.http!.close(() => resolve()));
+      await this.benches.close().catch(() => undefined);
       this.releaseLock?.();
       this.ledger.close();
     }

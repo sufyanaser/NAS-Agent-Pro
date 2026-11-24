@@ -118,6 +118,8 @@ export function parseClaudeOutput(output: string): string {
 
 export async function runLocalAgent(
   engine: string, workspace: string, prompt: string, config: Config, signal: AbortSignal,
+  /** Session flags for the built-in Claude engine (`--session-id <uuid>` or `--resume <uuid>`); the bridge uses them to keep one conversation. */
+  sessionArgs: string[] = [],
 ): Promise<string> {
   const spec = engineSpec(config, engine);
   if (spec !== 'builtin') return runConfiguredEngine(engine, spec, workspace, prompt, signal);
@@ -125,7 +127,8 @@ export async function runLocalAgent(
   if (!executable) throw new Error(`${engine} executable is not configured`);
   const args = engine === 'codex'
     ? ['exec', '--json', '--sandbox', 'read-only', '--config', 'approval_policy="never"', '--cd', workspace, '--ephemeral', '-']
-    : ['--print', '--restricted', '--tools', 'Read,Glob,Grep', '--permission-mode', 'dontAsk', '--output-format', 'json'];
+    : ['--print', '--restricted', '--tools', 'Read,Glob,Grep', '--permission-mode', 'dontAsk', '--output-format', 'json',
+      ...(sessionArgs.length === 2 && /^--(session-id|resume)$/.test(sessionArgs[0]!) && /^[0-9a-f-]{36}$/i.test(sessionArgs[1]!) ? sessionArgs : [])];
   const child = spawn(executable, args, { cwd: workspace, shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal, windowsHide: true });
   let output = '';
   let overLimit = false;

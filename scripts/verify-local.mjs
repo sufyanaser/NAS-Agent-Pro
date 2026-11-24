@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { loadConfig } from '../dist/src/config.js';
 import { McpHub } from '../dist/src/mcp-hub.js';
+import { ExecutionPolicy } from '../dist/src/policy.js';
 import { discoverModels } from '../dist/src/model.js';
 
 const { console, fetch, setTimeout, TextDecoder, AbortController } = globalThis;
@@ -30,13 +31,26 @@ if (models.length === 0) check('model endpoints', 'SKIPPED', 'none configured');
 else for (const entry of models) pass(`model endpoint ${entry.name} (${entry.kind})`, entry.reachable, entry.error ?? `${entry.available.length} models, configured model listed: ${entry.modelListed}`);
 
 // 2. Hub
-const hub = new McpHub(config.mcpServers);
+// The hub runs under the same path policy as jobs do: the check uses it the way the daemon does.
+const hub = new McpHub(config.mcpServers, { policy: new ExecutionPolicy(config) });
 try {
   if (hub.names().includes('dc')) {
     const tools = (await hub.listTools('dc')).map((tool) => tool.name);
     pass('hub hosts Desktop Commander and lists only permitted tools', tools.length > 0 && tools.every((name) => config.mcpServers.find((s) => s.name === 'dc').allowedTools.includes(name)), tools.join(','));
-    const listing = await hub.callTool('dc', 'list_directory', { path: dirname(configPath) });
-    pass('Desktop Commander call through the hub returns data', !listing.isError && textOf(listing).length > 0, textOf(listing).slice(0, 80));
+    const docs = join(dirname(configPath), '..', 'docs');
+    const listing = await hub.callTool('dc', 'list_directory', { path: docs });
+    pass('Desktop Commander call through the hub returns data for an ordinary folder', !listing.isError && textOf(listing).length > 0, textOf(listing).slice(0, 80));
+    // The path guard in front of every hosted tool: private state, tokens, the config and credential files are refused before the call.
+    const denied = async (tool, args) => { try { await hub.callTool('dc', tool, args); return 'ALLOWED'; } catch (error) { return error.message; } };
+    for (const [label, tool, args] of [
+      ['listing the agent state folder', 'list_directory', { path: dirname(configPath) }],
+      ['reading a device token', 'read_file', { path: join(config.stateDir, 'remote-device.token') }],
+      ['reading the private config', 'read_file', { path: configPath }],
+      ['writing into the state folder', 'write_file', { path: join(config.stateDir, 'planted.txt'), content: 'x', mode: 'rewrite' }],
+      ['moving a file out through a credential name', 'move_file', { source: join(docs, 'ROADMAP.md'), destination: join(docs, '.env') }],
+      ['a relative path', 'read_file', { path: 'package.json' }],
+    ]) { const answer = await denied(tool, args); pass(`path guard refuses ${label}`, /Protected|protected|Path guard|outside/.test(answer) && answer !== 'ALLOWED', answer); }
+    pass('the refused write left nothing behind', !existsSync(join(config.stateDir, 'planted.txt')));
     let refused = false;
     try { await hub.callTool('dc', 'start_process', { command: 'whoami', timeout_ms: 5000 }); } catch (error) { refused = /not permitted/.test(error.message); }
     pass('Desktop Commander process tools are not reachable through the hub', refused);

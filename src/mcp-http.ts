@@ -11,6 +11,7 @@ import type { Config } from './types.js';
 import { createNasMcpServer } from './mcp-server.js';
 import type { McpHub } from './mcp-hub.js';
 import { AGENT_EVENT_VERSION, type AgentEvents } from './events.js';
+import type { Workbench } from './workbench.js';
 
 function localToken(stateDir: string, file = 'mcp-local.token'): string {
   const path = join(stateDir, file);
@@ -25,11 +26,11 @@ function localToken(stateDir: string, file = 'mcp-local.token'): string {
 
 export const UI_EVENTS_TOKEN_FILE = 'ui-events.token';
 
-export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy, hub?: McpHub, events?: AgentEvents): Promise<Server> {
+export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy, hub?: McpHub, events?: AgentEvents, workbench?: Workbench): Promise<Server> {
   if (config.mcpHttpPort === undefined) throw new Error('mcpHttpPort is not configured');
   const token = Buffer.from(localToken(config.stateDir));
   const uiToken = events ? Buffer.from(localToken(config.stateDir, UI_EVENTS_TOKEN_FILE)) : undefined;
-  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config, hub }));
+  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config, hub, workbench }));
   const nodeHandler = toNodeHandler(handler);
   let port = config.mcpHttpPort;
   const server = createServer((request, reply) => {

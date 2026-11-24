@@ -45,9 +45,9 @@ export class Ledger {
 
   submit(input: JobInput): string {
     if (!input || typeof input !== 'object') throw new Error('Invalid job');
-    if (!['verify_file', 'copy_file', 'agent_task', 'browser_task', 'command_task', 'code_task', 'computer_task'].includes(input.kind)) throw new Error('Unsupported job kind');
+    if (!['verify_file', 'copy_file', 'agent_task', 'browser_task', 'command_task', 'code_task', 'computer_task', 'git_task', 'bridge_task'].includes(input.kind)) throw new Error('Unsupported job kind');
     if ((input.kind === 'command_task' || input.kind === 'computer_task') && input.origin === 'remote') throw new Error(`${input.kind} cannot be submitted remotely`);
-    if ((input.kind === 'command_task' || input.kind === 'code_task' || input.kind === 'computer_task') &&
+    if ((input.kind === 'command_task' || input.kind === 'code_task' || input.kind === 'computer_task' || input.kind === 'git_task' || input.kind === 'bridge_task') &&
         (typeof input.prompt !== 'string' || input.prompt.length === 0 || input.prompt.length > 100_000)) {
       throw new Error(`${input.kind} requires a JSON prompt (up to 100000 characters)`);
     }

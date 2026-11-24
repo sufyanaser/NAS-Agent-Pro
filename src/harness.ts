@@ -4,13 +4,15 @@ import type { Config, Job } from './types.js';
 import { ExecutionPolicy } from './policy.js';
 import { modelRouter, type ChatMessage, type ModelClient, type ToolSpec } from './model.js';
 import { runCommand } from './terminal.js';
+import { sensitiveReason } from './path-guard.js';
 
 export interface HarnessDeps { model?: ModelClient }
 interface PlanStep { step: string; status: 'pending' | 'in_progress' | 'done' }
 interface Backup { path: string; existed: boolean; backup?: string }
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.venv', '__pycache__', '.wrangler']);
-const SECRET_FILE = /(^|[\\/])(\.env(\..*)?|.*\.(pem|key|pfx|p12)|.*(secret|credential|token)s?(\.[a-z0-9]+)?|id_(rsa|ed25519).*)$/i;
+/** The shared credential rules (`path-guard.ts`), so the harness and every other tool refuse the same files. */
+const SECRET_FILE = { test: (path: string): boolean => sensitiveReason(path) !== undefined };
 const MAX_REPAIR_ROUNDS = 3;
 
 const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[]): ToolSpec =>
@@ -156,6 +158,9 @@ export async function runCodeTask(job: Job, policy: ExecutionPolicy, config: Con
         return hits.join('\n') || 'No matches.';
       }
       case 'edit_file': {
+        // Repository internals are named first: the more specific message, and the path guard still applies right after.
+        const asked = typeof args.path === 'string' ? relative(workspace, resolve(workspace, args.path)).split(sep) : [];
+        if (asked.some((part) => part === '.git' || part === 'node_modules')) throw new Error('Version-control data and installed packages are not editable');
         const parts = relative(workspace, locate(args.path)).split(sep);
         if (parts.some((part) => part === '.git' || part === 'node_modules')) throw new Error('Version-control data and installed packages are not editable');
         const before = readFileSync(readable(args.path), 'utf8');

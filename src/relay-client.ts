@@ -6,6 +6,7 @@ import { Ledger } from './ledger.js';
 import { ExecutionPolicy } from './policy.js';
 import type { Config } from './types.js';
 import { createNasMcpServer } from './mcp-server.js';
+import type { Workbench } from './workbench.js';
 
 export const DEVICE_TOKEN_FILE = 'remote-device.token';
 
@@ -27,10 +28,10 @@ interface RpcMessage { type: 'rpc'; id: string; body: string; protocolVersion?: 
  * each one is answered by a local MCP server bound to the remote policy. No inbound port is opened.
  */
 export function startRelayClient(config: Config, ledger: Ledger, policy: ExecutionPolicy,
-  log: (message: string) => void = () => undefined, onChange: (connected: boolean) => void = () => undefined): RelayClient {
+  log: (message: string) => void = () => undefined, onChange: (connected: boolean) => void = () => undefined, workbench?: Workbench): RelayClient {
   if (!config.remote) throw new Error('Remote control is not configured');
   const token = readDeviceToken(config.stateDir);
-  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { origin: 'remote', config }));
+  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { origin: 'remote', config, workbench }));
   const endpoint = new URL('/device', config.remote.relayUrl);
   endpoint.protocol = 'wss:';
   let socket: WebSocket | undefined;

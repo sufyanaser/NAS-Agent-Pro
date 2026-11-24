@@ -9,3 +9,6 @@ data/
 .wrangler/
 .dev.vars
 .playwright-mcp/
+# Experiments (UFO clone, Cua venv) and the remote clients' workspace live inside the project folder but are not part of the repository.
+lab/
+remote/

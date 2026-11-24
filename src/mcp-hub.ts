@@ -1,6 +1,13 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { McpServerConfig } from './types.js';
+import type { ExecutionPolicy } from './policy.js';
+import { guardArguments, redactResult } from './hub-guard.js';
+
+export interface McpHubOptions {
+  /** When set, every path in a tool call is checked against this policy first and listings are stripped of credential files. */
+  policy?: ExecutionPolicy;
+}
 
 export interface HubServerState { name: string; transport: 'stdio' | 'http'; allowedTools: string[]; connected: boolean; lastError?: string }
 
@@ -13,8 +20,11 @@ export class McpHub {
   private readonly clients = new Map<string, Promise<Client>>();
   private readonly errors = new Map<string, string>();
 
-  constructor(configs: McpServerConfig[]) {
+  private readonly policy?: ExecutionPolicy;
+
+  constructor(configs: McpServerConfig[], options: McpHubOptions = {}) {
     this.servers = new Map(configs.map((config) => [config.name, config]));
+    this.policy = options.policy;
   }
 
   names(): string[] { return [...this.servers.keys()]; }
@@ -75,11 +85,14 @@ export class McpHub {
   async callTool(name: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
     const config = this.servers.get(name);
     if (!config || !config.allowedTools.includes(tool)) throw new Error('MCP tool is not permitted');
-    return this.use(name, async (client) => {
+    // One path guard for every hosted server: refused before the call reaches it, whatever its own rules say.
+    if (this.policy) guardArguments(this.policy, tool, args);
+    const result = await this.use(name, async (client) => {
       const { tools } = await client.listTools(undefined, { timeout: 10_000 });
       if (!tools.some((entry) => entry.name === tool)) throw new Error('MCP tool is not advertised');
       return client.callTool({ name: tool, arguments: args }, { timeout: 60_000 });
     });
+    return this.policy ? redactResult(tool, result) : result;
   }
 
   async close(): Promise<void> { await Promise.all(this.names().map((name) => this.drop(name))); }

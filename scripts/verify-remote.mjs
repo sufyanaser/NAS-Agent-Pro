@@ -91,7 +91,9 @@ try {
   await client.connect(transport);
   const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();
   check('tool list through the relay', ['cancel_task', 'get_capabilities', 'get_result', 'get_status', 'list_tasks', 'submit_task'].every((name) => tools.includes(name)), tools.join(','));
-  check('no shell or raw filesystem tool is exposed', !tools.some((name) => /shell|exec|command|read_file|write_file|delete/i.test(name)));
+  // Interactive session tools (fs_*, run_command, git...) are offered when the owner switched them on in `remote.interactive`;
+  // they work inside the remote roots only (see scripts/verify-workflow.mjs). What must never appear is a shell, the hub or desktop control.
+  check('no shell, hub, command-task or desktop tool is exposed', !tools.some((name) => /(^|_)(shell|exec)(_|$)|^hub_|^submit_command_task$|^submit_computer_task$|^computer_|^read_file$|^write_file$/i.test(name)), tools.filter((name) => /shell|exec|hub_|computer_/.test(name)).join(','));
   const capabilities = (await call('get_capabilities')).value;
   check('capability discovery reports the remote scope', capabilities.connection === 'remote' && JSON.stringify(capabilities.readRoots) === JSON.stringify(config.remote.readRoots), capabilities.taskKinds.join(','));
 
@@ -158,11 +160,18 @@ try {
   for (const path of created) { try { if (existsSync(path)) unlinkSync(path); } catch { /* left for the owner to remove */ } }
 }
 
-// 4. Revocation
-const revoked = JSON.parse(cli('remote-revoke'));
-const afterRevoke = await fetch(`${origin}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${tokens.access_token}` },
+// 4. Revocation. `remote-revoke` invalidates EVERY grant, including a real ChatGPT or Claude connection, so by default this run
+// revokes only its own grant through the standard token-revocation endpoint. The global cutoff is tested with --global-revoke.
+const probeMcp = () => fetch(`${origin}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${tokens.access_token}` },
   body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
-check('revoking invalidates the access token immediately', afterRevoke.status === 401, `grant records removed ${revoked.revoked}, HTTP ${afterRevoke.status}`);
+if (process.argv.includes('--global-revoke')) {
+  const revoked = JSON.parse(cli('remote-revoke'));
+  check('global revoke invalidates the access token immediately', (await probeMcp()).status === 401, `grant records removed ${revoked.revoked}`);
+} else {
+  const own = await fetch(serverMeta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token: tokens.refresh_token ?? '', token_type_hint: 'refresh_token', client_id: registration.client_id }) });
+  check('revoking this run\'s own grant invalidates its access token; other grants are untouched', own.ok && (await probeMcp()).status === 401, `revoke HTTP ${own.status}`);
+}
 
 // Replaying a code makes the provider revoke its grant, so this runs last.
 const badVerifier = await fetch(serverMeta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },

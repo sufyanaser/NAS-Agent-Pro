@@ -111,8 +111,14 @@ switch ($request.action) {
     if ($b[2] -le 0 -or $b[3] -le 0) { throw 'Window has no visible area' }
     $bmp = New-Object System.Drawing.Bitmap($b[2], $b[3]); $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($b[0], $b[1], 0, 0, $bmp.Size); $g.Dispose()
-    $stream = New-Object System.IO.MemoryStream; $bmp.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-    Reply @{ width = $b[2]; height = $b[3]; pngBase64 = [Convert]::ToBase64String($stream.ToArray()) } }
+    # An optional width limit scales the image down before it leaves the machine (the relay carries about 1 MB per reply).
+    $max = 0; if ($request.maxWidth) { $max = [int]$request.maxWidth }
+    if ($max -ge 200 -and $b[2] -gt $max) {
+      $nh = [int][Math]::Round($b[3] * $max / $b[2]); $small = New-Object System.Drawing.Bitmap($max, $nh)
+      $g2 = [System.Drawing.Graphics]::FromImage($small); $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $g2.DrawImage($bmp, 0, 0, $max, $nh); $g2.Dispose(); $bmp.Dispose(); $bmp = $small }
+    $stream = New-Object System.IO.MemoryStream; $bmp.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png); $outW = $bmp.Width; $outH = $bmp.Height; $bmp.Dispose()
+    Reply @{ width = $b[2]; height = $b[3]; imageWidth = $outW; imageHeight = $outH; pngBase64 = [Convert]::ToBase64String($stream.ToArray()) } }
   'close_window' { $w = Find-Window; $p = $null
     # A polite close request, the same as the window's own close button; the application may still ask about unsaved work.
     if (-not $w.element.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$p)) { throw 'Window cannot be closed this way' }

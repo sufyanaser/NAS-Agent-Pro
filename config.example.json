@@ -6,5 +6,19 @@
   "maxAttempts": 5,
   "browserAllowPrivateNetwork": false,
   "browserAllowedHosts": [],
-  "mcpServers": []
+  "mcpServers": [],
+  "protectedPaths": [],
+  "gitExecutable": "C:\\Program Files\\Git\\cmd\\git.exe",
+  "remote": {
+    "relayUrl": "https://your-relay.example.workers.dev",
+    "readRoots": ["C:\\NAS-Agent-Remote"],
+    "writeRoots": ["C:\\NAS-Agent-Remote"],
+    "allowedKinds": ["verify_file", "copy_file", "browser_task", "agent_task", "git_task"],
+    "interactive": { "sessions": false, "commands": [], "git": false, "memory": false, "browser": false, "computer": false, "bridge": false }
+  },
+  "bridge": {
+    "enabled": false,
+    "claudeCode": false,
+    "web": { "platforms": [], "headless": false, "minActionDelayMs": 1500, "responseTimeoutMs": 180000 }
+  }
 }

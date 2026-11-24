@@ -100,10 +100,23 @@ export function loadConfig(path: string): Config {
       return list.map((entry) => resolve(entry as string));
     };
     const kinds = item.allowedKinds ?? ['verify_file', 'copy_file', 'browser_task', 'agent_task'];
-    if (!Array.isArray(kinds) || !kinds.every((kind) => ['verify_file', 'copy_file', 'browser_task', 'agent_task', 'code_task'].includes(kind as string))) {
+    if (!Array.isArray(kinds) || !kinds.every((kind) => ['verify_file', 'copy_file', 'browser_task', 'agent_task', 'code_task', 'git_task', 'bridge_task'].includes(kind as string))) {
       throw new Error('remote.allowedKinds contains an unsupported kind');
     }
-    remote = { relayUrl: relay.origin, readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[] };
+    const interactiveRaw = (item.interactive ?? {}) as Record<string, unknown>;
+    if (!interactiveRaw || typeof interactiveRaw !== 'object' || Array.isArray(interactiveRaw)) throw new Error('remote.interactive must be an object');
+    const flag = (key: string): boolean => {
+      const raw = interactiveRaw[key];
+      if (raw !== undefined && typeof raw !== 'boolean') throw new Error(`remote.interactive.${key} must be true or false`);
+      return raw === true;
+    };
+    const remoteCommands = interactiveRaw.commands ?? [];
+    if (!Array.isArray(remoteCommands) || !remoteCommands.every((name) => typeof name === 'string' && /^[a-z0-9_-]{1,40}$/.test(name))) {
+      throw new Error('remote.interactive.commands must list command names');
+    }
+    remote = { relayUrl: relay.origin, readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[],
+      interactive: { sessions: flag('sessions'), commands: remoteCommands as string[], git: flag('git'), memory: flag('memory'),
+        browser: flag('browser'), computer: flag('computer'), bridge: flag('bridge') } };
   }
   const commands: Record<string, CommandSpec> = {};
   if (value.commands !== undefined) {
@@ -187,12 +200,33 @@ export function loadConfig(path: string): Config {
     }
     computerUse = { enabled: item.enabled === true, allowedApps: (apps as string[]).map((app) => app.toLowerCase()) };
   }
+  const protectedPathsRaw = value.protectedPaths ?? [];
+  if (!Array.isArray(protectedPathsRaw) || !protectedPathsRaw.every((path) => typeof path === 'string' && isAbsolute(path))) throw new Error('protectedPaths must contain absolute paths');
+  if (value.gitExecutable !== undefined && (typeof value.gitExecutable !== 'string' || !isAbsolute(value.gitExecutable) || !/git(\.exe)?$/i.test(value.gitExecutable))) {
+    throw new Error('gitExecutable must be the absolute path of git.exe');
+  }
+  let bridge: Config['bridge'];
+  if (value.bridge !== undefined) {
+    const item = value.bridge as Record<string, unknown>;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('bridge must be an object');
+    const web = (item.web ?? {}) as Record<string, unknown>;
+    const platforms = web.platforms ?? [];
+    if (!Array.isArray(platforms) || !platforms.every((name) => name === 'chatgpt' || name === 'claude')) throw new Error('bridge.web.platforms may list chatgpt and claude');
+    const minActionDelayMs = web.minActionDelayMs === undefined ? 1_500 : web.minActionDelayMs;
+    const responseTimeoutMs = web.responseTimeoutMs === undefined ? 180_000 : web.responseTimeoutMs;
+    if (typeof minActionDelayMs !== 'number' || !Number.isInteger(minActionDelayMs) || minActionDelayMs < 500 || minActionDelayMs > 60_000) throw new Error('bridge.web.minActionDelayMs must be 500 to 60000');
+    if (typeof responseTimeoutMs !== 'number' || !Number.isInteger(responseTimeoutMs) || responseTimeoutMs < 10_000 || responseTimeoutMs > 900_000) throw new Error('bridge.web.responseTimeoutMs must be 10000 to 900000');
+    bridge = { enabled: item.enabled === true, claudeCode: item.claudeCode === true,
+      web: { platforms: platforms as Array<'chatgpt' | 'claude'>, headless: web.headless === true, minActionDelayMs, responseTimeoutMs } };
+  }
   const guardProxyPort = value.guardProxyPort;
   if (guardProxyPort !== undefined && (!Number.isInteger(guardProxyPort) || (guardProxyPort as number) < 1024 || (guardProxyPort as number) > 65535)) {
     throw new Error('guardProxyPort must be an integer from 1024 to 65535');
   }
   return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, commands, model: models[0], models, engines,
     guardProxyPort: guardProxyPort as number | undefined, engineOrder: engineOrder as string[], computerUse,
+    protectedPaths: (protectedPathsRaw as string[]).map((path) => resolve(path)),
+    gitExecutable: value.gitExecutable === undefined ? undefined : resolve(value.gitExecutable as string), bridge,
     mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
     browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote };
 }
