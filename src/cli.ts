@@ -5,6 +5,7 @@ import { Ledger } from './ledger.js';
 import type { JobInput } from './types.js';
 import { runNasMcpServer } from './mcp-server.js';
 import { McpHub } from './mcp-hub.js';
+import { ExecutionPolicy } from './policy.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,9 +64,16 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(await discoverModels(config.models ?? []), null, 2));
     return;
   }
+  if (command === 'bridge-login') {
+    // The owner signs in to chatgpt.com or claude.ai by hand in a visible browser; nothing is typed or read by this program.
+    if (rest[0] !== 'chatgpt' && rest[0] !== 'claude') throw new Error('Usage: bridge-login chatgpt|claude');
+    const { bridgeLogin } = await import('./bridge-web.js');
+    await bridgeLogin(config, rest[0]);
+    return;
+  }
   if (command === 'mcp-servers') { console.log(JSON.stringify(config.mcpServers.map((server) => server.name))); return; }
   if (command === 'mcp-tools' || command === 'mcp-call') {
-    const hub = new McpHub(config.mcpServers);
+    const hub = new McpHub(config.mcpServers, { policy: new ExecutionPolicy(config) });
     if (!rest[0]) throw new Error('MCP server name required');
     try {
       if (command === 'mcp-tools') console.log(JSON.stringify(await hub.listTools(rest[0])));
@@ -92,7 +100,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-status, remote-approve, remote-revoke, models, engines');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-status, remote-approve, remote-revoke, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }

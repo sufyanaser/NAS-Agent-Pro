@@ -14,7 +14,8 @@ export type ComputerAction =
   | { action: 'type_text'; window: number; text: string }
   | { action: 'press_key'; window: number; key: string }
   | { action: 'click'; window: number; x: number; y: number }
-  | { action: 'screenshot' | 'close_window'; window: number };
+  | { action: 'screenshot'; window: number; maxWidth?: number }
+  | { action: 'close_window'; window: number };
 
 /** One interface for every way of driving a desktop. The Windows driver below is the first; UFO or Cua can sit behind the same call. */
 export interface ComputerDriver { run(step: ComputerAction, allowedApps: string[], signal: AbortSignal): Promise<Record<string, unknown>> }

@@ -1,6 +1,8 @@
 # NAS Agent Pro
 
-Local Windows oriented Node.js/TypeScript foundation. The daemon stores jobs in SQLite and executes six bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), `browser_task` (declared headless browser steps), `command_task` (one configured program) and `code_task` (native coding harness). It has no unrestricted shell, elevated privilege, or desktop control.
+Local Windows oriented Node.js/TypeScript execution platform for ChatGPT. The daemon stores jobs in SQLite and executes bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), `browser_task` (declared headless browser steps), `command_task` (one configured program), `code_task` (native coding harness), `git_task` (one fixed Git operation), `computer_task` (permitted desktop windows) and `bridge_task` (conversation bridge). On top of the queue, ChatGPT can work interactively: sessions with journaled file tools, patching, named commands, verification, checkpoints and rollback, Git, task memory, a guarded browser and a cross-chat bridge. It has no unrestricted shell and no elevated privilege. Project folder: `G:\PROJECTS\NAS Agent Pro` (the experiments live in `lab\`, the remote clients' workspace in `remote\`; both are ignored by Git).
+
+See `docs/CHATGPT-CONNECTOR.md` (connecting ChatGPT: what it requires, the owner's steps, a first test conversation, troubleshooting), `docs/INTERACTIVE-TOOLS.md` (the tools, the path guard, the remote switches and one decision for the owner), `docs/BRIDGE.md` (the conversation bridge and the platforms' limits) and `docs/OAUTH-INVESTIGATION.md` (the intermittent OAuth failure, the reviewed and runtime-tested fix, and its deployment runbook). `node scripts/verify-chatgpt-readiness.mjs data\config.json` checks the live relay the way ChatGPT's client behaves.
 
 ## Setup
 
@@ -106,6 +108,19 @@ The model gets these tools: `update_plan`, `list_dir`, `read_file`, `search`, `e
 ## MCP hub
 
 The daemon hosts the servers in `mcpServers`, keeps their connections open, reconnects once after a failure, and exposes only each entry's `allowedTools`. Local MCP clients reach them through `hub_list_servers`, `hub_list_tools` and `hub_call_tool`; the CLI through `mcp-servers`, `mcp-tools` and `mcp-call`. Hosted tools can be raw file or shell tools (Desktop Commander), so the hub is never offered on the remote control plane.
+
+## Interactive tools (sessions, files, Git, memory)
+
+The MCP server (stdio, loopback HTTP and, for the switches the owner turns on, the relay) offers step-by-step tools next to the task tools: `session_open`, `session_info`, `session_close`, `fs_list`, `fs_read`, `fs_search`, `fs_write`, `fs_edit`, `fs_patch`, `fs_delete`, `checkpoint_create`, `rollback`, `run_command`, `verify`, `run_status`, `run_cancel`, `git`, `submit_git_task`, `memory_*` and `work_*`. The full reference, with limits, is in `docs/INTERACTIVE-TOOLS.md`.
+
+- **Path guard.** One policy (`src/policy.ts`, `src/path-guard.ts`) covers jobs, the harness, sessions and every tool of every hosted MCP server (`src/hub-guard.ts`): the state directory, the config file, `protectedPaths`, credential-looking files, private folders and Windows path tricks are never usable; hosted tools must pass absolute paths inside the permitted roots.
+- **Remote switches.** `remote.interactive` in the config (`sessions`, `commands`, `git`, `memory`, `browser`, `computer`, `bridge`) is all off by default and applies only inside the remote roots. Naming a command there lets a remote client run project scripts, which is code execution as the Windows user; read the decision note in `docs/INTERACTIVE-TOOLS.md` before enabling it.
+- **Git.** `gitExecutable` in the config enables it. No push, fetch, reset, clean or remote operations exist; hooks are off; credential files are never staged.
+- **Checks.** `node scripts/verify-workflow.mjs data\config.json` runs a complete development workflow through the public relay (OAuth, files, tests, rollback, Git, memory, a hand-off to Claude, the browser) and revokes only its own grant. `node scripts/verify-interactive-local.mjs data\config.json` checks the desktop tools on a Notepad window it opens itself.
+
+## Conversation bridge
+
+`bridge_status`, `bridge_conversations`, `bridge_register`, `bridge_messages`, `bridge_discover`, `bridge_extract`, `bridge_send` and `bridge_handoff` let ChatGPT find, read and write ChatGPT and Claude conversations and hand work to Claude without copy and paste. Config: `bridge.enabled`, `bridge.claudeCode` (official, read-only Claude Code sessions) and `bridge.web.platforms` (the owner's signed-in browser; sign in once with `npm run cli -- bridge-login chatgpt|claude --config data\config.json`). Platform limitations, including the terms-of-use caution for the web channel, are in `docs/BRIDGE.md`.
 
 ## After a Windows restart
 

@@ -13,13 +13,16 @@ ChatGPT is the primary intelligence and orchestration engine. NAS Agent Pro is i
 
 ## Order of work
 
-1. **Track A — execution platform for ChatGPT** (in progress). Next steps, in order:
-   1. A real ChatGPT conversation drives a task through the relay (owner connects the connector; then verify which tools the plan lets ChatGPT call).
-   2. Session tools: ChatGPT drives the execution harness step by step — list, read, search, edit, write, run a named check, checkpoint, roll back — inside one permitted workspace. Local connections first. Offering them through the relay widens the remote surface, so it ships behind a `remote` switch that is off until the owner turns it on, and only for the remote roots.
-   3. Git as a job kind and as session tools: status, diff, log, branch, commit. No push without the owner.
-   4. Task memory: notes and results that a later conversation can look up, stored in the ledger, readable through the control plane.
-   5. Computer use: screenshots returned to ChatGPT so it does the screen reading; more permitted applications chosen by the owner; UFO or Cua behind `ComputerDriver` only if the native driver proves insufficient.
-   6. Recovery and verification: reboot check, hub health checks, one chained task across hub, browser and computer use.
+1. **Track A — execution platform for ChatGPT** (in progress). Status of each step, 2026-11-24:
+   1. A real ChatGPT conversation drives a task through the relay. **Open.** The owner connects the connector (`https://nas-agent-relay.sufianaser.workers.dev/mcp`, approve the code on the PC); then verify which tools the plan lets ChatGPT call. **Readiness verified with scripts** (`scripts/verify-chatgpt-readiness.mjs`, 29 of 29; guide in `docs/CHATGPT-CONNECTOR.md`). The relay offers 54 tools, every one annotated, plus the read-only `search`/`fetch` pair; whether a plan limits that number or allows only read and fetch connectors is untested.
+   2. Session tools. **Built and verified live through the relay** (files, patch, commands with polling, verification, checkpoints, rollback). Behind `remote.interactive`, off by default; the PC always has them. Decision pending for the owner: remote commands run project scripts (code execution as the Windows user), see `docs/INTERACTIVE-TOOLS.md`.
+   3. Git as a job kind and as a tool. **Built and verified live** (`git_task`, `git`). No push without the owner; no network operation exists.
+   4. Task memory. **Built and verified live** (notes, work items, `work_resume`).
+   5. Computer use. **Screenshots return to ChatGPT as images; interactive desktop tools built and verified live on Notepad.** Still open: more permitted applications chosen by the owner; UFO or Cua behind `ComputerDriver` only if the native driver proves insufficient.
+   6. Unified path guard. **Built and verified live** for jobs, harness, sessions and hosted MCP tools.
+   7. Cross-chat navigator and context bridge. **Built.** Claude Code channel verified live; web channel verified against a stand-in site only. Navigation, registry search, extraction and context transfer into a new Claude conversation verified live on the Claude Code channel. Open: the owner's one-time sign-in and a check against the real chatgpt.com and claude.ai (`docs/BRIDGE.md`); a channel for the desktop apps.
+   8. OAuth reliability. **Investigated; fix reviewed and tested, not deployed.** 34 live runs, no failure. The Durable Object storage change in `relay/proposed/` was reviewed and run in the real Workers runtime locally (11 of 11, survives a restart, equivalent to the unpatched Worker). Deploying it is the owner's action; runbook in `docs/OAUTH-INVESTIGATION.md` section 9. Grants cleared: 0 live.
+   9. Recovery and verification: reboot check, hub health checks, one chained task across hub, browser and computer use. **Open.**
 2. **Track B — open-source evolution** (audit done 2026-11-24, see `docs/OSS-AUDIT.md`). Narrowed by the direction above: only execution-side components remain candidates.
 3. **Track C — desktop UI** and **Track D — Mini & Pets** (documented now, built later).
 

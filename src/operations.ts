@@ -10,9 +10,18 @@ import { sha256 } from './hash.js';
 import { runCodeTask } from './harness.js';
 import { runComputerTask } from './computer-use.js';
 import { runCommand } from './terminal.js';
+import { runGitTask } from './git.js';
+import type { BridgeService } from './bridge.js';
 import type { Config } from './types.js';
 
-export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSignal, config?: Config): Promise<string> {
+/** Services a job may need beyond the policy: the bridge instance that matches the job's origin. */
+export interface JobServices { bridge?: BridgeService }
+
+export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSignal, config?: Config, services: JobServices = {}): Promise<string> {
+  if (job.kind === 'bridge_task') {
+    if (!services.bridge) throw new Error('The conversation bridge is not enabled for this connection');
+    return services.bridge.runTask(job, signal);
+  }
   if (job.kind === 'agent_task') {
     if (!config || !job.engine || !job.prompt) throw new Error('Agent task is incomplete');
     const workspace = job.origin === 'remote' ? policy.readWorkspace(job.source) : policy.workspace(job.source);
@@ -27,6 +36,10 @@ export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSi
     const result = await runCommand(config, request.command, args, policy.workspace(job.source), signal, { allowShell: true });
     if (result.exitCode !== 0 || result.timedOut) throw new Error(`Command ${request.command} failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''}): ${result.output.slice(-1_500)}`);
     return JSON.stringify({ ...result, verified: true });
+  }
+  if (job.kind === 'git_task') {
+    if (!config) throw new Error('Git config is missing');
+    return runGitTask(job, policy, config, signal);
   }
   if (job.kind === 'computer_task') {
     if (!config) throw new Error('Computer-use config is missing');

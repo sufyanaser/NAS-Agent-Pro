@@ -1,4 +1,4 @@
-export type JobKind = 'verify_file' | 'copy_file' | 'agent_task' | 'browser_task' | 'command_task' | 'code_task' | 'computer_task';
+export type JobKind = 'verify_file' | 'copy_file' | 'agent_task' | 'browser_task' | 'command_task' | 'code_task' | 'computer_task' | 'git_task' | 'bridge_task';
 export type JobOrigin = 'local' | 'remote';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
@@ -55,6 +55,20 @@ export interface Config {
   engineOrder?: string[];
   /** Desktop control. Off unless enabled, and limited to the listed process names (for example `notepad.exe`). */
   computerUse?: { enabled: boolean; allowedApps: string[] };
+  /** Extra files or folders that no job, session or hosted tool may read or write, on top of the state directory and this config file. */
+  protectedPaths?: string[];
+  /** Absolute path of git.exe for the Git tools and `git_task`. Without it Git tools are unavailable. */
+  gitExecutable?: string;
+  /** Cross-chat navigator and context bridge. Off unless enabled. */
+  bridge?: BridgeConfig;
+}
+
+export interface BridgeConfig {
+  enabled: boolean;
+  /** Official channel: resumable Claude Code CLI sessions through `agentExecutables.claude`. */
+  claudeCode: boolean;
+  /** Authorized-browser channel for ordinary chat sites. Needs a profile the owner signed in to once (`bridge-login`). */
+  web: { platforms: Array<'chatgpt' | 'claude'>; headless: boolean; minActionDelayMs: number; responseTimeoutMs: number };
 }
 
 export interface EngineSpec {
@@ -102,6 +116,23 @@ export interface RemoteConfig {
   readRoots: string[];
   writeRoots: string[];
   allowedKinds: JobKind[];
+  /** Interactive tools offered through the relay, always inside the remote roots. Every switch is off unless the owner sets it. */
+  interactive: RemoteInteractive;
+}
+
+export interface RemoteInteractive {
+  /** Step-by-step file tools, patching, checkpoints, rollback and verification. */
+  sessions: boolean;
+  /** Names from `commands` that remote sessions may run (never a command interpreter). */
+  commands: string[];
+  git: boolean;
+  memory: boolean;
+  /** Interactive public-web browsing through the guarded browser. */
+  browser: boolean;
+  /** Interactive desktop control on permitted applications. */
+  computer: boolean;
+  /** Cross-chat navigator and context bridge. */
+  bridge: boolean;
 }
 
 export type McpServerConfig = {
