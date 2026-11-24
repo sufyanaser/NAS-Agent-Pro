@@ -60,6 +60,20 @@ export class ExecutionPolicy {
     return resolved;
   }
 
+  roots(): { read: string[]; write: string[] } {
+    return { read: [...this.reads], write: [...this.writes] };
+  }
+
+  /** A directory an agent may read but not write, used for remote read-only agent tasks. */
+  readWorkspace(path: string): string {
+    if (!isAbsolute(path)) throw new Error('Workspace path must be absolute');
+    const resolved = realpathSync.native(resolve(path));
+    this.protect(resolved);
+    if (!this.reads.some((root) => within(resolved, root))) throw new Error('Workspace is outside permitted roots');
+    if (!lstatSync(resolved).isDirectory()) throw new Error('Workspace must be a directory');
+    return resolved;
+  }
+
   workspace(path: string): string {
     if (!isAbsolute(path)) throw new Error('Workspace path must be absolute');
     const resolved = realpathSync.native(resolve(path));
@@ -70,4 +84,10 @@ export class ExecutionPolicy {
     if (!lstatSync(resolved).isDirectory()) throw new Error('Workspace must be a directory');
     return resolved;
   }
+}
+
+/** Policy for jobs submitted through the remote control plane: narrower roots, same protected state. */
+export function remotePolicy(config: Config): ExecutionPolicy {
+  if (!config.remote) throw new Error('Remote control is not configured');
+  return new ExecutionPolicy({ ...config, readRoots: config.remote.readRoots, writeRoots: config.remote.writeRoots });
 }

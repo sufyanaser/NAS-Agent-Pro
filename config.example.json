@@ -3,5 +3,8 @@
   "readRoots": ["C:\\NAS-Agent-Input"],
   "writeRoots": ["C:\\NAS-Agent-Output"],
   "pollMs": 250,
+  "maxAttempts": 5,
+  "browserAllowPrivateNetwork": false,
+  "browserAllowedHosts": [],
   "mcpServers": []
 }

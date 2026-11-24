@@ -2,14 +2,16 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { Job, JobInput, JobStatus } from './types.js';
+import type { Job, JobInput, JobOrigin, JobStatus } from './types.js';
 
 function now(): string { return new Date().toISOString(); }
 
 export class Ledger {
   private readonly db: DatabaseSync;
+  private readonly maxAttempts: number;
 
-  constructor(stateDir: string) {
+  constructor(stateDir: string, options: { maxAttempts?: number } = {}) {
+    this.maxAttempts = options.maxAttempts ?? 5;
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(join(stateDir, 'ledger.db'));
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
@@ -31,6 +33,7 @@ export class Ledger {
     const columns = this.db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[];
     if (!columns.some((column) => column.name === 'engine')) this.db.exec('ALTER TABLE jobs ADD COLUMN engine TEXT');
     if (!columns.some((column) => column.name === 'prompt')) this.db.exec('ALTER TABLE jobs ADD COLUMN prompt TEXT');
+    if (!columns.some((column) => column.name === 'origin')) this.db.exec("ALTER TABLE jobs ADD COLUMN origin TEXT NOT NULL DEFAULT 'local'");
   }
 
   close(): void { this.db.close(); }
@@ -58,15 +61,17 @@ export class Ledger {
       if (input.prompt !== undefined && (typeof input.prompt !== 'string' || input.prompt.length > 100_000)) throw new Error('Invalid browser steps');
       if (input.destination && !/\.png$/i.test(input.destination)) throw new Error('Screenshot destination must be a .png file');
     }
+    const origin: JobOrigin = input.origin ?? 'local';
+    if (!['local', 'remote'].includes(origin)) throw new Error('Invalid job origin');
     const id = randomUUID();
     const at = now();
     this.db.prepare(`INSERT INTO jobs
-      (id, kind, source, destination, expected_sha256, engine, prompt, status, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).run(
+      (id, kind, source, destination, expected_sha256, engine, prompt, origin, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`).run(
       id, input.kind, input.source, input.destination ?? null, input.expectedSha256?.toLowerCase() ?? null,
-      input.engine ?? null, input.prompt ?? null, at, at,
+      input.engine ?? null, input.prompt ?? null, origin, at, at,
     );
-    this.audit(id, 'submitted', input.kind);
+    this.audit(id, 'submitted', `${input.kind} (${origin})`);
     return id;
   }
 
@@ -75,8 +80,10 @@ export class Ledger {
     return row ? this.map(row) : null;
   }
 
-  list(): Job[] {
-    const rows = this.db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100').all() as Record<string, unknown>[];
+  list(origin?: JobOrigin): Job[] {
+    const rows = (origin
+      ? this.db.prepare('SELECT * FROM jobs WHERE origin = ? ORDER BY created_at DESC LIMIT 100').all(origin)
+      : this.db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100').all()) as Record<string, unknown>[];
     return rows.map((row) => this.map(row));
   }
 
@@ -85,20 +92,32 @@ export class Ledger {
       id: row.id as string, kind: row.kind as Job['kind'], source: row.source as string,
       destination: row.destination as string | undefined, expectedSha256: row.expected_sha256 as string | undefined,
       engine: row.engine as Job['engine'], prompt: row.prompt as string | undefined,
+      origin: (row.origin as JobOrigin | undefined) ?? 'local',
       status: row.status as JobStatus, createdAt: row.created_at as string, updatedAt: row.updated_at as string,
       result: row.result as string | null, error: row.error as string | null,
       cancelRequested: Boolean(row.cancel_requested), attempts: row.attempts as number,
     };
   }
 
+  /** After an unclean stop: every job left running is cancelled, returned to the queue, or failed at the retry limit. */
   recover(): void {
     const rows = this.db.prepare("SELECT id FROM jobs WHERE status = 'running'").all() as { id: string }[];
-    for (const row of rows) {
-      const cancelled = this.get(row.id)?.cancelRequested;
-      this.db.prepare('UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?')
-        .run(cancelled ? 'cancelled' : 'queued', now(), row.id);
-      this.audit(row.id, 'recovered', cancelled ? 'Interrupted cancellation completed' : 'Interrupted job returned to queue');
-    }
+    for (const row of rows) this.release(row.id, 'recovered', 'Interrupted by an unclean stop');
+  }
+
+  /** A running job that was interrupted by halt or shutdown goes back to the queue instead of being lost. */
+  requeue(id: string, reason: string): JobStatus | null {
+    return this.release(id, 'requeued', reason);
+  }
+
+  private release(id: string, event: string, reason: string): JobStatus | null {
+    const job = this.get(id);
+    if (!job || job.status !== 'running') return null;
+    const status: JobStatus = job.cancelRequested ? 'cancelled' : job.attempts >= this.maxAttempts ? 'failed' : 'queued';
+    const error = status === 'cancelled' ? 'Cancelled' : status === 'failed' ? `Retry limit reached after ${job.attempts} attempts` : null;
+    this.db.prepare('UPDATE jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?').run(status, error, now(), id);
+    this.audit(id, event, `${reason}: ${status}${error ? ` (${error})` : ''}`);
+    return status;
   }
 
   claim(): Job | null {
@@ -121,8 +140,18 @@ export class Ledger {
     if (!current || current.status !== 'running') throw new Error('Job is not running');
     this.db.prepare('UPDATE jobs SET status = ?, result = ?, error = ?, updated_at = ? WHERE id = ?')
       .run(status, result, error, now(), id);
-    this.audit(id, status, error ?? result ?? '');
+    // Results can hold page or agent text; the audit trail keeps only their size.
+    this.audit(id, status, error ?? (result ? `result ${result.length} chars` : ''));
   }
+
+  counts(origin?: JobOrigin): Record<string, number> {
+    const rows = (origin
+      ? this.db.prepare('SELECT status, COUNT(*) AS n FROM jobs WHERE origin = ? GROUP BY status').all(origin)
+      : this.db.prepare('SELECT status, COUNT(*) AS n FROM jobs GROUP BY status').all()) as { status: string; n: number }[];
+    return Object.fromEntries(rows.map((row) => [row.status, row.n]));
+  }
+
+  attemptLimit(): number { return this.maxAttempts; }
 
   cancel(id: string): boolean {
     const job = this.get(id);

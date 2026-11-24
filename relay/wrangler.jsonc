@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nas-agent-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "TUNNEL", "class_name": "DeviceTunnel" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DeviceTunnel"] }],
+  // Create with: npx wrangler kv namespace create OAUTH_KV   (then paste the id here)
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "55ea58f30d2b4252b9618bc3eba5d764" }],
+  "vars": {
+    // Hosts an OAuth client may redirect to. Loopback entries serve local test clients only.
+    "ALLOWED_REDIRECT_HOSTS": "chatgpt.com,claude.ai,localhost,127.0.0.1"
+  },
+  // Secret (npx wrangler secret put DEVICE_TOKEN_SHA256): SHA-256 of the daemon's device token, printed by `remote-init`.
+  "observability": { "enabled": true }
+}

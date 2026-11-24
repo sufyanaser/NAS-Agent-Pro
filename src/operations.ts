@@ -12,7 +12,8 @@ import type { Config } from './types.js';
 export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSignal, config?: Config): Promise<string> {
   if (job.kind === 'agent_task') {
     if (!config || !job.engine || !job.prompt) throw new Error('Agent task is incomplete');
-    return runLocalAgent(job.engine, policy.workspace(job.source), job.prompt, config, signal);
+    const workspace = job.origin === 'remote' ? policy.readWorkspace(job.source) : policy.workspace(job.source);
+    return runLocalAgent(job.engine, workspace, job.prompt, config, signal);
   }
   if (job.kind === 'browser_task') {
     if (!config) throw new Error('Browser config is missing');

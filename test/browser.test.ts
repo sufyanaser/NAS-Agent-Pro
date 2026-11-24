@@ -18,13 +18,17 @@ test('Edge browser task navigates and performs declared actions', async () => {
   const input = join(root, 'input');
   const output = join(root, 'output');
   mkdirSync(input); mkdirSync(output);
+  let internalHits = 0;
   const web = createServer((_request, reply) => {
     reply.setHeader('content-type', 'text/html; charset=utf-8');
-    reply.end('<title>Browser Test</title><input id="name"><button id="go">Go</button><p id="result"></p><script>document.querySelector("#go").onclick=()=>document.querySelector("#result").textContent="Hello "+document.querySelector("#name").value</script>');
+    if (_request.url === '/internal.png') internalHits += 1;
+    if (_request.url !== '/') { reply.statusCode = 204; reply.end(); return; }
+    reply.end(`<title>Browser Test</title><img src="http://localhost:${(web.address() as { port: number }).port}/internal.png"><input id="name"><button id="go">Go</button><p id="result"></p><script>document.querySelector("#go").onclick=()=>document.querySelector("#result").textContent="Hello "+document.querySelector("#name").value</script>`);
   });
   await new Promise<void>((done) => web.listen(0, '127.0.0.1', done));
   const port = (web.address() as { port: number }).port;
-  const config: Config = { stateDir: join(root, 'state'), readRoots: [input], writeRoots: [output], pollMs: 50, mcpServers: [] };
+  const config: Config = { stateDir: join(root, 'state'), readRoots: [input], writeRoots: [output], pollMs: 50, mcpServers: [],
+    browserAllowedHosts: ['127.0.0.1'] };
   const ledger = new Ledger(config.stateDir);
   try {
     const screenshot = join(output, 'capture.png');
@@ -35,6 +39,14 @@ test('Edge browser task navigates and performs declared actions', async () => {
     assert.equal(result.title, 'Browser Test');
     assert.match(result.text, /Hello Alice/);
     assert.equal(result.verified, true);
+    assert.equal(result.contentTrust, 'untrusted');
+    // The page asked for a second internal host; the request never left the browser.
+    assert.deepEqual(result.blockedRequests, [`localhost:${port}`]);
+    assert.equal(internalHits, 0);
+    const closed: Config = { ...config, browserAllowedHosts: [] };
+    await assert.rejects(runBrowserTask(job, new ExecutionPolicy(closed), closed, new AbortController().signal), /not a public address/);
+    const open: Config = { ...config, browserAllowPrivateNetwork: true };
+    await assert.rejects(runBrowserTask({ ...job, origin: 'remote' }, new ExecutionPolicy(open), open, new AbortController().signal), /not a public address/);
     assert.equal(existsSync(screenshot), true);
     assert.match(result.screenshotSha256, /^[a-f0-9]{64}$/);
     ledger.finish(id, 'succeeded', JSON.stringify(result), null);

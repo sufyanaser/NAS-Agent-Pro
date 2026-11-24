@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import type { Config, McpServerConfig } from './types.js';
+import type { Config, JobKind, McpServerConfig, RemoteConfig } from './types.js';
 
 export function loadConfig(path: string): Config {
   const configPath = resolve(path);
@@ -73,6 +73,39 @@ export function loadConfig(path: string): Config {
   if (browserExecutable !== undefined && (typeof browserExecutable !== 'string' || !isAbsolute(browserExecutable))) {
     throw new Error('browserExecutable must be an absolute path');
   }
+  const maxAttempts = value.maxAttempts === undefined ? 5 : value.maxAttempts;
+  if (typeof maxAttempts !== 'number' || !Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) {
+    throw new Error('maxAttempts must be an integer from 1 to 20');
+  }
+  const browserAllowPrivateNetwork = value.browserAllowPrivateNetwork ?? false;
+  if (typeof browserAllowPrivateNetwork !== 'boolean') throw new Error('browserAllowPrivateNetwork must be true or false');
+  const browserAllowedHosts = value.browserAllowedHosts ?? [];
+  if (!Array.isArray(browserAllowedHosts) || !browserAllowedHosts.every((host) => typeof host === 'string' && /^[a-z0-9.-]{1,253}$/i.test(host))) {
+    throw new Error('browserAllowedHosts must be an array of host names');
+  }
+  let remote: RemoteConfig | undefined;
+  if (value.remote !== undefined) {
+    if (!value.remote || typeof value.remote !== 'object') throw new Error('Invalid remote configuration');
+    const item = value.remote as Record<string, unknown>;
+    if (typeof item.relayUrl !== 'string') throw new Error('remote.relayUrl is required');
+    const relay = new URL(item.relayUrl);
+    if (relay.protocol !== 'https:' || relay.username || relay.password || relay.pathname !== '/' || relay.search) {
+      throw new Error('remote.relayUrl must be a bare HTTPS origin');
+    }
+    const remoteRoots = (key: string): string[] => {
+      const list = item[key] ?? [];
+      if (!Array.isArray(list) || !list.every((entry) => typeof entry === 'string' && isAbsolute(entry))) {
+        throw new Error(`remote.${key} must contain absolute paths`);
+      }
+      return list.map((entry) => resolve(entry as string));
+    };
+    const kinds = item.allowedKinds ?? ['verify_file', 'copy_file', 'browser_task', 'agent_task'];
+    if (!Array.isArray(kinds) || !kinds.every((kind) => ['verify_file', 'copy_file', 'browser_task', 'agent_task'].includes(kind as string))) {
+      throw new Error('remote.allowedKinds contains an unsupported kind');
+    }
+    remote = { relayUrl: relay.origin, readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[] };
+  }
   return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables,
-    mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined };
+    mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
+    browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote };
 }

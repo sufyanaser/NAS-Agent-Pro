@@ -24,7 +24,7 @@ function localToken(stateDir: string): string {
 export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy): Promise<Server> {
   if (config.mcpHttpPort === undefined) throw new Error('mcpHttpPort is not configured');
   const token = Buffer.from(localToken(config.stateDir));
-  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy));
+  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config }));
   const nodeHandler = toNodeHandler(handler);
   let port = config.mcpHttpPort;
   const server = createServer((request, reply) => {

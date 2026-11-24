@@ -12,13 +12,13 @@ Requires Node.js 24 or newer.
 4. In another terminal, run `npm run cli -- submit '{"kind":"verify_file","source":"C:\\authorized\\file.txt"}' --config C:\path\to\config.json`.
 5. Use `status <id>`, `list`, `events [id]`, `cancel <id>`, `halt`, and `resume` with the same `--config` argument.
 
-`copy_file` also requires an absolute `destination` in a write root, a pre-existing destination directory, and a destination file that does not already exist. Both jobs may set `expectedSha256`. The daemon checks copied bytes against the source hash before publishing the destination. Jobs left `running` after an interruption return to the queue on restart. A persistent halt switch prevents new claims and aborts the active job. Job details, status, attempts, verification results, and audit events live in `stateDir/ledger.db`.
+`copy_file` also requires an absolute `destination` in a write root, a pre-existing destination directory, and a destination file that does not already exist. Both jobs may set `expectedSha256`. The daemon checks copied bytes against the source hash before publishing the destination. A persistent halt switch prevents new claims and interrupts the active job. Job details, status, attempts, verification results, and audit events live in `stateDir/ledger.db`.
 
 Access to the config and state directory is controlled by the local Windows user account. Keep them private. Phase 01 does not expose a remote API.
 
 ## MCP control and hub
 
-Run `npm run mcp-server -- --config C:\path\to\config.json` as a local stdio MCP server. Its six tools are `submit_task`, `submit_browser_task`, `get_status`, `get_result`, `list_tasks`, and `cancel_task`. The daemon must run separately to process queued tasks. Submitted paths are checked against the configured roots before they enter the queue. This MCP server is suitable for a trusted local host that launches it; no remote endpoint or ChatGPT ordinary-chat connection is configured.
+Run `npm run mcp-server -- --config C:\path\to\config.json` as a local stdio MCP server. Its eight tools are `get_capabilities`, `submit_task`, `submit_browser_task`, `submit_agent_task`, `get_status`, `get_result`, `list_tasks`, and `cancel_task`. The daemon must run separately to process queued tasks. Submitted paths are checked against the configured roots before they enter the queue. This MCP server is suitable for a trusted local host that launches it; no remote endpoint or ChatGPT ordinary-chat connection is configured.
 
 `mcpServers` in the config is an explicit list of servers the local hub may contact. Each entry lists the tools NAS Agent may call. The CLI commands are `mcp-servers`, `mcp-tools <name>`, and `mcp-call <name> <tool> [json-arguments]`, all with `--config`.
 
@@ -51,4 +51,29 @@ Optional `mcpHttpPort` starts an MCP endpoint on `127.0.0.1:<port>/mcp` with the
 
 Submit `{"kind":"browser_task","source":"https://example.com/","prompt":"[{\"action\":\"click\",\"selector\":\"#go\"}]","destination":"C:\\authorized\\capture.png"}` or call the MCP tool `submit_browser_task` with `url`, `steps`, and optional `screenshot`. The result holds the final URL, title, up to 40000 characters of page text, and, when a screenshot is requested, its path and SHA-256.
 
-Limits: URLs with embedded credentials and non-HTTP(S) schemes are rejected. The screenshot path must end in `.png`, sit in a write root, and not exist; an existing file is never overwritten. Downloads are disabled. Each context is new, so the task has no access to your signed-in browser profile, cookies, or saved passwords. There is no URL allowlist: any reachable HTTP(S) address, including loopback and LAN hosts, can be opened. Page text is untrusted content; a client that reads results must not treat it as instructions.
+Limits: URLs with embedded credentials and non-HTTP(S) schemes are rejected. The screenshot path must end in `.png`, sit in a write root, and not exist; an existing file is never overwritten. Downloads are disabled. Each context is new, so the task has no access to your signed-in browser profile, cookies, or saved passwords. Page text is untrusted content; results carry `contentTrust: "untrusted"` and a notice, and a client that reads them must not treat the text as instructions.
+
+Network guard: the start URL and every request the page makes (redirects, frames, scripts, images, WebSockets) are checked. Loopback, private, link-local, carrier-grade NAT, multicast and internal host names such as `localhost`, single-label names and `.local` are refused, and so is a public name whose DNS answer includes such an address. Blocked hosts are listed in `blockedRequests`. Service workers are disabled. For local tasks only, `browserAllowedHosts` exempts named hosts and `browserAllowPrivateNetwork: true` turns the guard off; tasks submitted through the remote control plane are always guarded. The check resolves names itself, so a DNS answer that changes between the check and the browser's own lookup is not covered.
+
+## Recovery, retries and shutdown
+
+- A job interrupted by `halt`, `Ctrl+C`, a console close or a service stop signal is aborted and returned to the queue. Only `cancel` ends a job as `cancelled`.
+- If the process is killed, the next start finds jobs still marked `running` and returns them to the queue (`recovered` in the audit log). `Stop-ScheduledTask` kills the process without a signal, so it takes this path.
+- `maxAttempts` (default 5, range 1 to 20) bounds how many times a job may start. An interruption at the limit marks it `failed` with `Retry limit reached`. A job that fails by its own error is not retried.
+- Audit events record a result's size, not its content.
+
+## Remote control plane (ChatGPT and other MCP clients)
+
+`relay/` is a Cloudflare Worker that publishes one OAuth-protected MCP endpoint and forwards each request to the daemon over a WebSocket the daemon opens outbound. The PC needs no open port and no tunnel software. The Worker stores OAuth records in its own KV namespace and nothing else.
+
+Setup, once:
+
+1. `npm run cli -- remote-init --config C:\path\config.json` creates `stateDir/remote-device.token` and prints only its SHA-256.
+2. In `relay/`: `npm install`, create a KV namespace and put its id in `wrangler.jsonc`, set `PUBLIC_ORIGIN` in `src/index.ts` to your Worker URL, `npx wrangler deploy`, then `npx wrangler secret put DEVICE_TOKEN_SHA256` with the printed value.
+3. Add to the config: `"remote": { "relayUrl": "https://<worker>", "readRoots": ["C:\\shared"], "writeRoots": ["C:\\shared"], "allowedKinds": ["verify_file","copy_file","browser_task","agent_task"] }` and restart the daemon.
+
+Connecting a client: add the MCP server URL `https://<worker>/mcp` with OAuth. The authorization page shows a code; approve it on the PC with `npm run cli -- remote-approve <CODE> --config ...`. No password is typed anywhere. Approve only a request you started yourself: whoever holds the browser that opened the page receives the access. `remote-status` shows the tunnel state and grant count; `remote-revoke` revokes every grant.
+
+What a remote client can do: the eight MCP tools above, limited to `remote.allowedKinds`, to `remote.readRoots` / `remote.writeRoots`, and to tasks submitted remotely. Tasks submitted on the PC, the local roots, the state directory, and any shell are out of reach. Remote agent tasks are read-only and need the workspace inside `remote.readRoots`. When the daemon is down the endpoint answers 503.
+
+`node scripts/verify-remote.mjs <config.json> [--restart-task]` checks the live endpoint: authentication, OAuth flow, task lifecycle, isolation, browser guard, revocation and, with the flag, recovery after killing the scheduled task.

@@ -5,6 +5,39 @@ import { Ledger } from './ledger.js';
 import type { JobInput } from './types.js';
 import { runNasMcpServer } from './mcp-server.js';
 import { McpHub } from './mcp-hub.js';
+import { randomBytes } from 'node:crypto';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
+import type { Config } from './types.js';
+
+async function remoteCommand(command: string, rest: string[], config: Config): Promise<void> {
+  if (command === 'remote-init') {
+    const path = join(config.stateDir, DEVICE_TOKEN_FILE);
+    if (!existsSync(path)) writeFileSync(path, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 });
+    // Only the SHA-256 fingerprint is printed; the relay stores it and never sees the token at rest.
+    console.log(JSON.stringify({ deviceTokenSha256: tokenFingerprint(readDeviceToken(config.stateDir)) }));
+    return;
+  }
+  if (!config.remote) throw new Error('Remote control is not configured');
+  const call = async (path: string, body?: unknown): Promise<unknown> => {
+    const reply = await fetch(new URL(path, config.remote!.relayUrl), {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { authorization: `Bearer ${readDeviceToken(config.stateDir)}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const text = await reply.text();
+    if (!reply.ok) throw new Error(`Relay answered ${reply.status}: ${text.slice(0, 300)}`);
+    return JSON.parse(text) as unknown;
+  };
+  if (command === 'remote-status') console.log(JSON.stringify(await call('/device/status')));
+  else if (command === 'remote-approve') {
+    if (!rest[0]) throw new Error('remote-approve requires the code shown on the authorization page');
+    console.log(JSON.stringify(await call('/device/approve', { code: rest[0] })));
+  } else if (command === 'remote-revoke') console.log(JSON.stringify(await call('/device/revoke', {})));
+  else throw new Error('Unknown remote command');
+}
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -17,8 +50,9 @@ async function main(): Promise<void> {
   const config = loadConfig(resolve(configPath));
   args.splice(configIndex, 2);
   const [command, ...rest] = args;
-  if (command === 'daemon') { await new Daemon(config).run(); return; }
+  if (command === 'daemon') { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`) }).run(); return; }
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
+  if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
   if (command === 'mcp-servers') { console.log(JSON.stringify(config.mcpServers.map((server) => server.name))); return; }
   if (command === 'mcp-tools' || command === 'mcp-call') {
     const hub = new McpHub(config.mcpServers);
@@ -31,7 +65,7 @@ async function main(): Promise<void> {
     }
     return;
   }
-  const ledger = new Ledger(config.stateDir);
+  const ledger = new Ledger(config.stateDir, { maxAttempts: config.maxAttempts });
   try {
     switch (command) {
       case 'submit': {
@@ -46,7 +80,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-status, remote-approve, remote-revoke');
     }
   } finally { ledger.close(); }
 }

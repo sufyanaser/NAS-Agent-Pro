@@ -36,7 +36,7 @@ test('MCP control plane submits, reads and cancels scoped jobs', async () => {
     await client.connect(clientTransport);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(),
-      ['cancel_task', 'get_result', 'get_status', 'list_tasks', 'submit_browser_task', 'submit_task']);
+      ['cancel_task', 'get_capabilities', 'get_result', 'get_status', 'list_tasks', 'submit_agent_task', 'submit_browser_task', 'submit_task']);
     const denied = await client.callTool({ name: 'submit_task', arguments: { kind: 'verify_file', source: join(root, 'outside.txt') } });
     assert.equal(denied.isError, true);
     assert.equal(ledger.list().length, 0);

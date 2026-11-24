@@ -2,6 +2,18 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 — Recovery, browser guard and authenticated remote MCP control plane
+
+- Tool/author: Claude.
+- Branch: `develop`, continuing from `8e7eb69`.
+- Changed area: `AGENTS.md` architecture and security boundaries; daemon loop (`src/daemon.ts`), ledger requeue, retry limit, origin column and counts (`src/ledger.ts`); remote policy and read-only workspace (`src/policy.ts`); network guard (`src/netguard.ts`, `src/browser.ts`); MCP tools `get_capabilities` and `submit_agent_task`, remote visibility rules (`src/mcp-server.ts`); relay client (`src/relay-client.ts`); CLI `remote-init`, `remote-status`, `remote-approve`, `remote-revoke`; config keys `maxAttempts`, `browserAllowPrivateNetwork`, `browserAllowedHosts`, `remote`; new Worker project `relay/`; `scripts/verify-remote.mjs`; tests `daemon`, `netguard`, `remote`, and updates to `browser` and `mcp`.
+- Reason: owner instruction to finish recovery and retries, publish an authenticated control plane for ordinary ChatGPT conversations on the existing Cloudflare account, expose only task-level tools through it, and close internal-network and prompt-injection exposure of browser tasks.
+- Decisions: halt and graceful stop requeue the running job (cancel remains the only way to cancel); interruptions count toward `maxAttempts`; a separate Worker and KV namespace were created instead of reusing the Desktop Commander relay, so the two projects share only the Cloudflare account; authorization is approved from the PC with a one-time code instead of a password or a new GitHub OAuth app; remote roots default to one dedicated folder, `G:\PROJECTS\nas-agent-remote`.
+- Outside the repository: created folder `G:\PROJECTS\nas-agent-remote`; created KV namespace `NAS_AGENT_OAUTH_KV`; deployed Worker `nas-agent-relay`; set its secret `DEVICE_TOKEN_SHA256`; added `maxAttempts` and `remote` to the private `data/config.json`; created `data/remote-device.token`; restarted the scheduled task several times. A throwaway OAuth client was registered for verification and its grant revoked.
+- Checks: typecheck PASS; lint PASS; build PASS; 21 tests PASS; relay typecheck PASS; live verification 28 of 28 PASS including recovery after killing the scheduled task mid-task. First live run had one FAIL caused by the script looking for discovery metadata at the wrong path and by a code-replay check that made the provider revoke the grant; the script was corrected, the Worker was not changed. Connection from a real ChatGPT conversation NOT VERIFIED. Reboot/sign-in restart NOT VERIFIED.
+- Commit: this local change set; no push.
+- Remaining: owner connects ChatGPT and confirms the plan allows write tools; decision on wider remote roots; native coding worker; desktop control; management UI; Git remote.
+
 ## 2026-11-24 — Browser tasks completed after Codex interruption
 
 - Tool/author: Claude, resuming the Codex session that stopped on its usage limit at 18:05 Asia/Baghdad.
