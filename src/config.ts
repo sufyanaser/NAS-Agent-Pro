@@ -199,7 +199,23 @@ export function loadConfig(path: string): Config {
       throw new Error('computerUse.allowedApps must list process names such as notepad.exe');
     }
     if (item.screenCapture !== undefined && typeof item.screenCapture !== 'boolean') throw new Error('computerUse.screenCapture must be true or false');
-    computerUse = { enabled: item.enabled === true, allowedApps: (apps as string[]).map((app) => app.toLowerCase()), ...(item.screenCapture === true ? { screenCapture: true } : {}) };
+    if (item.manage !== undefined && typeof item.manage !== 'boolean') throw new Error('computerUse.manage must be true or false');
+    const allowed = (apps as string[]).map((app) => app.toLowerCase());
+    let launchPaths: Record<string, string> | undefined;
+    if (item.launchPaths !== undefined) {
+      const raw = item.launchPaths as Record<string, unknown>;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('computerUse.launchPaths must map permitted process names to executable paths');
+      launchPaths = {};
+      for (const [app, path] of Object.entries(raw)) {
+        // Only a permitted application can be given a path, and only an absolute path to an .exe whose file name is that application.
+        if (!allowed.includes(app.toLowerCase()) || typeof path !== 'string' || !isAbsolute(path) || !path.toLowerCase().endsWith(`\\${app.toLowerCase()}`)) {
+          throw new Error(`computerUse.launchPaths.${app} must be the absolute path of ${app}, and ${app} must be in allowedApps`);
+        }
+        launchPaths[app.toLowerCase()] = path;
+      }
+    }
+    computerUse = { enabled: item.enabled === true, allowedApps: allowed, ...(item.screenCapture === true ? { screenCapture: true } : {}),
+      ...(item.manage === true ? { manage: true } : {}), ...(launchPaths ? { launchPaths } : {}) };
   }
   const protectedPathsRaw = value.protectedPaths ?? [];
   if (!Array.isArray(protectedPathsRaw) || !protectedPathsRaw.every((path) => typeof path === 'string' && isAbsolute(path))) throw new Error('protectedPaths must contain absolute paths');

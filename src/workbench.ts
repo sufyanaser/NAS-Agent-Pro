@@ -9,6 +9,7 @@ import { BrowserFacade, ComputerFacade, VisionFacade } from './interactive.js';
 import { BridgeService } from './bridge.js';
 import { DesktopHost } from './desktop-host.js';
 import { Vision } from './vision.js';
+import { WindowManager } from './window-manager.js';
 
 /**
  * Everything the interactive tools need for one kind of connection. The PC (local) gets every configured feature; a
@@ -53,7 +54,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? new DesktopHost() : undefined;
   const vision = host ? new VisionFacade(new Vision(host), host, db) : undefined;
   const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision) : undefined;
-  const computer = wantsComputer ? new ComputerFacade(config, db, undefined, vision?.vision) : undefined;
+  const computer = wantsComputer ? new ComputerFacade(config, db, undefined, vision?.vision, host ? new WindowManager(host, config) : undefined) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const localBench: Workbench = {
     origin: 'local', config, policy: local, git: gitReady, browser, computer, vision,

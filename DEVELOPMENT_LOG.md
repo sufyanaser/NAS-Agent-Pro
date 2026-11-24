@@ -2,6 +2,33 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude — Universal Desktop Control, phase 2: application and window managers
+
+- **Tool/author:** Claude.
+- **Branch:** `feature/universal-desktop-control`. Nothing pushed; no Worker change; the owner's config was not changed.
+- **Added:**
+  - Host actions `apps`, `launch`, `window` and `close_app` in `scripts/desktop-host.ps1`. Launch never searches PATH. Focus sends no keys. Placement is checked against the displays. Close is polite only.
+  - `src/window-manager.ts`.
+  - Tools `desktop_apps` (always offered with the computer tools), plus `desktop_launch`, `desktop_window` and `desktop_close_app`, which exist only with `computerUse.manage`. Each managed call takes the desktop lease and is audited with its outcome.
+  - Config `computerUse.manage` and `computerUse.launchPaths`, the latter only for permitted applications, as an absolute path to that very executable.
+  - `test/window-manager.test.ts` (4 tests) and `scripts/verify-windows.mjs`.
+- **Defect found live and fixed:** a single open window was not listed, because a PowerShell function returning a one-element list hands back the element itself.
+- **Checks (actual):**
+  - Typecheck PASS; lint PASS (excluding the untracked `ui/`); tests 61/61 PASS.
+  - `verify-windows` 16/16, covering:
+    - launch about 320 ms;
+    - exact placement read-back;
+    - maximise and restore;
+    - minimise and focus;
+    - displays 0, 1 and 2;
+    - refusals: off-screen placement, a real PowerShell window (place and close), `cmd.exe`;
+    - a window picture;
+    - polite close with nothing left open;
+    - 15 audit records.
+  - No regression: `verify-vision` 12/12. After restarting the daemon onto the build: `verify-remote` 25/25 and `verify-workflow --skip-bridge` 41/41. Remote still offers no desktop tool.
+- **Not done:** continuous monitoring; applications other than Notepad (NOT VERIFIED); `manage` in the owner's config (owner's decision).
+- **Next:** phase 3, the permission tiers, approvals, emergency stop and denied applications.
+
 ## 2026-11-25 — Claude — Universal Desktop Control, phase 1: Screen Vision and the persistent desktop host
 
 - **Tool/author:** Claude.

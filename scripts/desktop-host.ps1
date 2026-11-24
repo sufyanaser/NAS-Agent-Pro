@@ -1,6 +1,7 @@
 # Long-running Windows desktop host for NAS Agent Pro. It is started once by the daemon and answers one JSON request per line on stdin
 # with one JSON line on stdout: { id, ok, result } or { id, ok: false, error }. Nothing else is ever written to stdout.
-# It runs at the signed-in user's normal privilege. It reads the screen and windows; it never sends input (that stays in computer-use.ps1).
+# It runs at the signed-in user's normal privilege. It reads the screen and windows and manages the windows of permitted applications (focus, size,
+# position, launch, polite close); it never sends keyboard or mouse input (that stays in computer-use.ps1).
 param()
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -141,6 +142,55 @@ public static class NasVision {
       + ",\"region\":[" + region.X + "," + region.Y + "," + region.Width + "," + region.Height + "],\"data\":\"" + f.Base64 + "\"}}";
   }
 }
+public class NasTop { public IntPtr Handle; public uint Pid; }
+
+public static class NasMgr {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+  /// Visible, unowned top-level windows: what the taskbar and Alt+Tab show.
+  public static List<NasTop> TopWindows() {
+    var list = new List<NasTop>();
+    EnumWindows((h, l) => {
+      if (NasWin.IsWindowVisible(h) && GetWindow(h, 4) == IntPtr.Zero) { uint pid; NasWin.GetWindowThreadProcessId(h, out pid); list.Add(new NasTop { Handle = h, Pid = pid }); }
+      return true;
+    }, IntPtr.Zero);
+    return list;
+  }
+
+  /// Moves and sizes so that the visible frame (without the invisible resize border) gets exactly the requested rectangle.
+  public static void Place(IntPtr h, int x, int y, int w, int hh) {
+    if (NasWin.IsIconic(h) || IsZoomed(h)) ShowWindow(h, 9);
+    NasWin.RECT full; NasWin.GetWindowRect(h, out full);
+    var seen = NasWin.VisibleBounds(h);
+    int left = seen.X - full.L, top = seen.Y - full.T, right = full.R - seen.Right, bottom = full.B - seen.Bottom;
+    SetWindowPos(h, IntPtr.Zero, x - left, y - top, w + left + right, hh + top + bottom, 0x0004 | 0x0010); // no z-order change, no activation
+  }
+
+  /// Brings a window to the foreground without sending keys: the calling thread joins the foreground thread's input queue for the call.
+  public static bool Focus(IntPtr h) {
+    if (NasWin.IsIconic(h)) ShowWindow(h, 9);
+    uint pid; var fg = GetForegroundWindow();
+    uint fgThread = fg == IntPtr.Zero ? 0 : NasWin.GetWindowThreadProcessId(fg, out pid);
+    uint me = GetCurrentThreadId();
+    bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+    try { BringWindowToTop(h); SetForegroundWindow(h); } finally { if (attached) AttachThreadInput(me, fgThread, false); }
+    return GetForegroundWindow() == h;
+  }
+
+  /// Asks a window to close, as its close button would; the application may still ask to save.
+  public static void RequestClose(IntPtr h) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+}
 "@
 [void][NasWin]::SetProcessDPIAware()
 
@@ -151,6 +201,33 @@ function Get-AllowedWindow($handle, $allowed) {
   $name = ((Get-Process -Id $procId -ErrorAction Stop).ProcessName + '.exe').ToLower()
   if (@($allowed | ForEach-Object { $_.ToLower() }) -notcontains $name) { throw 'The window belongs to an application that is not permitted' }
   [pscustomobject]@{ handle = $h; app = $name; pid = $procId }
+}
+
+function Get-WindowState($h, $app, $procId) {
+  $b = [NasWin]::VisibleBounds($h)
+  $screens = [System.Windows.Forms.Screen]::AllScreens
+  $screen = [System.Windows.Forms.Screen]::FromHandle($h)
+  @{ handle = [int64]$h; title = [NasWin]::Title($h); app = $app; pid = $procId; minimized = [NasWin]::IsIconic($h); maximized = [NasMgr]::IsZoomed($h)
+     foreground = ([NasMgr]::GetForegroundWindow() -eq $h); display = [array]::IndexOf($screens, $screen); bounds = @($b.X, $b.Y, $b.Width, $b.Height) }
+}
+
+# Windows of the permitted applications, by process name (a launcher process may hand its window to another process of the same name).
+function Get-AppWindows($allowed) {
+  $names = @{}
+  foreach ($p in Get-Process -ErrorAction SilentlyContinue) { $n = ($p.ProcessName + '.exe').ToLower(); if (@($allowed) -contains $n) { $names[[uint32]$p.Id] = $n } }
+  @([NasMgr]::TopWindows() | Where-Object { $names.ContainsKey($_.Pid) } | ForEach-Object { Get-WindowState $_.Handle $names[$_.Pid] ([int]$_.Pid) })
+}
+
+# Where a permitted application is started from: a path the owner configured, the App Paths registration, or the Windows folders. The PATH
+# variable is never searched, so a program placed in a user-writable folder on PATH cannot stand in for a permitted application.
+function Resolve-AppPath($app, $launchPaths) {
+  if ($launchPaths -and $launchPaths.$app) { $p = [string]$launchPaths.$app; if (Test-Path -LiteralPath $p -PathType Leaf) { return $p } }
+  foreach ($root in 'HKCU:', 'HKLM:') {
+    $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$app"
+    if (Test-Path -LiteralPath $key) { $p = [Environment]::ExpandEnvironmentVariables(([string](Get-Item -LiteralPath $key).GetValue('')).Trim('"')); if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { return $p } }
+  }
+  foreach ($dir in [Environment]::SystemDirectory, $env:SystemRoot) { $p = Join-Path $dir $app; if (Test-Path -LiteralPath $p -PathType Leaf) { return $p } }
+  return $null
 }
 
 # Requests are { rid, action, args }: the envelope never shares a name with an argument.
@@ -187,6 +264,61 @@ function Invoke-Request($action, $a, $rid) {
       $f = [NasVision]::Fit([string]$a.id, $region, [int]$a.budget, $png)
       $f = [NasVision]::MarkOver($f, [int]$a.budget)
       return [pscustomobject]@{ __raw = [NasVision]::FitReply([string][int64]$rid, $f, $region) }
+    }
+    'apps' {
+      $allowed = @($a.allowedApps | ForEach-Object { ([string]$_).ToLower() })
+      # @() keeps a single window a list: a PowerShell function returning one element hands back the element itself.
+      $windows = @(Get-AppWindows $allowed)
+      $apps = @($allowed | ForEach-Object {
+        $name = $_
+        $procs = @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($name)) -ErrorAction SilentlyContinue)
+        @{ app = $name; launchPath = (Resolve-AppPath $name $a.launchPaths); running = $procs.Count; windows = @($windows | Where-Object { $_.app -eq $name }).Count }
+      })
+      return @{ apps = $apps; windows = $windows }
+    }
+    'launch' {
+      $app = ([string]$a.app).ToLower()
+      if (@($a.allowedApps | ForEach-Object { ([string]$_).ToLower() }) -notcontains $app) { throw 'The application is not permitted' }
+      $path = Resolve-AppPath $app $a.launchPaths
+      if (-not $path) { throw "No launch path is known for $app (configure computerUse.launchPaths)" }
+      $before = @{}; foreach ($w in Get-AppWindows @($app)) { $before[[int64]$w.handle] = $true }
+      $proc = Start-Process -FilePath $path -PassThru
+      $deadline = [DateTime]::UtcNow.AddMilliseconds([math]::Min([math]::Max([int]$a.waitMs, 500), 20000))
+      $new = $null
+      while (-not $new -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 150
+        $new = @(Get-AppWindows @($app) | Where-Object { -not $before.ContainsKey([int64]$_.handle) }) | Select-Object -First 1
+      }
+      return @{ app = $app; path = $path; pid = $proc.Id; window = $new }
+    }
+    'window' {
+      $w = Get-AllowedWindow $a.window $a.allowedApps
+      switch ([string]$a.op) {
+        'focus' { [void][NasMgr]::Focus($w.handle) }
+        'minimize' { [void][NasMgr]::ShowWindow($w.handle, 6) }
+        'maximize' { [void][NasMgr]::ShowWindow($w.handle, 3) }
+        'restore' { [void][NasMgr]::ShowWindow($w.handle, 9) }
+        'place' {
+          $r = New-Object System.Drawing.Rectangle ([int]$a.x), ([int]$a.y), ([int]$a.width), ([int]$a.height)
+          # The top of the window (its title bar) must land on a display, so it can always be seen and dragged back.
+          if ($r.Width -lt 120 -or $r.Height -lt 80) { throw 'The window would be too small to use (at least 120x80)' }
+          if (-not @([System.Windows.Forms.Screen]::AllScreens | Where-Object { $_.WorkingArea.Contains($r.X + [int]($r.Width / 2), $r.Y + 10) }).Count) { throw 'The top of the window must be on a display' }
+          [NasMgr]::Place($w.handle, $r.X, $r.Y, $r.Width, $r.Height)
+        }
+        default { throw "Unknown window operation $($a.op)" }
+      }
+      Start-Sleep -Milliseconds 120
+      return Get-WindowState $w.handle $w.app ([int]$w.pid)
+    }
+    'close_app' {
+      $app = ([string]$a.app).ToLower()
+      if (@($a.allowedApps | ForEach-Object { ([string]$_).ToLower() }) -notcontains $app) { throw 'The application is not permitted' }
+      $targets = @(Get-AppWindows @($app) | Where-Object { -not $a.window -or [int64]$_.handle -eq [int64]$a.window })
+      if ($a.window -and $targets.Count -eq 0) { throw 'The window does not exist or does not belong to this application' }
+      foreach ($t in $targets) { [NasMgr]::RequestClose([IntPtr][int64]$t.handle) }
+      $deadline = [DateTime]::UtcNow.AddSeconds(5)
+      do { Start-Sleep -Milliseconds 200; $left = @(Get-AppWindows @($app) | Where-Object { $h = [int64]$_.handle; @($targets | Where-Object { [int64]$_.handle -eq $h }).Count -gt 0 }) } while ($left.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
+      return @{ app = $app; asked = $targets.Count; stillOpen = @($left) }
     }
     'drop' { [NasVision]::Drop([string]$a.id); return @{ dropped = $true } }
     default { throw "Unknown action $action" }

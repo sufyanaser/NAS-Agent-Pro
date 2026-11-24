@@ -18,8 +18,12 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
     - `verify-interactive-local` 7/8: `^a` typed a literal "a".
     - `verify-local`: the typed-text read-back (plus the known `bonsai-local`).
     - Both are in the unchanged SendKeys input path, carried into phase 4.
+- **Phase 2 (applications and windows, permitted applications only):**
+  - **Done:** see section 8.
+  - **VERIFIED:** `verify-windows` 16/16 on a real Notepad through the MCP tools (launch, exact placement, maximise and restore, minimise and focus, every display, a picture, polite close, refusals, audit); 61/61 tests; no regression (vision 12/12, relay 25/25, workflow 41/41).
+  - The launch, window and close tools need `computerUse.manage`, which is off in the owner's config; turning it on is the owner's decision.
+  - Other applications: NOT VERIFIED.
 - **Pending:**
-  - Phase 2: applications and windows.
   - Phase 3: permission tiers, approvals, emergency stop and audit. This comes before any remote desktop enablement, which needs the owner's approval.
   - Phases 4–7: input, integration registry, orchestrator, and ChatGPT acceptance on test applications, then on target applications after approval. No target application is claimed as supported.
 - **Daemon:** restarted on 2026-11-25 to load this build (scheduled task, no reboot). `remote.interactive.computer` is still off.

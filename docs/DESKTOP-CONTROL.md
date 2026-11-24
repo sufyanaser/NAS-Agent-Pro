@@ -17,9 +17,9 @@ Status labels used below and in the reports: **VERIFIED** (observed working, evi
 
 ## 2. Gaps against the brief
 
-1. **Application Manager**: no discovery of installed applications, no launch, no status monitoring, close only as a polite window close. *PENDING.*
-2. **Window Manager**: list and close only; no focus as a tool, move, resize, minimise, maximise. *PENDING.*
-3. **Display Manager**: none. *Reading displays done in phase 1 (`desktop_displays`); switching or moving between displays PENDING (phase 2).*
+1. **Application Manager**: no discovery of installed applications, no launch, no status monitoring, close only as a polite window close. *Done in phase 2 for permitted applications (`desktop_apps`, `desktop_launch`, `desktop_close_app`), behind `computerUse.manage`; continuous monitoring PENDING.*
+2. **Window Manager**: list and close only; no focus as a tool, move, resize, minimise, maximise. *Done in phase 2 (`desktop_window`), behind `computerUse.manage`.*
+3. **Display Manager**: none. *Reading displays done in phase 1 (`desktop_displays`); moving a window to another display done in phase 2 (`desktop_window` op `display`).*
 4. **Screen Vision**: window PNG only; no display, region, tiling, adaptive compression; images are dropped by ChatGPT above ~70k characters. *Done in phase 1, see section 7; arrival inside the ChatGPT interface NOT VERIFIED.*
 5. **UI Automation**: tree, read, set value, invoke exist; no search by query, toggle, select, expand, scroll, element capture. *PENDING.*
 6. **Input Control**: left click, typed text, a small key set; no double or right click, drag and drop, scroll, wider shortcuts. *PENDING.*
@@ -104,3 +104,40 @@ Typecheck, lint, build and tests after each effective phase; no commit when they
   - `verify-local`: a typed-text read-back.
   - Both are in `scripts/computer-use.ps1` (SendKeys), which phase 1 did not change. The owner's desktop also appeared to be in use during the runs.
   - This is carried into phase 4, which replaces SendKeys with SendInput and virtual keys.
+
+## 8. Phase 2 result (2026-11-25)
+
+**What was built**
+
+- Desktop host actions:
+  - `apps`: the permitted applications, their launch path, running processes and open windows with state, display and frame.
+  - `launch`: path from `computerUse.launchPaths`, the App Paths registration or the Windows folders; **never from PATH**, so a program planted in a user-writable folder on PATH cannot stand in for a permitted application. It waits for the application's new window.
+  - `window`: focus without sending keys (joins the foreground thread's input queue for the call), minimise, maximise, restore, and place. Place sets the visible frame exactly, compensating for the invisible resize border. The title must land on a display and the window must be at least 120x80.
+  - `close_app`: a polite close (WM_CLOSE) and a report of what is still open. Nothing is forced.
+  - Every window is checked against the permitted applications by its process.
+- `src/window-manager.ts`: client and display placement.
+- Tools:
+  - `desktop_apps` is always offered with the computer tools.
+  - `desktop_launch`, `desktop_window` (`focus`, `minimize`, `maximize`, `restore`, `place`, `display`) and `desktop_close_app` exist only when `computerUse.manage` is true, which is off by default and off in the owner's config.
+  - Each managed call takes the desktop lease and writes an audit record with its outcome and duration, including refusals.
+- Config:
+  - `computerUse.manage` is a boolean.
+  - `computerUse.launchPaths` is accepted only for a permitted application, and only as an absolute path whose file name is that application.
+
+**Evidence**
+
+- Unit tests (`test/window-manager.test.ts`, 4): the tools are hidden without `manage`; a non-permitted launch never reaches the host; requests carry the permitted list and launch paths; refusals and successes are audited; display placement is centred and shrunk to the work area; config validation works.
+- Live (`node scripts/verify-windows.mjs`, 16/16, real Notepad through the MCP tools, temporary config):
+  - **Launch:** Notepad is found and launched in about 320 ms.
+  - **Placement:** place reads back exactly (320,240,960,620); maximise and restore return to the same frame; minimise, then focus, restores it to the foreground.
+  - **Displays:** the window moved to displays 0, 1 and 2 and was read back on each.
+  - **Refusals:** an off-screen placement; a real window of another application (the PowerShell test window), for both place and close; a launch of `cmd.exe`.
+  - **Picture and close:** a picture of the managed window; a polite close with nothing left open; 15 audit records.
+- Defect found by the live run and fixed: a PowerShell function returning a one-element list hands back the element itself, so a single open window was not listed. The host now keeps lists with `@()`, and the client also reads a lone object as a one-element list.
+- No regression: 61/61 tests, `verify-vision` 12/12, `verify-remote` 25/25, `verify-workflow` 41/41. Remote still has no desktop tool.
+
+**Not done**
+
+- Continuous monitoring of applications.
+- Applications other than Notepad. Each target application stays NOT VERIFIED until it is tested with the owner's approval.
+- Enabling `manage` in the owner's config, which is the owner's decision.

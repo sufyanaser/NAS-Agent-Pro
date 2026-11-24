@@ -54,8 +54,12 @@ export interface Config {
   /** Order in which `engine: "auto"` tries engines. Unlisted engines are not used by auto. */
   engineOrder?: string[];
   /** Desktop control. Off unless enabled, and limited to the listed process names (for example `notepad.exe`). */
-  /** screenCapture also allows pictures of whole displays and screen regions, which can show any application; off unless set. */
-  computerUse?: { enabled: boolean; allowedApps: string[]; screenCapture?: boolean };
+  /**
+   * screenCapture also allows pictures of whole displays and screen regions, which can show any application; manage allows launching the
+   * permitted applications, asking them to close, and moving, sizing, focusing, minimising and maximising their windows. Both are off unless set.
+   * launchPaths names the executable of a permitted application that is not registered in App Paths or the Windows folders.
+   */
+  computerUse?: { enabled: boolean; allowedApps: string[]; screenCapture?: boolean; manage?: boolean; launchPaths?: Record<string, string> };
   /** Extra files or folders that no job, session or hosted tool may read or write, on top of the state directory and this config file. */
   protectedPaths?: string[];
   /** Absolute path of git.exe for the Git tools and `git_task`. Without it Git tools are unavailable. */

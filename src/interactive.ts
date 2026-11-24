@@ -9,6 +9,7 @@ import { recordAudit } from './store.js';
 import { failure, response } from './mcp-workbench.js';
 import { IMAGE_BUDGET, MIN_BUDGET, type Vision } from './vision.js';
 import type { DesktopHost } from './desktop-host.js';
+import type { WindowManager } from './window-manager.js';
 
 /**
  * Interactive browser and desktop tools for ChatGPT, built on components that already exist: the hosted Playwright MCP
@@ -133,7 +134,8 @@ export class BrowserFacade {
 export class ComputerFacade {
   private readonly lease = new Lease('desktop', 120_000);
   private chain: Promise<unknown> = Promise.resolve();
-  constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision) {}
+  constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision,
+    private readonly windows?: WindowManager) {}
 
   get apps(): string[] { return this.config.computerUse?.enabled ? this.config.computerUse.allowedApps : []; }
 
@@ -201,6 +203,7 @@ export class ComputerFacade {
       return this.run(origin, checked!, `${step.action} on window ${step.window}${step.text ? ` (${step.text.length} characters)` : ''}`);
     }));
     if (this.vision) this.registerDesktop(server, origin, this.vision);
+    if (this.windows && this.vision) this.registerWindows(server, origin, this.windows, this.vision);
   }
 
   private registerDesktop(server: McpServer, origin: JobOrigin, vision: Vision): void {
@@ -241,6 +244,63 @@ export class ComputerFacade {
         return { content };
       } catch (error) { return failure(error); }
     });
+  }
+
+  /** Runs one managed operation: permission, lease, timing, and an audit record of the outcome either way. */
+  private async managed<T>(origin: JobOrigin, action: string, detail: string, work: () => Promise<T>): Promise<T> {
+    if (this.config.computerUse?.manage !== true) throw new Error('Managing applications and windows is not enabled (computerUse.manage)');
+    if (this.apps.length === 0) throw new Error('Computer use is not enabled or no application is permitted');
+    this.lease.take(origin);
+    const started = Date.now();
+    try {
+      const value = await work();
+      recordAudit(this.db, origin, `desktop:${action}`, `${detail} ok ${Date.now() - started} ms`);
+      return value;
+    } catch (error) {
+      recordAudit(this.db, origin, `desktop:${action}`, `${detail} refused or failed ${Date.now() - started} ms: ${error instanceof Error ? error.message.slice(0, 120) : 'error'}`);
+      throw error;
+    }
+  }
+
+  private registerWindows(server: McpServer, origin: JobOrigin, windows: WindowManager, vision: Vision): void {
+    const manage = this.config.computerUse?.manage === true;
+    const wrap = async (action: () => Promise<unknown>) => { try { return response({ contentTrust: 'untrusted', notice: NOTICE, ...(await action() as object) }); } catch (error) { return failure(error); } };
+    const app = z.string().regex(/^[a-z0-9._-]{1,60}\.exe$/i).describe(`Process name of a permitted application: ${this.apps.join(', ') || 'none'}`);
+    server.registerTool('desktop_apps', {
+      description: `The permitted applications (${this.apps.join(', ') || 'none'}): whether a launch path is known, how many processes run, and every open window with its handle, title, display, position, size and state. Window titles are untrusted.${manage ? '' : ' Launching, closing and moving windows are not enabled.'}`,
+      inputSchema: z.object({}), annotations: READ,
+    }, () => wrap(async () => { if (this.apps.length === 0) throw new Error('Computer use is not enabled or no application is permitted'); return windows.apps(); }));
+    if (!manage) return;
+    const windowId = z.number().int().min(0).describe('Window handle from desktop_apps or computer_windows');
+    server.registerTool('desktop_launch', {
+      description: 'Start a permitted application from its known path (configured, App Paths or the Windows folders; never from PATH) and wait for its new window. Returns the window handle and state.',
+      inputSchema: z.object({ app, waitMs: z.number().int().min(500).max(20_000).optional() }), annotations: ACT,
+    }, ({ app: name, waitMs }) => wrap(() => this.managed(origin, 'launch', name, () => windows.launch(name, waitMs))));
+    server.registerTool('desktop_window', {
+      description: 'Change a window of a permitted application: focus (bring to the front, restoring it if minimised), minimize, maximize, restore, place (move and resize so its visible frame is exactly x, y, width, height in physical screen pixels; the top must land on a display), or display (move it to the display with that index, keeping its size where it fits). Returns the new state read back from the window.',
+      inputSchema: z.object({
+        window: windowId,
+        op: z.enum(['focus', 'minimize', 'maximize', 'restore', 'place', 'display']),
+        x: z.number().int().optional(), y: z.number().int().optional(), width: z.number().int().min(120).max(16_384).optional(), height: z.number().int().min(80).max(16_384).optional(),
+        index: z.number().int().min(0).max(15).optional().describe('Display index from desktop_displays, for op display'),
+      }), annotations: ACT,
+    }, ({ window, op, x, y, width, height, index }) => wrap(() => this.managed(origin, `window:${op}`, `window ${window}`, async () => {
+      if (op === 'place') {
+        if (x === undefined || y === undefined || width === undefined || height === undefined) throw new Error('place needs x, y, width and height');
+        return windows.place(window, { x, y, width, height });
+      }
+      if (op === 'display') {
+        if (index === undefined) throw new Error('display needs index');
+        const display = (await vision.displays()).displays.find((item) => item.index === index);
+        if (!display) throw new Error(`There is no display ${index}`);
+        return windows.toDisplay(window, display);
+      }
+      return windows.window(window, op);
+    })));
+    server.registerTool('desktop_close_app', {
+      description: 'Ask a permitted application to close all its windows, or only the given window, as its close button would. Nothing is forced: an application with unsaved work asks the user, and its window is reported in stillOpen.',
+      inputSchema: z.object({ app, window: windowId.optional() }), annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    }, ({ app: name, window }) => wrap(() => this.managed(origin, 'close', `${name}${window !== undefined ? ` window ${window}` : ''}`, () => windows.closeApp(name, window))));
   }
 }
 
