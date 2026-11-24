@@ -2,6 +2,18 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 — Roadmap: desktop UI, Mini & Pets, open-source evolution brief
+
+- Tool/author: Claude.
+- Branch: `develop`, continuing from `6825fbf`.
+- Changed area: new `docs/ROADMAP.md`; pointers in `AGENTS.md` and `PROJECT_STATUS.md`. No source code changed.
+- Reason: owner asked to record the future UI and Mini & Pets requirements now, without interrupting core work, and supplied an open-source evolution brief.
+- Done: read-only inspection of `H:\Projects\NASai\assets\assets.zip` (13 entries; sizes, pixel formats and hashes read from the archive in memory, nothing extracted or modified) and of the existing NASai app's pose mapping and CSS animation timings. Recorded the inventory, the timings, a mapping to daemon states, missing animations and three open decisions.
+- Not done: no UI code, no new assets, no event interface. The images were not viewed, so what each file depicts is NOT VERIFIED. The comparative audit of the fourteen open-source projects was recorded as a requirement and NOT STARTED.
+- Checks: typecheck PASS; lint PASS; build PASS; 21 tests PASS (documentation-only change).
+- Commit: this local change set; no push.
+- Remaining: owner decisions in the roadmap (UI location, voice, theme tokens); start of the Track B audit on the owner's word.
+
 ## 2026-11-24 — Recovery, browser guard and authenticated remote MCP control plane
 
 - Tool/author: Claude.

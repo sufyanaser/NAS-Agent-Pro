@@ -37,6 +37,10 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 - The relay's public origin is a constant in `relay/src/index.ts`; a custom domain needs that constant, a redeploy, and a config change.
 - Local AI adapters are read only. No native coding worker, desktop control, management UI, or Git remote.
 
+## Roadmap
+
+`docs/ROADMAP.md` records the planned order: core execution first, then the open-source evolution audit (requirement recorded, not started), then the desktop UI and the Mini & Pets companion (documented, not implemented). It includes the inspected Nasai asset inventory, existing animation timings, the mapping to agent states, and the list of missing animations.
+
 ## Next step
 
 Owner action: add `https://nas-agent-relay.sufianaser.workers.dev/mcp` as a custom MCP server in ChatGPT with OAuth, approve the code with `npm run cli -- remote-approve <CODE> --config data\config.json`, and report whether write tools are offered on the current plan. Then decide whether to widen `remote.readRoots` beyond `G:\PROJECTS\nas-agent-remote`.

@@ -37,7 +37,7 @@ NAS Agent Pro is the owner's personal agent for his own Windows PC. A chat clien
 
 ## Not built yet
 
-Native coding worker with write access, desktop (mouse/keyboard/screen) control, persistent hub connections and a server manager, a management UI, and a Git remote. Treat these as separate, explicitly approved tasks.
+Native coding worker with write access, desktop (mouse/keyboard/screen) control, persistent hub connections and a server manager, a management UI, and a Git remote. Treat these as separate, explicitly approved tasks. Planned order, the open-source evolution brief, the desktop UI and the Mini & Pets requirements are in `docs/ROADMAP.md`. The Nasai assets at `H:\Projects\NASai\assets` are the single source of truth for product identity: copy them unmodified, never redraw or regenerate the character.
 
 ## UI work
 
