@@ -114,3 +114,68 @@ test('local event transport streams typed events to a holder of the UI token onl
     fx.cleanup();
   }
 });
+
+test('engine detection, auto routing with fallback, remote limits and containment file handling', async () => {
+  const { detectEngines, runAgentTask, runLocalAgent: realRun } = await import('../src/agent-adapters.js');
+  const fx = tempRoot('nas-route-test-');
+  try {
+    const workspace = join(fx.root, 'ws');
+    mkdirSync(workspace);
+    const script = join(fx.root, 'engine.js');
+    writeFileSync(script, "console.log(require('fs').existsSync('policy.json') ? require('fs').readFileSync('policy.json','utf8') : 'no-policy');");
+    const spec = { fixedArgs: [script], promptVia: 'arg' as const, env: {}, timeoutMs: 30_000 };
+    const config: Config = { stateDir: join(fx.root, 'state'), readRoots: [fx.root], writeRoots: [fx.root], pollMs: 50, mcpServers: [],
+      engineOrder: ['missing', 'broken', 'writer', 'reader'],
+      engines: {
+        missing: { ...spec, executable: join(fx.root, 'not-installed.exe'), write: false },
+        broken: { ...spec, executable: process.execPath, fixedArgs: ['-e', 'process.exit(3)'], write: false },
+        writer: { ...spec, executable: process.execPath, write: true, containment: { file: 'policy.json', content: '{"shell":"deny"}' } },
+        reader: { ...spec, executable: process.execPath, write: false },
+      } };
+    const status = detectEngines(config);
+    assert.deepEqual(status.map((entry) => [entry.name, entry.available, entry.write, entry.contained]),
+      [['missing', false, false, true], ['broken', true, false, true], ['writer', true, true, true], ['reader', true, false, true]]);
+    const signal = new AbortController().signal;
+    const local = JSON.parse(await runAgentTask('auto', workspace, 'task', config, signal, { remote: false })) as { routedTo: string; skipped: string[]; text: string };
+    assert.equal(local.routedTo, 'writer');
+    assert.equal(local.skipped.length, 1, 'the uninstalled engine is never tried; the broken one is tried and skipped');
+    assert.match(local.skipped[0]!, /^broken: /);
+    assert.match(local.text, /"shell":"deny"/, 'the engine saw its containment file');
+    assert.equal((await import('node:fs')).existsSync(join(workspace, 'policy.json')), false, 'the containment file is removed afterwards');
+    const remote = JSON.parse(await runAgentTask('auto', workspace, 'task', config, signal, { remote: true })) as { routedTo: string };
+    assert.equal(remote.routedTo, 'reader', 'auto never hands a remote task to a write engine');
+    await assert.rejects(runAgentTask('writer', workspace, 'task', config, signal, { remote: true }), /cannot run for remote clients/);
+    await assert.rejects(runAgentTask('missing', workspace, 'task', config, signal, { remote: false }), /not installed/);
+    writeFileSync(join(workspace, 'policy.json'), '{"shell":"allow"}');
+    await assert.rejects(realRun('writer', workspace, 'task', config, signal), /already has its own policy.json/);
+    assert.equal(readFileSync(join(workspace, 'policy.json'), 'utf8'), '{"shell":"allow"}', "the owner's file is left untouched");
+  } finally { fx.cleanup(); }
+});
+
+test('computer use is off by default, local only, limited to declared steps, and drives any driver through one interface', async () => {
+  const { parseComputerSteps, runComputerTask } = await import('../src/computer-use.js');
+  const fx = tempRoot('nas-computer-test-');
+  try {
+    const out = join(fx.root, 'out');
+    mkdirSync(out);
+    const base: Config = { stateDir: join(fx.root, 'state'), readRoots: [out], writeRoots: [out], pollMs: 50, mcpServers: [] };
+    const job = (prompt: unknown, extra: object = {}) => ({ id: 'j', kind: 'computer_task' as const, source: 'desktop', prompt: JSON.stringify(prompt), status: 'running' as const,
+      createdAt: '', updatedAt: '', result: null, error: null, cancelRequested: false, attempts: 1, origin: 'local' as const, ...extra });
+    const calls: unknown[] = [];
+    const png = Buffer.from('fake-png');
+    const driver = { run: async (step: { action: string }, apps: string[]) => { calls.push([step.action, apps]); return step.action === 'screenshot' ? { width: 1, height: 1, pngBase64: png.toString('base64') } : { ok: true }; } };
+    const signal = new AbortController().signal;
+    const policy = new ExecutionPolicy(base);
+    await assert.rejects(runComputerTask(job([{ action: 'list_windows' }]), policy, base, signal, driver), /not enabled/);
+    const enabled: Config = { ...base, computerUse: { enabled: true, allowedApps: ['notepad.exe'] } };
+    await assert.rejects(runComputerTask(job([{ action: 'list_windows' }], { origin: 'remote' }), policy, enabled, signal, driver), /not available to remote/);
+    assert.throws(() => parseComputerSteps(JSON.stringify([{ action: 'run_program', window: 1 }])), /Unknown computer-use action/);
+    assert.throws(() => parseComputerSteps(JSON.stringify([{ action: 'click', x: 1, y: 1 }])), /window handle/);
+    const shot = join(out, 'shot.png');
+    const result = JSON.parse(await runComputerTask(job([{ action: 'list_windows' }, { action: 'screenshot', window: 7 }], { destination: shot }), policy, enabled, signal, driver)) as { steps: { action: string; path?: string; pngBase64?: string; sha256?: string }[] };
+    assert.deepEqual(calls, [['list_windows', ['notepad.exe']], ['screenshot', ['notepad.exe']]]);
+    assert.equal(readFileSync(shot).toString(), 'fake-png');
+    assert.equal(result.steps[1]!.pngBase64, undefined, 'image bytes are stored as a file, not in the ledger');
+    assert.match(result.steps[1]!.sha256 ?? '', /^[a-f0-9]{64}$/);
+  } finally { fx.cleanup(); }
+});

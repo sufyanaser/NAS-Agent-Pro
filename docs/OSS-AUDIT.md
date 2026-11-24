@@ -63,3 +63,13 @@ Licences: all fourteen are MIT or Apache-2.0, so reuse is permitted with attribu
 | Goose | Not installed on this PC. Fits the `engines` entry shape through `goose run`; its ACP mode needs an ACP client that does not exist here yet. PREPARED, NOT VERIFIED. |
 | OpenHands | Not installed. Docker is present, which its sandbox needs. Fits the `engines` entry shape through its headless CLI. PREPARED, NOT VERIFIED. |
 | ACP | OpenCode offers `opencode acp`. No ACP client or server exists in this repository. NOT DONE. |
+
+## Second round (2026-11-24, evening)
+
+| Item | Result |
+|---|---|
+| OpenCode containment | Resolved with OpenCode's own supported mechanism: `opencode.json` `permissions` rules (2.x schema), delivered by the engine entry's `containment` file. Live through the daemon with a real model: edit PASS, shell refused PASS. Enabled in the live config. |
+| Cua | Installed in an isolated virtual environment at `G:\PROJECTS\nas-agent-lab\cua-venv`: `cua-computer` 0.5.19, `cua-agent` 0.9.1, `cua-core` 0.3.2. Import works. Its `Computer` class is built around a managed machine (`os_type`, `image`, `provider_type`, `use_host_computer_server`): it drives a VM or a host through a separate computer server, and its agent package pulls in LiteLLM. Not run against the desktop. Verdict: suitable as a sandboxed driver behind `ComputerDriver` later; too heavy for controlling the owner's live desktop, which the native driver already does. |
+| Microsoft UFO | Shallow clone at `G:\PROJECTS\nas-agent-lab\UFO` (69 MB, 48 pinned requirements including `pywinauto`, `uiautomation`, `pyautogui`, `langchain`, `faiss-cpu`, `sentence-transformers`, `openai`). Dependencies not installed and UFO not run: it needs a configured vision-capable model, which this PC does not have. Verdict: its value is the planning agent on top of UI Automation; the control layer itself overlaps with the native driver. Revisit once a vision model is available. |
+| Unified computer-use adapter | Built natively: `ComputerDriver` interface with a Windows driver using UI Automation, window capture and input events. Live on a Notepad window opened by the check: control tree PASS (63 elements), click and window screenshot PASS, click outside the window refused PASS, other application refused PASS, typed text read back FAIL (the text control was not found for reading). |
+| Goose, OpenHands | Neither is installed. The generic engine entry, containment file, detection and `auto` routing apply to them unchanged. No ACP client was written, so Goose's ACP mode is not reachable. NOT DONE beyond the shared adapter. |

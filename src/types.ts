@@ -1,4 +1,4 @@
-export type JobKind = 'verify_file' | 'copy_file' | 'agent_task' | 'browser_task' | 'command_task' | 'code_task';
+export type JobKind = 'verify_file' | 'copy_file' | 'agent_task' | 'browser_task' | 'command_task' | 'code_task' | 'computer_task';
 export type JobOrigin = 'local' | 'remote';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
@@ -51,6 +51,10 @@ export interface Config {
   engines?: Record<string, EngineSpec>;
   /** Fixed loopback port of a long-lived guard proxy for hosted browser servers such as Playwright MCP. */
   guardProxyPort?: number;
+  /** Order in which `engine: "auto"` tries engines. Unlisted engines are not used by auto. */
+  engineOrder?: string[];
+  /** Desktop control. Off unless enabled, and limited to the listed process names (for example `notepad.exe`). */
+  computerUse?: { enabled: boolean; allowedApps: string[] };
 }
 
 export interface EngineSpec {
@@ -63,6 +67,11 @@ export interface EngineSpec {
   /** Extra non-secret environment values, for example a permission profile for the engine. */
   env: Record<string, string>;
   timeoutMs: number;
+  /**
+   * A policy file the engine reads from its workspace (for OpenCode: `opencode.json` with deny rules for its shell).
+   * It is written before the run and removed after. If the workspace already holds a different file of that name the run is refused.
+   */
+  containment?: { file: string; content: string };
 }
 
 export interface CommandSpec {

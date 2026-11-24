@@ -161,16 +161,38 @@ export function loadConfig(path: string): Config {
       if (Object.keys(env as object).some((key) => /KEY|TOKEN|SECRET|PASSWORD/.test(key))) throw new Error(`Engine ${name}: secrets do not belong in the config`);
       const timeoutMs = item.timeoutMs === undefined ? 1_800_000 : item.timeoutMs;
       if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 7_200_000) throw new Error(`Engine ${name} has an invalid timeoutMs`);
+      let containment: EngineSpec['containment'];
+      if (item.containment !== undefined) {
+        const rule = item.containment as Record<string, unknown>;
+        if (!rule || typeof rule.file !== 'string' || !/^[A-Za-z0-9._-]{1,60}$/.test(rule.file) || rule.content === undefined) throw new Error(`Engine ${name} has an invalid containment entry`);
+        containment = { file: rule.file, content: typeof rule.content === 'string' ? rule.content : JSON.stringify(rule.content, null, 2) };
+      }
+      if (item.write === true && !containment && item.acceptUncontained !== true) {
+        throw new Error(`Engine ${name} can write files but has no containment policy; add "containment" or set "acceptUncontained": true`);
+      }
       engines[name] = { executable: resolve(item.executable), fixedArgs: fixedArgs as string[], promptVia: item.promptVia === 'stdin' ? 'stdin' : 'arg',
-        write: item.write === true, env: env as Record<string, string>, timeoutMs };
+        write: item.write === true, env: env as Record<string, string>, timeoutMs, containment };
     }
+  }
+  const engineOrder = value.engineOrder ?? [];
+  if (!Array.isArray(engineOrder) || !engineOrder.every((name) => typeof name === 'string' && (name === 'codex' || name === 'claude' || engines[name] !== undefined))) {
+    throw new Error('engineOrder must list configured engine names');
+  }
+  let computerUse: Config['computerUse'];
+  if (value.computerUse !== undefined) {
+    const item = value.computerUse as Record<string, unknown>;
+    const apps = item?.allowedApps ?? [];
+    if (!item || typeof item !== 'object' || !Array.isArray(apps) || !apps.every((app) => typeof app === 'string' && /^[a-z0-9._-]{1,60}\.exe$/i.test(app))) {
+      throw new Error('computerUse.allowedApps must list process names such as notepad.exe');
+    }
+    computerUse = { enabled: item.enabled === true, allowedApps: (apps as string[]).map((app) => app.toLowerCase()) };
   }
   const guardProxyPort = value.guardProxyPort;
   if (guardProxyPort !== undefined && (!Number.isInteger(guardProxyPort) || (guardProxyPort as number) < 1024 || (guardProxyPort as number) > 65535)) {
     throw new Error('guardProxyPort must be an integer from 1024 to 65535');
   }
   return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, commands, model: models[0], models, engines,
-    guardProxyPort: guardProxyPort as number | undefined,
+    guardProxyPort: guardProxyPort as number | undefined, engineOrder: engineOrder as string[], computerUse,
     mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
     browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote };
 }

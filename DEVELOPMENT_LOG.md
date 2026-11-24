@@ -2,6 +2,19 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 — Engine containment and routing, computer-use adapter, UFO and Cua evaluation
+
+- Tool/author: Claude.
+- Branch: `develop`, continuing from `e88a4e5`.
+- Changed area: `src/agent-adapters.ts` (containment file, detection, `auto` routing), `src/computer-use.ts` and `scripts/computer-use.ps1` (new), `src/config.ts`, `src/types.ts`, `src/ledger.ts`, `src/operations.ts`, `src/mcp-server.ts`, `src/cli.ts`, `scripts/verify-local.mjs`, `test/platform.test.ts`, documentation.
+- Reason: owner instruction of 19:06.
+- Found: OpenCode 2.x ignores the 1.x `permission` keys; its `permissions` rule list with a `shell` deny works and is now applied through a containment file. A background process cannot take the foreground on Windows without recent input; the driver sends an ALT tap first. A single descendant query returns nothing on Notepad's WinUI window; the driver walks the raw tree.
+- Outside the repository: private config gained `engines.opencode` with containment, `engineOrder`, `computerUse`; scheduled task restarted; lab folder `G:\PROJECTS\nas-agent-lab` (208 MB) with a Cua virtual environment and a UFO clone; three paid model calls through OpenCode's stored sign-in; two Notepad windows opened by the checks remain open because closing them by force was refused by the session's safety control.
+- Checks: typecheck PASS; lint PASS; build PASS; 31 tests PASS; relay typecheck PASS; live results as listed in `PROJECT_STATUS.md`, including one FAIL (computer-use text read-back).
+- Relay fix in the same change: the final live relay run failed at the approval step. Pending approvals were stored in KV, whose reads can lag a write; an approval was not yet visible to the request that completes the authorization. They now live in the Durable Object, which is consistent. Worker redeployed. After the fix, 6 of 7 live relay runs passed in full; one run failed with an uncaptured error and is unexplained.
+- Not done: native harness with a real model (no endpoint; a model download needs the owner's approval), UFO run, Cua run against a desktop, Goose and OpenHands adapters beyond the shared engine entry, ACP, a chained interoperability task.
+- Commit: this local change set; no push.
+
 ## 2026-11-24 — Model providers, external engines, event transport, hosted DC and Playwright MCP
 
 - Tool/author: Claude.

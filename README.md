@@ -136,7 +136,23 @@ The daemon hosts the servers in `mcpServers`, keeps their connections open, reco
 
 The program starts in the task's workspace without a shell and with a reduced environment, signs in with its own stored credentials, and its output is returned as untrusted text. `"write": true` requires a workspace inside a write root and keeps the engine away from remote clients. Goose (`goose run`), OpenHands and Cline fit the same entry shape; none of them has been run here.
 
-An external engine uses its own tools. In the live check OpenCode 2.3.2 edited the file as asked with a real model and also executed a shell command, with `OPENCODE_CONFIG_CONTENT` set to deny it; that variable did not reach its background service. Until a working way to close its shell is confirmed, treat a write engine as able to run any command your account can.
+An external engine uses its own tools, so a write engine must carry a `containment` entry: a policy file the engine itself reads from its workspace. The daemon writes it before the run and removes it after; if the workspace already holds a different file with that name, the run is refused. Without `containment` a write engine is rejected at config load unless the entry says `"acceptUncontained": true`.
+
+For OpenCode 2.x the file is `opencode.json` with `permissions` rules (the 1.x keys `permission` and `bash` are ignored by 2.x, which is why an earlier attempt failed):
+
+```json
+"containment": { "file": "opencode.json", "content": { "permissions": [
+  { "action": "*", "resource": "*", "effect": "deny" },
+  { "action": "read", "resource": "*", "effect": "allow" },
+  { "action": "read", "resource": "*.env", "effect": "deny" },
+  { "action": "edit", "resource": "*", "effect": "allow" },
+  { "action": "edit", "resource": "opencode.json", "effect": "deny" },
+  { "action": "shell", "resource": "*", "effect": "deny" } ] } }
+```
+
+Verified live: with this policy OpenCode 2.3.2 edited the file with a real model and reported that no shell tool was available.
+
+`engineOrder` lists the engines that `"engine": "auto"` may use, in order. Auto skips engines that are not installed, moves on when one fails, and never gives a remote task to a write engine. `npm run cli -- engines --config ...` shows which engines are installed, which can write, and which are contained.
 
 ## Event feed for a desktop UI
 
@@ -148,3 +164,27 @@ With `mcpHttpPort` set, `GET http://127.0.0.1:<port>/events` is a server-sent-ev
 - **Playwright MCP**: started with `--proxy-server http://127.0.0.1:<guardProxyPort>` and `--proxy-bypass <-loopback>`, plus a config file that disables the browser's own name resolution. `guardProxyPort` makes the daemon keep a guard proxy open on that port; it allows public addresses only. Interactive browsing through the hub therefore cannot reach loopback or private addresses either.
 
 `node scripts/verify-local.mjs <config.json> [--engine <name>]` checks model endpoints, both hosted servers, the event feed and, with the flag, one real task by a write engine.
+
+## Computer use
+
+`computer_task` runs declared desktop steps through one driver interface (`src/computer-use.ts`). The Windows driver (`scripts/computer-use.ps1`) uses UI Automation, window capture and input events. It is off unless the config says:
+
+```json
+"computerUse": { "enabled": true, "allowedApps": ["notepad.exe"] }
+```
+
+Steps: `list_windows`, `tree` (controls of one window), `read_text`, `set_value`, `invoke`, `type_text`, `press_key`, `click`, `screenshot`. Every step except `list_windows` names a window handle from `list_windows`, and only windows of the listed process names are visible. Typing and clicking are sent only after the window is confirmed in the foreground; a click must land inside the window; keys are limited to a fixed set. Screenshots cover the window only and are saved as a `.png` in a write root, never stored in the ledger. Computer tasks cannot be submitted remotely. There is no vision model in this path yet: a caller reads the control tree or the screenshot and declares the next steps.
+
+## Recommended local models for this PC
+
+Hardware read on 2026-11-24: Core i9-13900KF, 64 GB RAM, RTX 4070 SUPER with 12 GB VRAM. Ollama is installed with its model folder at `G:\AI\Models\Ollama` and holds no models; the LM Studio command-line tool is present without the application or any model.
+
+A 12 GB card fits one model of roughly 7 to 9 GB with room for context. Published 12 GB picks checked against Ollama tags on 2026-11-10 name `qwen3.5:9b` (6.55 GB) for long tool-calling sessions and `gemma4:12b` as the balanced choice; the harness depends on tool calling, so `qwen3.5:9b` is the first one to try. Ollama's default context on cards under 24 GiB is 4K, too small for an agent: set `num_ctx` to at least 64000 in a Modelfile. No vision model has been verified for this PC. Nothing has been downloaded.
+
+```json
+"models": [
+  { "name": "ollama", "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3.5:9b" },
+  { "name": "lmstudio", "baseUrl": "http://127.0.0.1:1234/v1", "model": "loaded-model-id" },
+  { "name": "cloud", "baseUrl": "https://provider.example/v1", "model": "provider-model-id", "apiKeyEnv": "PROVIDER_API_KEY" }
+]
+```

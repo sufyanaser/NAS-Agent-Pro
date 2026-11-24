@@ -27,12 +27,13 @@ NAS Agent Pro is the owner's personal agent for his own Windows PC. A chat clien
 - **MCP hub** (`src/mcp-hub.ts`): host that keeps connections to explicitly configured MCP servers, client for their named tools, and server that re-exposes them as `hub_*` tools on local connections only. Desktop Commander and Playwright MCP plug in here when the owner lists them.
 - **Events** (`src/events.ts`): typed feed for the future desktop UI and computer-use adapters, served as server-sent events on loopback `GET /events` with its own read-only token (`data/ui-events.token`). The daemon never depends on a listener.
 - **Models** (`src/model.ts`): ordered list of OpenAI-compatible endpoints, local or cloud, with discovery, per-task selection and fallback.
-- **Engines** (`src/agent-adapters.ts`): built-in read-only Codex and Claude, plus any program listed in `engines`.
+- **Engines** (`src/agent-adapters.ts`): built-in read-only Codex and Claude, plus any program listed in `engines`; detection of installed engines, `auto` routing in `engineOrder` with fallback.
+- **Computer use** (`src/computer-use.ts`, `scripts/computer-use.ps1`): `computer_task` with declared steps on permitted applications through one driver interface. Local only, off by default.
 
 ## Security boundaries (do not weaken without the owner's explicit instruction)
 
 - No unrestricted shell and no administrator or elevated actions. Programs run only if named in `commands`, with `shell: false`, a reduced environment and a workspace inside the permitted roots. A command interpreter must be marked `"shell": true` by the owner; it is never available to the coding harness or to remote clients.
-- External engines listed in `engines` bring their own tools. A write engine can change files and, unless its own permission settings forbid it, run commands that bypass `commands`. Enabling one is the owner's decision; none is offered to remote clients. OpenCode 2.3.2 ran a shell command during verification, so it is not enabled in the live config.
+- External engines listed in `engines` bring their own tools. A write engine can change files and, unless its own permission settings forbid it, run commands that bypass `commands`. Enabling one is the owner's decision; none is offered to remote clients. A write engine must carry a `containment` policy file; OpenCode is enabled in the live config with its shell denied through `opencode.json` `permissions`, verified live.
 - The coding harness edits only inside its workspace, never `.git`, `node_modules`, or files that look like credentials, and rolls back when required checks fail.
 - Remote clients get task submission, status, results, cancellation and capability discovery only. They see only remote-origin jobs and only the remote roots. Never expose the local roots, raw file reads, or a terminal through the relay.
 - The loopback MCP endpoint is never tunnelled or published. The relay is the only public surface.
@@ -42,7 +43,7 @@ NAS Agent Pro is the owner's personal agent for his own Windows PC. A chat clien
 
 ## Not built yet
 
-Desktop (mouse/keyboard/screen) control, ACP client and server, tested engine entries for Goose, OpenHands and Cline (the generic `engines` adapter exists), skills and long-term memory, multi-agent orchestration, the loopback event transport, the desktop UI, and a Git remote. Decisions per open-source project are in `docs/OSS-AUDIT.md`. Treat these as separate, explicitly approved tasks. Planned order, the open-source evolution brief, the desktop UI and the Mini & Pets requirements are in `docs/ROADMAP.md`. The Nasai assets at `H:\Projects\NASai\assets` are the single source of truth for product identity: copy them unmodified, never redraw or regenerate the character.
+A vision model in the computer-use loop, UFO and Cua drivers behind the driver interface, ACP client and server, tested engine entries for Goose, OpenHands and Cline (the generic `engines` adapter exists), skills and long-term memory, multi-agent orchestration, the loopback event transport, the desktop UI, and a Git remote. Decisions per open-source project are in `docs/OSS-AUDIT.md`. Treat these as separate, explicitly approved tasks. Planned order, the open-source evolution brief, the desktop UI and the Mini & Pets requirements are in `docs/ROADMAP.md`. The Nasai assets at `H:\Projects\NASai\assets` are the single source of truth for product identity: copy them unmodified, never redraw or regenerate the character.
 
 ## UI work
 

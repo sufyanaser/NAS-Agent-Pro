@@ -92,6 +92,45 @@ if (engine) {
   }
 }
 
+// 5. Computer use on a Notepad window this script opens itself
+if (config.computerUse?.enabled && config.computerUse.allowedApps.includes('notepad.exe')) {
+  const step = async (steps, extra = {}) => { const id = JSON.parse(cli('submit', JSON.stringify({ kind: 'computer_task', source: 'desktop', prompt: JSON.stringify(steps), ...extra }))).id; const job = await waitFor(id, 60_000); return { job, result: job.result ? JSON.parse(job.result) : null }; };
+  const before = (await step([{ action: 'list_windows' }])).result?.steps[0].windows ?? [];
+  if (before.length > 0) check('computer use on Notepad', 'SKIPPED', 'a Notepad window is already open; the test will not touch your documents');
+  else {
+    const { spawn } = await import('node:child_process');
+    spawn('notepad.exe', [], { detached: true, stdio: 'ignore' }).unref();
+    let windows = [];
+    for (let i = 0; i < 10 && windows.length === 0; i += 1) { await sleep(1500); windows = (await step([{ action: 'list_windows' }])).result?.steps[0].windows ?? []; }
+    if (windows.length !== 1) check('computer use on Notepad', 'FAIL', `expected one new Notepad window, found ${windows.length}`);
+    else {
+      const target = windows[0];
+      const text = `NAS Agent computer-use check ${Date.now()}`;
+      const tree = await step([{ action: 'tree', window: target.handle }]);
+      const editor = (tree.result?.steps[0].elements ?? []).find((e) => e.type === 'Document' || e.type === 'Edit');
+      pass('computer use: screen analysis lists the window and its controls', tree.job.status === 'succeeded' && Boolean(editor), `${target.title}; ${tree.result?.steps[0].elements?.length ?? 0} elements`);
+      const typedOnly = await step([{ action: 'type_text', window: target.handle, text }]);
+      // The control tree is read again after typing: some editors replace their text element when content arrives.
+      const after = (await step([{ action: 'tree', window: target.handle }])).result?.steps[0].elements ?? [];
+      const field = after.find((e) => e.type === 'Document' || e.type === 'Edit') ?? editor;
+      const typed = await step([{ action: 'read_text', window: target.handle, ...(field?.id ? { automationId: field.id } : { controlType: field?.type ?? 'Document' }) }]);
+      pass('computer use: keyboard input reaches the permitted window and is read back', typedOnly.job.status === 'succeeded' && String(typed.result?.steps[0].text ?? '').includes(text),
+        `type: ${typedOnly.job.error ?? 'ok'}; read (${field?.type}/${field?.id || 'no id'}): ${typed.job.error ?? String(typed.result?.steps[0].text ?? '').slice(0, 60)}`);
+      const b = target.bounds;
+      const shotPath = join(tmpdir(), `nas-computer-shot-${Date.now()}.png`);
+      const shot = await step([{ action: 'click', window: target.handle, x: b[0] + Math.floor(b[2] / 2), y: b[1] + Math.floor(b[3] / 2) }, { action: 'screenshot', window: target.handle }], { destination: shotPath });
+      pass('computer use: mouse click inside the window and a window screenshot', shot.job.status === 'succeeded' && existsSync(shotPath), shot.job.error ?? `${shot.result?.steps[1].width}x${shot.result?.steps[1].height}`);
+      const outside = await step([{ action: 'click', window: target.handle, x: b[0] - 50, y: b[1] - 50 }]);
+      pass('computer use: a click outside the permitted window is refused', outside.job.status === 'failed', outside.job.error ?? '');
+      const foreign = await step([{ action: 'tree', window: 65552 }]);
+      pass('computer use: a window of another application is refused', foreign.job.status === 'failed', foreign.job.error ?? '');
+      try { if (existsSync(shotPath)) rmSync(shotPath); } catch { /* left in TEMP */ }
+      // The test window is left open on purpose: closing it by force could take other Notepad windows with it.
+      console.log('NOTE  close the test Notepad window yourself; it holds only the check text');
+    }
+  }
+} else check('computer use', 'SKIPPED', 'not enabled for notepad.exe');
+
 const failed = results.filter((state) => state === 'FAIL').length;
 console.log(`SUMMARY pass=${results.filter((s) => s === 'PASS').length} fail=${failed} skipped=${results.filter((s) => s === 'SKIPPED').length}`);
 process.exitCode = failed === 0 ? 0 : 1;

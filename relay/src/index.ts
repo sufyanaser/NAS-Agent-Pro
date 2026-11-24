@@ -51,6 +51,11 @@ async function isDevice(request: Request, env: Env): Promise<boolean> {
 
 const tunnel = (env: Env): DurableObjectStub<DeviceTunnel> => env.TUNNEL.get(env.TUNNEL.idFromName(OWNER));
 
+/** Pending approvals live in the Durable Object: an approval must be visible to the very next request, which KV does not promise. */
+async function pendingCall<T>(env: Env, body: Record<string, unknown>): Promise<T> {
+  return (await tunnel(env).fetch('https://tunnel/pending', { method: 'POST', body: JSON.stringify(body) })).json<T>();
+}
+
 function cookie(request: Request, name: string): string | undefined {
   for (const part of (request.headers.get('cookie') ?? '').split(';')) {
     const [key, ...rest] = part.trim().split('=');
@@ -108,11 +113,8 @@ const DefaultHandler = {
         const { code } = await request.json<{ code?: string }>();
         const normalized = String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
         if (normalized.length !== 8) return json({ error: 'invalid code' }, 400);
-        const id = await env.OAUTH_KV.get(`nas:code:${normalized}`);
-        const pending = id ? await env.OAUTH_KV.get<Pending>(`nas:pending:${id}`, 'json') : null;
-        if (!id || !pending) return json({ error: 'code not found or expired' }, 404);
-        pending.status = 'approved';
-        await env.OAUTH_KV.put(`nas:pending:${id}`, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
+        const pending = await pendingCall<Pending | null>(env, { op: 'approve', code: normalized });
+        if (!pending) return json({ error: 'code not found or expired' }, 404);
         return json({ approved: true, client: pending.clientName, redirectHost: pending.redirectHost });
       }
       if (url.pathname === '/device/revoke' && request.method === 'POST') {
@@ -142,8 +144,7 @@ const DefaultHandler = {
       const code = newCode();
       const clientName = String(client.clientName ?? 'MCP client').slice(0, 80);
       const pending: Pending = { request: authRequest, code, clientName, redirectHost, status: 'pending' };
-      await env.OAUTH_KV.put(`nas:pending:${id}`, JSON.stringify(pending), { expirationTtl: PENDING_TTL_SECONDS });
-      await env.OAUTH_KV.put(`nas:code:${code.replace('-', '')}`, id, { expirationTtl: PENDING_TTL_SECONDS });
+      await pendingCall(env, { op: 'create', id, code: code.replace('-', ''), record: pending });
       const reply = page('ربط NAS Agent Pro', `
 <h1>ربط ${escapeHtml(clientName)} مع NAS Agent Pro</h1>
 <p>وافق على هذا الطلب من حاسوبك فقط إذا كنت أنت من بدأ الربط الآن. عنوان الإرجاع: <span class="ltr">${escapeHtml(redirectHost)}</span></p>
@@ -169,19 +170,18 @@ setTimeout(tick,2000);})();
 
     if (url.pathname === '/authorize/status' && request.method === 'GET') {
       const id = cookie(request, '__Host-nas_auth');
-      const pending = id && /^[a-f0-9]{48}$/.test(id) ? await env.OAUTH_KV.get<Pending>(`nas:pending:${id}`, 'json') : null;
+      const pending = id && /^[a-f0-9]{48}$/.test(id) ? await pendingCall<Pending | null>(env, { op: 'get', id }) : null;
       return json({ status: pending ? pending.status : 'expired' });
     }
 
     if (url.pathname === '/authorize/complete' && request.method === 'POST') {
       // Only the browser that opened the page holds the cookie, and the record is single use.
       const id = cookie(request, '__Host-nas_auth');
-      const pending = id && /^[a-f0-9]{48}$/.test(id) ? await env.OAUTH_KV.get<Pending>(`nas:pending:${id}`, 'json') : null;
-      if (!id || !pending || pending.status !== 'approved') {
+      // consume returns the record only if it was approved, and removes it in the same step.
+      const pending = id && /^[a-f0-9]{48}$/.test(id) ? await pendingCall<Pending | null>(env, { op: 'consume', id }) : null;
+      if (!id || !pending) {
         return page('غير مكتمل', '<h1>لم تكتمل الموافقة</h1><p>لم يُوافَق على هذا الطلب من الحاسوب، أو انتهت مهلته.</p>');
       }
-      await env.OAUTH_KV.delete(`nas:pending:${id}`);
-      await env.OAUTH_KV.delete(`nas:code:${pending.code.replace('-', '')}`);
       const { redirectTo } = await oauth.completeAuthorization({
         request: pending.request, userId: OWNER, metadata: { client: pending.clientName, approvedAt: new Date().toISOString() },
         scope: pending.request.scope, props: { userId: OWNER, issuedAt: Date.now() },
@@ -224,6 +224,34 @@ export class DeviceTunnel extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: pair[0], headers: { 'sec-websocket-protocol': SUBPROTOCOL } });
     }
     if (url.pathname === '/connected') return json({ connected: this.ctx.getWebSockets().length > 0 });
+    if (url.pathname === '/pending' && request.method === 'POST') {
+      const body = await request.json<{ op: string; id?: string; code?: string; record?: Pending }>();
+      const load = async (id: string | undefined): Promise<{ record: Pending; expires: number } | undefined> => {
+        const entry = id ? await this.ctx.storage.get<{ record: Pending; expires: number }>(`p:${id}`) : undefined;
+        if (entry && entry.expires < Date.now()) { await this.ctx.storage.delete([`p:${id}`, `c:${entry.record.code.replace('-', '')}`]); return undefined; }
+        return entry;
+      };
+      if (body.op === 'create' && body.id && body.code && body.record) {
+        await this.ctx.storage.put({ [`p:${body.id}`]: { record: body.record, expires: Date.now() + PENDING_TTL_SECONDS * 1000 }, [`c:${body.code}`]: body.id });
+        return json(true);
+      }
+      if (body.op === 'get') return json((await load(body.id))?.record ?? null);
+      if (body.op === 'approve') {
+        const id = body.code ? await this.ctx.storage.get<string>(`c:${body.code}`) : undefined;
+        const entry = await load(id);
+        if (!id || !entry) return json(null);
+        entry.record.status = 'approved';
+        await this.ctx.storage.put(`p:${id}`, entry);
+        return json(entry.record);
+      }
+      if (body.op === 'consume') {
+        const entry = await load(body.id);
+        if (!entry || entry.record.status !== 'approved') return json(null);
+        await this.ctx.storage.delete([`p:${body.id}`, `c:${entry.record.code.replace('-', '')}`]);
+        return json(entry.record);
+      }
+      return json(null);
+    }
     if (url.pathname === '/revoke' && request.method === 'POST') {
       const revokedBefore = Date.now();
       await this.ctx.storage.put('revokedBefore', revokedBefore);

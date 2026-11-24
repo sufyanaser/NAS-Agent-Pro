@@ -45,12 +45,12 @@ export class Ledger {
 
   submit(input: JobInput): string {
     if (!input || typeof input !== 'object') throw new Error('Invalid job');
-    if (!['verify_file', 'copy_file', 'agent_task', 'browser_task', 'command_task', 'code_task'].includes(input.kind)) throw new Error('Unsupported job kind');
-    if ((input.kind === 'command_task' || input.kind === 'code_task') &&
+    if (!['verify_file', 'copy_file', 'agent_task', 'browser_task', 'command_task', 'code_task', 'computer_task'].includes(input.kind)) throw new Error('Unsupported job kind');
+    if ((input.kind === 'command_task' || input.kind === 'computer_task') && input.origin === 'remote') throw new Error(`${input.kind} cannot be submitted remotely`);
+    if ((input.kind === 'command_task' || input.kind === 'code_task' || input.kind === 'computer_task') &&
         (typeof input.prompt !== 'string' || input.prompt.length === 0 || input.prompt.length > 100_000)) {
       throw new Error(`${input.kind} requires a JSON prompt (up to 100000 characters)`);
     }
-    if (input.kind === 'command_task' && input.origin === 'remote') throw new Error('Command tasks cannot be submitted remotely');
     if (typeof input.source !== 'string' || input.source.length === 0) throw new Error('Source is required');
     if (input.kind === 'copy_file' && !input.destination) throw new Error('Copy requires destination');
     if (input.destination !== undefined && typeof input.destination !== 'string') throw new Error('Invalid destination');

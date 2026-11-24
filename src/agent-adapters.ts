@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Config, EngineSpec } from './types.js';
 
 const ENGINE_ENV = ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
@@ -16,6 +18,14 @@ export async function runConfiguredEngine(name: string, spec: EngineSpec, worksp
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined && ENGINE_ENV.includes(key.toUpperCase())) env[key] = value;
   Object.assign(env, spec.env);
+  // The engine's own policy file goes in first. A different file already in place means we cannot vouch for the limits: refuse.
+  let wrotePolicy = false;
+  if (spec.containment) {
+    const policyFile = join(workspace, spec.containment.file);
+    if (existsSync(policyFile)) {
+      if (readFileSync(policyFile, 'utf8') !== spec.containment.content) throw new Error(`Workspace already has its own ${spec.containment.file}; the containment policy cannot be applied`);
+    } else { writeFileSync(policyFile, spec.containment.content, { flag: 'wx' }); wrotePolicy = true; }
+  }
   const args = spec.promptVia === 'arg' ? [...spec.fixedArgs, prompt] : spec.fixedArgs;
   const child = spawn(spec.executable, args, { cwd: workspace, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let output = '';
@@ -35,7 +45,56 @@ export async function runConfiguredEngine(name: string, spec: EngineSpec, worksp
     if (timedOut) throw new Error('Agent task timed out');
     if (code !== 0) throw new Error(`${name} exited with code ${code}: ${errors.slice(-800)}`);
     return JSON.stringify({ engine: name, write: spec.write, text: output.slice(-64_000) });
-  } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+  } finally {
+    clearTimeout(timer); signal.removeEventListener('abort', stop);
+    if (wrotePolicy && spec.containment) { try { unlinkSync(join(workspace, spec.containment.file)); } catch { /* left in place; it only restricts */ } }
+  }
+}
+
+export interface EngineStatus { name: string; kind: 'builtin' | 'configured'; write: boolean; contained: boolean; available: boolean; executable: string }
+
+/** Which engines can actually start on this machine right now. */
+export function detectEngines(config: Config): EngineStatus[] {
+  const list: EngineStatus[] = [];
+  for (const name of ['codex', 'claude'] as const) {
+    const executable = config.agentExecutables?.[name];
+    if (executable) list.push({ name, kind: 'builtin', write: false, contained: true, available: existsSync(executable), executable });
+  }
+  for (const [name, spec] of Object.entries(config.engines ?? {})) {
+    list.push({ name, kind: 'configured', write: spec.write, contained: !spec.write || spec.containment !== undefined, available: existsSync(spec.executable), executable: spec.executable });
+  }
+  return list;
+}
+
+/**
+ * Runs an agent task on the named engine, or with `auto` on the first engine in `engineOrder` that is installed and succeeds.
+ * Remote callers never get a write engine, by name or through auto.
+ */
+export async function runAgentTask(engine: string, workspace: string, prompt: string, config: Config, signal: AbortSignal,
+  options: { remote: boolean; run?: typeof runLocalAgent } = { remote: false }): Promise<string> {
+  const run = options.run ?? runLocalAgent;
+  const status = detectEngines(config);
+  const usable = (name: string): boolean => { const entry = status.find((item) => item.name === name); return Boolean(entry?.available) && !(options.remote && entry!.write); };
+  if (engine !== 'auto') {
+    const entry = status.find((item) => item.name === engine);
+    if (!entry) throw new Error(`Engine "${engine}" is not configured`);
+    if (options.remote && entry.write) throw new Error('Write engines cannot run for remote clients');
+    if (!entry.available) throw new Error(`Engine "${engine}" is not installed at ${entry.executable}`);
+    return run(engine, workspace, prompt, config, signal);
+  }
+  const candidates = (config.engineOrder ?? []).filter(usable);
+  if (candidates.length === 0) throw new Error('No engine in engineOrder is available');
+  const failures: string[] = [];
+  for (const name of candidates) {
+    try {
+      const result = JSON.parse(await run(name, workspace, prompt, config, signal)) as Record<string, unknown>;
+      return JSON.stringify({ ...result, routedTo: name, skipped: failures });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new Error(`Every available engine failed. ${failures.join(' | ')}`);
 }
 
 export function parseCodexOutput(output: string): string {

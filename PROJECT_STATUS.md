@@ -3,7 +3,7 @@
 Updated: 2026-11-24 (Asia/Baghdad)
 Canonical path: `G:\PROJECTS\nas-agent`
 Branch: `develop`
-Latest implementation commit before this task: `f1580e3` — Add guard proxy, native coding harness, command policy and MCP hub host
+Latest implementation commit before this task: `e88a4e5` — Add model providers, external engines, event transport and hosted MCP servers
 Remote: no Git remote configured; nothing pushed.
 Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker `nas-agent-relay`, deployed 2026-11-24).
 
@@ -19,7 +19,9 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 - Model providers: ordered `models` list, discovery (`models` command), per-task selection, fallback with a one-minute cooldown.
 - External engines: generic `engines` adapter for `agent_task` (OpenCode, Goose, OpenHands, Cline shape); write engines are local only.
 - Shared guard proxy on `guardProxyPort` for hosted browser servers.
-- Live private config now hosts Desktop Commander (file tools only) and Playwright MCP (behind the guard proxy) through the hub, and lists three commands: `npm-typecheck`, `npm-lint`, `npm-test`. No engine and no model endpoint is configured.
+- Engine containment files, detection of installed engines (`engines` command), `auto` routing in `engineOrder` with fallback; remote tasks never reach a write engine.
+- Computer use: `computer_task` with declared steps through one driver interface; native Windows driver (UI Automation, capture, input); permitted applications only; local only.
+- Live private config: hub hosts Desktop Commander (file tools only) and Playwright MCP (behind the guard proxy); commands `npm-typecheck`, `npm-lint`, `npm-test`; engine `opencode` with shell denied; `engineOrder` opencode, codex, claude; computer use enabled for `notepad.exe` only. No model endpoint is configured.
 - Revocation: a cutoff time stored in the relay's Durable Object invalidates every earlier token immediately; grant records in KV are then removed.
 - Browser network guard: start URL and every page request are refused when they target loopback, private, link-local or internal hosts, or a name resolving to one. Every browser connection goes through a per-task loopback proxy that resolves once and connects to the checked address, with the browser's own resolver, QUIC and non-proxied WebRTC UDP disabled, which closes DNS rebinding. Remote-origin tasks are always guarded. Results are labelled untrusted.
 - MCP control plane: `get_capabilities`, `submit_task`, `submit_browser_task`, `submit_agent_task`, `submit_code_task`, `submit_command_task`, `get_status`, `get_result`, `list_tasks`, `cancel_task`, plus `hub_*` when servers are configured. Available over stdio and bearer-protected loopback HTTP. The remote relay gets the task tools only: no command tool, no hub, and `submit_code_task` only if `remote.allowedKinds` lists it (it does not in the live config).
@@ -29,24 +31,23 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 
 ## Verification evidence (2026-11-24, latest run)
 
-- `npm run typecheck`: PASS. `npm run lint`: PASS. `npm run build`: PASS. Tests: 29 of 29 PASS. `npm --prefix relay run typecheck`: PASS.
-- `node scripts/verify-local.mjs data\config.json`: Desktop Commander through the hub (tool filter, live listing, process tool refused), Playwright MCP through the guard proxy (public page loads; loopback and `192.168.1.1` get 403), event feed (401 without token; hello, task.started and task.finished for a live task): all PASS. Model endpoints: SKIPPED, none configured.
-- Real model, through the daemon queue: an `agent_task` on the OpenCode engine with `anthropic/claude-haiku-4-5` corrected a file as instructed, PASS. In the same run OpenCode executed a shell command it had been configured to refuse, FAIL for containment. The engine entry was then removed from the live config.
-- Live relay check after these changes: see the development log entry for the result of the final run.
+- `npm run typecheck`: PASS. `npm run lint`: PASS. `npm run build`: PASS. Tests: 31 of 31 PASS. `npm --prefix relay run typecheck`: PASS.
+- `node scripts/verify-local.mjs data\config.json --engine opencode`: hub with Desktop Commander PASS (3 checks); Playwright MCP behind the guard proxy PASS (3 checks); event feed PASS (2 checks); OpenCode with a real model through the daemon queue: file edit PASS, shell stayed closed PASS.
+- Computer use on a Notepad window opened by the check: control tree PASS, click and screenshot PASS, outside click refused PASS, other application refused PASS, typed text read back FAIL.
+- Engines detected as installed: codex, claude, opencode.
 
 ## Known limits
 
-- Native coding harness against a real model: NOT VERIFIED. No OpenAI-compatible endpoint is available: Ollama has no models, LM Studio is not running, and the only stored model credentials belong to OpenCode's own sign-in, which this daemon does not read.
-- OpenCode's shell tool could not be closed from outside (see `docs/OSS-AUDIT.md`). A write engine is as powerful as the account it runs under.
-- Microsoft UFO and Cua: not installed, not run, not integrated. Computer use is not built.
-- Goose and OpenHands: not installed; only the adapter shape is ready. No ACP client or server.
-- Restart of Windows: NOT VERIFIED; `scripts/verify-reboot.ps1` has not been run.
-- Connection from an actual ChatGPT conversation: NOT VERIFIED.
-- Open-source capabilities were not checked against source code.
-- Hub: one reconnect per call, no background health checks. Each CLI or MCP process that uses the hub starts its own copies of the hosted servers.
-- Guard proxy filters by address, not by content. The shared proxy has no per-client authentication; it listens on loopback only.
-- A coding task killed with the process and then cancelled before it runs again leaves its partial edits; backups stay under `stateDir/checkpoints/<job>`.
-- Approval is bound to the browser that opened the authorization page; approve only self-initiated requests.
+- Native coding harness against a real model: NOT VERIFIED. No OpenAI-compatible endpoint exists on this PC; verifying needs a model download or a cloud key variable, both owner decisions.
+- Computer use: reading text back from the Notepad editor failed; the cause is not yet found. No vision model takes part. Only Notepad is permitted. Two Notepad windows from the checks were left open for the owner to close.
+- UFO was cloned and inspected, not installed or run. Cua was installed and imported, not run.
+- Goose and OpenHands are not installed; no ACP client or server exists.
+- Interoperability across engines, hub, browser and computer use was exercised one integration at a time; no single task has chained them.
+- Live relay check after moving pending approvals into the Durable Object: 6 of 7 consecutive runs passed 25 of 25. One run exited with an error whose text was not captured; the cause is unknown. Suspect: the OAuth library keeps tokens in KV, where a token written by one request may not be readable by the next. Treat the relay as working with an unexplained intermittent failure.
+- Restart of Windows: NOT VERIFIED. ChatGPT connection: NOT VERIFIED.
+- Hub: one reconnect per call, no background health checks.
+- Guard proxy filters by address, not by content.
+- A containment file restricts an engine only as far as the engine honours its own policy; it is not an operating-system sandbox.
 - No Git remote.
 
 ## Roadmap
@@ -55,4 +56,4 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev` (Cloudflare Worker 
 
 ## Next step
 
-Owner: (1) provide one OpenAI-compatible endpoint for the native harness, either a local model loaded in LM Studio or Ollama, or a cloud base URL with its key in an environment variable; (2) decide whether a write engine with its own shell (OpenCode) may be enabled; (3) approve installing UFO and Cua for a computer-use spike, since both take control of the live desktop; (4) run the reboot check; (5) connect ChatGPT. Development without the owner: ACP client, phase events inside tasks, hub health checks.
+Owner: (1) approve one model download (for example `ollama pull qwen3.5:9b`, 6.55 GB into `G:\AI\Models\Ollama`) or name a cloud endpoint with its key in an environment variable, so the native harness can be verified; (2) close the two test Notepad windows; (3) run the reboot check; (4) connect ChatGPT. Development: find why the Notepad editor is not readable, ACP client, one chained task across engine, hub, browser and computer use.
