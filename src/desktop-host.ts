@@ -19,7 +19,7 @@ export function defaultHostSpec(): HostSpec {
 }
 
 export interface ActionStats { count: number; errors: number; lastMs: number; p50Ms: number; p95Ms: number; maxMs: number }
-export interface HostTelemetry { running: boolean; pid?: number; starts: number; restarts: number; lastStartupMs?: number; lastError?: string; actions: Record<string, ActionStats> }
+export interface HostTelemetry { running: boolean; pid?: number; elevated?: boolean; starts: number; restarts: number; lastStartupMs?: number; lastError?: string; actions: Record<string, ActionStats> }
 
 interface Pending { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
 
@@ -38,7 +38,10 @@ export class DesktopHost {
   private lastError?: string;
   private readonly samples = new Map<string, { count: number; errors: number; ms: number[]; last: number }>();
 
-  constructor(private readonly spec: HostSpec = defaultHostSpec(), private readonly options: { startTimeoutMs?: number; defaultTimeoutMs?: number } = {}) {}
+  constructor(private readonly spec: HostSpec = defaultHostSpec(), private readonly options: { startTimeoutMs?: number; defaultTimeoutMs?: number; allowElevated?: boolean } = {}) {}
+
+  /** Whether the running host has Administrator rights (it inherits the daemon's token); known after the first start. */
+  elevated?: boolean;
 
   /** One request at a time, in order: the host is single-threaded and two captures must not interleave with a fit. */
   request<T = Record<string, unknown>>(action: string, args: Record<string, unknown> = {}, timeoutMs = this.options.defaultTimeoutMs ?? 30_000): Promise<T> {
@@ -102,8 +105,14 @@ export class DesktopHost {
     });
     child.once('error', (error) => { this.lastError = error.message; });
     try {
-      await this.exchange('ping', {}, this.options.startTimeoutMs ?? 20_000);
+      const pong = await this.exchange<{ elevated?: boolean }>('ping', {}, this.options.startTimeoutMs ?? 20_000);
+      this.elevated = pong?.elevated === true;
       this.lastStartupMs = Date.now() - begun;
+      // No Administrator by default: an elevated host could drive elevated windows, which the permission checks were not designed for.
+      if (this.elevated && this.options.allowElevated !== true) {
+        this.kill('The desktop host runs as Administrator; it is refused unless computerUse.allowElevated is set');
+        throw new Error('runs as Administrator; run the daemon without elevation or set computerUse.allowElevated');
+      }
     } catch (error) {
       this.lastError = error instanceof Error ? error.message : String(error);
       throw new Error(`The desktop host could not start: ${this.lastError}`);
@@ -155,7 +164,7 @@ export class DesktopHost {
       actions[action] = { count: entry.count, errors: entry.errors, lastMs: entry.last, p50Ms: at(0.5), p95Ms: at(0.95), maxMs: sorted[sorted.length - 1] ?? 0 };
     }
     const running = this.child !== undefined && this.child.exitCode === null;
-    return { running, ...(running ? { pid: this.child?.pid } : {}), starts: this.starts, restarts: Math.max(0, this.starts - 1),
+    return { running, ...(running ? { pid: this.child?.pid } : {}), ...(this.elevated !== undefined ? { elevated: this.elevated } : {}), starts: this.starts, restarts: Math.max(0, this.starts - 1),
       ...(this.lastStartupMs !== undefined ? { lastStartupMs: this.lastStartupMs } : {}), ...(this.lastError ? { lastError: this.lastError } : {}), actions };
   }
 

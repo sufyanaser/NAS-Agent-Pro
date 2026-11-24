@@ -1,6 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import type { CommandSpec, Config, EngineSpec, JobKind, McpServerConfig, ModelConfig, RemoteConfig } from './types.js';
+import type { CommandSpec, Config, DesktopTier, EngineSpec, JobKind, McpServerConfig, ModelConfig, RemoteConfig } from './types.js';
+import { BUILT_IN_DENIED, TIERS } from './desktop-guard.js';
+
+/** A map of process names to desktop tiers (observe, interact, manage). */
+function parseTiers(raw: unknown, key: string): Record<string, DesktopTier> | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${key} must map process names to observe, interact or manage`);
+  const out: Record<string, DesktopTier> = {};
+  for (const [app, tier] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[a-z0-9._-]{1,60}\.exe$/i.test(app) || !TIERS.includes(tier as DesktopTier)) throw new Error(`${key}.${app} must be observe, interact or manage`);
+    out[app.toLowerCase()] = tier as DesktopTier;
+  }
+  return out;
+}
 
 export function loadConfig(path: string): Config {
   const configPath = resolve(path);
@@ -116,7 +129,7 @@ export function loadConfig(path: string): Config {
     }
     remote = { relayUrl: relay.origin, readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[],
       interactive: { sessions: flag('sessions'), commands: remoteCommands as string[], git: flag('git'), memory: flag('memory'),
-        browser: flag('browser'), computer: flag('computer'), bridge: flag('bridge') } };
+        browser: flag('browser'), computer: flag('computer'), bridge: flag('bridge'), ...(interactiveRaw.desktop !== undefined ? { desktop: parseTiers(interactiveRaw.desktop, 'remote.interactive.desktop') } : {}) } };
   }
   const commands: Record<string, CommandSpec> = {};
   if (value.commands !== undefined) {
@@ -214,8 +227,23 @@ export function loadConfig(path: string): Config {
         launchPaths[app.toLowerCase()] = path;
       }
     }
+    const processName = /^[a-z0-9._-]{1,60}\.exe$/i;
+    const denied = item.deniedApps ?? [];
+    if (!Array.isArray(denied) || !denied.every((app) => typeof app === 'string' && processName.test(app))) throw new Error('computerUse.deniedApps must list process names');
+    const deniedAll = [...BUILT_IN_DENIED, ...(denied as string[]).map((app) => app.toLowerCase())];
+    const clash = allowed.find((app) => deniedAll.includes(app));
+    if (clash) throw new Error(`computerUse.allowedApps contains ${clash}, which is a denied application (credential store or prompt)`);
+    const tiers = parseTiers(item.apps, 'computerUse.apps');
+    for (const app of Object.keys(tiers ?? {})) if (!allowed.includes(app)) throw new Error(`computerUse.apps.${app} names an application that is not in allowedApps`);
+    const approve = item.approve ?? undefined;
+    if (approve !== undefined && (!Array.isArray(approve) || !approve.every((action) => ['launch', 'close', 'window', 'act'].includes(action as string)))) {
+      throw new Error('computerUse.approve may list launch, close, window and act');
+    }
+    if (item.allowElevated !== undefined && typeof item.allowElevated !== 'boolean') throw new Error('computerUse.allowElevated must be true or false');
     computerUse = { enabled: item.enabled === true, allowedApps: allowed, ...(item.screenCapture === true ? { screenCapture: true } : {}),
-      ...(item.manage === true ? { manage: true } : {}), ...(launchPaths ? { launchPaths } : {}) };
+      ...(item.manage === true ? { manage: true } : {}), ...(launchPaths ? { launchPaths } : {}), ...(tiers ? { apps: tiers } : {}),
+      ...(denied.length ? { deniedApps: (denied as string[]).map((app) => app.toLowerCase()) } : {}),
+      ...(approve ? { approve: approve as ('launch' | 'close' | 'window' | 'act')[] } : {}), ...(item.allowElevated === true ? { allowElevated: true } : {}) };
   }
   const protectedPathsRaw = value.protectedPaths ?? [];
   if (!Array.isArray(protectedPathsRaw) || !protectedPathsRaw.every((path) => typeof path === 'string' && isAbsolute(path))) throw new Error('protectedPaths must contain absolute paths');

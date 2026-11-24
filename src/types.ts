@@ -59,7 +59,17 @@ export interface Config {
    * permitted applications, asking them to close, and moving, sizing, focusing, minimising and maximising their windows. Both are off unless set.
    * launchPaths names the executable of a permitted application that is not registered in App Paths or the Windows folders.
    */
-  computerUse?: { enabled: boolean; allowedApps: string[]; screenCapture?: boolean; manage?: boolean; launchPaths?: Record<string, string> };
+  computerUse?: {
+    enabled: boolean; allowedApps: string[]; screenCapture?: boolean; manage?: boolean; launchPaths?: Record<string, string>;
+    /** Tier per permitted application on the PC; without an entry an application has interact, or manage when manage is set. */
+    apps?: Record<string, DesktopTier>;
+    /** Applications that can never be permitted, added to the built-in list of credential stores and prompts; their windows are blacked out of pictures. */
+    deniedApps?: string[];
+    /** Operations that need the owner's approval when a remote client asks for them (default: launch and close). */
+    approve?: ('launch' | 'close' | 'window' | 'act')[];
+    /** Allow the desktop host to run elevated (as Administrator). Off: an elevated host refuses to start. */
+    allowElevated?: boolean;
+  };
   /** Extra files or folders that no job, session or hosted tool may read or write, on top of the state directory and this config file. */
   protectedPaths?: string[];
   /** Absolute path of git.exe for the Git tools and `git_task`. Without it Git tools are unavailable. */
@@ -125,6 +135,9 @@ export interface RemoteConfig {
   interactive: RemoteInteractive;
 }
 
+/** Desktop permission tiers, lowest first; a tier never implies the one above it. */
+export type DesktopTier = 'observe' | 'interact' | 'manage';
+
 export interface RemoteInteractive {
   /** Step-by-step file tools, patching, checkpoints, rollback and verification. */
   sessions: boolean;
@@ -136,6 +149,8 @@ export interface RemoteInteractive {
   browser: boolean;
   /** Interactive desktop control on permitted applications. */
   computer: boolean;
+  /** Tier per application for a remote client, never above the PC's; an application not named here is observe only. */
+  desktop?: Record<string, DesktopTier>;
   /** Cross-chat navigator and context bridge. */
   bridge: boolean;
 }

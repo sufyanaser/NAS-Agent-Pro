@@ -82,6 +82,15 @@ public static class NasVision {
     }
   }
   public static Size SizeOf(string id) { var b = Get(id); return b.Size; }
+  /// Paints a screen rectangle black in a stored capture whose top-left corner was at (originX, originY); 1 if any part was covered.
+  public static int Blackout(string id, int originX, int originY, Rectangle screen) {
+    var b = Get(id);
+    var r = new Rectangle(screen.X - originX, screen.Y - originY, screen.Width, screen.Height);
+    r.Intersect(new Rectangle(0, 0, b.Width, b.Height));
+    if (r.Width < 1 || r.Height < 1) return 0;
+    using (var g = Graphics.FromImage(b)) g.FillRectangle(Brushes.Black, r);
+    return 1;
+  }
 
   static ImageCodecInfo Jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
   static byte[] Encode(Bitmap b, bool png, int quality) {
@@ -233,7 +242,10 @@ function Resolve-AppPath($app, $launchPaths) {
 # Requests are { rid, action, args }: the envelope never shares a name with an argument.
 function Invoke-Request($action, $a, $rid) {
   switch ($action) {
-    'ping' { return @{ pong = $true; pid = $PID; powershell = $PSVersionTable.PSVersion.ToString() } }
+    'ping' {
+      $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      return @{ pong = $true; pid = $PID; powershell = $PSVersionTable.PSVersion.ToString(); elevated = $elevated }
+    }
     'displays' {
       $v = [NasVision]::VirtualScreen()
       $screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object -Begin { $i = 0 } -Process {
@@ -247,9 +259,20 @@ function Invoke-Request($action, $a, $rid) {
       return @{ title = [NasWin]::Title($w.handle); app = $w.app; pid = $w.pid; minimized = [NasWin]::IsIconic($w.handle); visible = [NasWin]::IsWindowVisible($w.handle); bounds = @($b.X, $b.Y, $b.Width, $b.Height) }
     }
     'capture' {
-      $id = [NasVision]::Capture((New-Object System.Drawing.Rectangle ([int]$a.x), ([int]$a.y), ([int]$a.width), ([int]$a.height)))
+      $wanted = New-Object System.Drawing.Rectangle ([int]$a.x), ([int]$a.y), ([int]$a.width), ([int]$a.height)
+      $id = [NasVision]::Capture($wanted)
+      $origin = [System.Drawing.Rectangle]::Intersect($wanted, [NasVision]::VirtualScreen())
+      # Windows of denied applications (credential stores and prompts) are painted black before the picture is kept or fitted.
+      $masked = 0
+      if ($a.maskApps) {
+        foreach ($w in @(Get-AppWindows @($a.maskApps | ForEach-Object { ([string]$_).ToLower() }))) {
+          if ($w.minimized) { continue }
+          $b = $w.bounds
+          $masked += [NasVision]::Blackout($id, $origin.X, $origin.Y, (New-Object System.Drawing.Rectangle $b[0], $b[1], $b[2], $b[3]))
+        }
+      }
       $s = [NasVision]::SizeOf($id)
-      return @{ id = $id; width = $s.Width; height = $s.Height }
+      return @{ id = $id; width = $s.Width; height = $s.Height; x = $origin.X; y = $origin.Y; masked = $masked }
     }
     'external' {
       $id = [NasVision]::AddExternal([Convert]::FromBase64String([string]$a.data))

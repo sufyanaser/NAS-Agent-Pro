@@ -1,0 +1,173 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import type { Config, DesktopTier, JobOrigin } from './types.js';
+import { recordAudit } from './store.js';
+
+/**
+ * The rules for desktop control in one place, used by every desktop tool and by the computer_task job:
+ *
+ * - Tiers per application and per connection: observe (list windows, pictures, read text) < interact (UI Automation actions and input
+ *   inside the application's windows) < manage (launch, close, focus, move, resize). A tier never implies the one above it. They are
+ *   enforced by narrowing the list of permitted applications handed to the existing per-process checks, so there is no second path.
+ * - Denied applications (password managers and the Windows credential prompts, plus computerUse.deniedApps) can never be permitted, and
+ *   their windows are blacked out of display and region pictures.
+ * - The emergency stop: a file in the state directory, so the CLI, the companion and the daemon all see the same switch without a
+ *   connection between them. While it exists every desktop call is refused and the desktop host is ended.
+ * - Approvals: a remote call to a sensitive operation records a pending request and answers approval_required at once (the relay gives a
+ *   call 25 seconds, so nothing waits); the owner decides on the PC; the same call repeated with the approval id runs once.
+ */
+
+export const TIERS: readonly DesktopTier[] = ['observe', 'interact', 'manage'];
+const rank = (tier: DesktopTier): number => TIERS.indexOf(tier);
+
+/** Never controllable, whatever the configuration says: credential stores and the Windows credential and elevation prompts. */
+export const BUILT_IN_DENIED = ['1password.exe', 'bitwarden.exe', 'keepass.exe', 'keepassxc.exe', 'dashlane.exe', 'lastpass.exe', 'enpass.exe',
+  'nordpass.exe', 'roboform.exe', 'credentialuibroker.exe', 'consent.exe', 'lockapp.exe', 'logonui.exe'];
+
+export type ApprovalAction = 'launch' | 'close' | 'window' | 'act';
+export const DEFAULT_APPROVE: readonly ApprovalAction[] = ['launch', 'close'];
+const APPROVAL_TTL_MS = 15 * 60_000;
+
+export interface StopState { stopped: boolean; at?: string; by?: string; reason?: string }
+export interface Approval { id: string; origin: string; action: string; detail: string; status: 'pending' | 'approved' | 'denied' | 'used' | 'expired'; createdAt: string; decidedAt?: string }
+
+/** Thrown when an operation needs the owner's approval; the tool turns it into an approval_required answer. */
+export class ApprovalRequired extends Error {
+  constructor(readonly approval: Approval) { super('approval_required'); }
+}
+
+export function deniedApps(config: Config): string[] {
+  return [...new Set([...BUILT_IN_DENIED, ...(config.computerUse?.deniedApps ?? [])].map((app) => app.toLowerCase()))];
+}
+
+export function stopFile(stateDir: string): string { return join(stateDir, 'desktop-stop.json'); }
+
+export function readStop(stateDir: string): StopState {
+  const file = stopFile(stateDir);
+  if (!existsSync(file)) return { stopped: false };
+  try { return { stopped: true, ...(JSON.parse(readFileSync(file, 'utf8')) as Omit<StopState, 'stopped'>) }; } catch { return { stopped: true }; }
+}
+
+/** Throws while the emergency stop is on. */
+export function assertNotStopped(stateDir: string): void {
+  const state = readStop(stateDir);
+  if (state.stopped) throw new Error(`Desktop control is stopped by the emergency stop${state.at ? ` (since ${state.at}${state.by ? `, by ${state.by}` : ''})` : ''}. Only the owner can resume it on the PC.`);
+}
+
+export function setStop(stateDir: string, by: string, reason = ''): StopState {
+  mkdirSync(stateDir, { recursive: true });
+  const state = { at: new Date().toISOString(), by, reason: reason.slice(0, 200) };
+  writeFileSync(stopFile(stateDir), JSON.stringify(state));
+  return { stopped: true, ...state };
+}
+
+export function clearStop(stateDir: string): void { rmSync(stopFile(stateDir), { force: true }); }
+
+/** The owner's stop and resume are audited like every other desktop operation. */
+export function recordStopAudit(db: DatabaseSync, what: 'stop' | 'resume', reason: string): void {
+  recordAudit(db, 'local', `desktop:${what}`, `owner on the PC (CLI)${reason ? `: ${reason}` : ''}`);
+}
+
+const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+export function ensureApprovalTable(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS desktop_approvals (
+    id TEXT PRIMARY KEY, origin TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, args_sha TEXT NOT NULL,
+    status TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT
+  )`);
+}
+
+const toApproval = (row: Record<string, unknown>): Approval => {
+  const status = String(row.status) as Approval['status'];
+  const expired = status !== 'used' && status !== 'denied' && Date.now() - Date.parse(String(row.created_at)) > APPROVAL_TTL_MS;
+  return { id: String(row.id), origin: String(row.origin), action: String(row.action), detail: String(row.detail), status: expired ? 'expired' : status,
+    createdAt: String(row.created_at), ...(row.decided_at ? { decidedAt: String(row.decided_at) } : {}) };
+};
+
+export function listApprovals(db: DatabaseSync, onlyPending = false): Approval[] {
+  ensureApprovalTable(db);
+  const rows = db.prepare('SELECT * FROM desktop_approvals ORDER BY created_at DESC LIMIT 50').all() as Record<string, unknown>[];
+  return rows.map(toApproval).filter((item) => !onlyPending || item.status === 'pending');
+}
+
+/** The owner's decision, from the PC only (CLI or companion). */
+export function decideApproval(db: DatabaseSync, id: string, approve: boolean): Approval {
+  ensureApprovalTable(db);
+  const row = db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!row) throw new Error('No such approval request');
+  const current = toApproval(row);
+  if (current.status !== 'pending') throw new Error(`The request is already ${current.status}`);
+  db.prepare('UPDATE desktop_approvals SET status = ?, decided_at = ? WHERE id = ?').run(approve ? 'approved' : 'denied', new Date().toISOString(), id);
+  recordAudit(db, 'local', 'desktop:approval', `${approve ? 'approved' : 'denied'} by the owner on the PC: ${id} (${current.action} ${current.detail})`);
+  return toApproval(db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(id) as Record<string, unknown>);
+}
+
+/** The tier an origin has on an application; undefined means not at all. */
+export function tierFor(config: Config, origin: JobOrigin, app: string): DesktopTier | undefined {
+  const settings = config.computerUse;
+  const name = app.toLowerCase();
+  if (!settings?.enabled || !settings.allowedApps.includes(name) || deniedApps(config).includes(name)) return undefined;
+  const local: DesktopTier = settings.apps?.[name] ?? (settings.manage ? 'manage' : 'interact');
+  if (origin === 'local') return local;
+  if (!config.remote?.interactive.computer) return undefined;
+  // A remote client gets only what remote.interactive.desktop grants per application (observe when it names none), never above the PC's tier.
+  const granted = config.remote.interactive.desktop?.[name] ?? 'observe';
+  return rank(granted) < rank(local) ? granted : local;
+}
+
+/** The permitted applications an origin may use at the given tier or above. */
+export function appsAt(config: Config, origin: JobOrigin, tier: DesktopTier): string[] {
+  return (config.computerUse?.allowedApps ?? []).filter((app) => { const has = tierFor(config, origin, app); return has !== undefined && rank(has) >= rank(tier); });
+}
+
+/** The tier a computer-use step needs: reading needs observe, anything that changes the window needs interact. */
+export function tierOfStep(action: string): DesktopTier {
+  return ['list_windows', 'tree', 'read_text', 'screenshot'].includes(action) ? 'observe' : 'interact';
+}
+
+export class DesktopGuard {
+  constructor(private readonly config: Config, private readonly db: DatabaseSync) { ensureApprovalTable(db); }
+
+  get stateDir(): string { return this.config.stateDir; }
+  stop(): StopState { return readStop(this.config.stateDir); }
+  assertRunning(): void { assertNotStopped(this.config.stateDir); }
+
+  tierFor(origin: JobOrigin, app: string): DesktopTier | undefined { return tierFor(this.config, origin, app); }
+  appsAt(origin: JobOrigin, tier: DesktopTier): string[] { return appsAt(this.config, origin, tier); }
+
+  /** Remote calls to the configured operations need the owner's approval; a matching approved request is used once. */
+  requireApproval(origin: JobOrigin, action: ApprovalAction, detail: string, args: unknown, approvalId?: string): string | undefined {
+    if (origin === 'local') return undefined;
+    const needed = this.config.computerUse?.approve ?? DEFAULT_APPROVE;
+    if (!needed.includes(action)) return undefined;
+    const argsSha = hash({ action, args });
+    if (approvalId) {
+      const row = this.db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(approvalId) as Record<string, unknown> | undefined;
+      if (!row) throw new Error('No such approval request');
+      const approval = toApproval(row);
+      if (row.origin !== origin || row.action !== action || row.args_sha !== argsSha) throw new Error('The approval was given for a different operation; ask again');
+      if (approval.status === 'pending') throw new ApprovalRequired(approval);
+      if (approval.status === 'used') throw new Error('The approval was already used; ask again');
+      if (approval.status !== 'approved') throw new Error(`The approval request is ${approval.status}`);
+      // Single use: the row moves to used inside the same statement that checks it is still approved.
+      const taken = this.db.prepare("UPDATE desktop_approvals SET status = 'used' WHERE id = ? AND status = 'approved'").run(approvalId);
+      if (Number(taken.changes) !== 1) throw new Error('The approval was already used');
+      return approvalId;
+    }
+    const approval: Approval = { id: randomUUID(), origin, action, detail: detail.slice(0, 200), status: 'pending', createdAt: new Date().toISOString() };
+    this.db.prepare('INSERT INTO desktop_approvals (id, origin, action, detail, args_sha, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(approval.id, origin, action, approval.detail, argsSha, 'pending', approval.createdAt);
+    throw new ApprovalRequired(approval);
+  }
+}
+
+/** The answer a tool gives for an operation that is waiting for the owner. */
+export function approvalAnswer(approval: Approval): { content: { type: 'text'; text: string }[]; isError: true } {
+  return { isError: true, content: [{ type: 'text', text: JSON.stringify({
+    error: 'approval_required', approvalId: approval.id, action: approval.action, detail: approval.detail, status: approval.status,
+    expiresInMinutes: Math.round(APPROVAL_TTL_MS / 60_000),
+    howTo: 'Tell the owner. They approve it on the PC (nas-agent desktop-approve <approvalId>). Then call the same tool again with the same arguments and this approvalId; it runs once.',
+  }) }] };
+}

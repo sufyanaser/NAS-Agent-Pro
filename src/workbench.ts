@@ -10,6 +10,7 @@ import { BridgeService } from './bridge.js';
 import { DesktopHost } from './desktop-host.js';
 import { Vision } from './vision.js';
 import { WindowManager } from './window-manager.js';
+import { readStop } from './desktop-guard.js';
 
 /**
  * Everything the interactive tools need for one kind of connection. The PC (local) gets every configured feature; a
@@ -51,8 +52,11 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const wantsBrowser = hub?.names().includes('playwright') === true;
   const wantsComputer = config.computerUse?.enabled === true && config.computerUse.allowedApps.length > 0;
   // One long-running desktop host serves both connections; it is started on first use, not here.
-  const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? new DesktopHost() : undefined;
-  const vision = host ? new VisionFacade(new Vision(host), host, db) : undefined;
+  const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? new DesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
+  const vision = host ? new VisionFacade(new Vision(host), host, db, config) : undefined;
+  // The emergency stop is a file, so the CLI and the companion can throw it; once it appears the desktop host is ended within a second.
+  const stopWatch = host ? setInterval(() => { if (host.telemetry().running && readStop(config.stateDir).stopped) host.stop(); }, 1_000) : undefined;
+  stopWatch?.unref();
   const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision) : undefined;
   const computer = wantsComputer ? new ComputerFacade(config, db, undefined, vision?.vision, host ? new WindowManager(host, config) : undefined) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
@@ -81,6 +85,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     close: async () => {
       // Commands still running at shutdown are stopped, then given a moment to record their end.
       localBench.sessions?.cancelAll(); remoteBench?.sessions?.cancelAll();
+      if (stopWatch) clearInterval(stopWatch);
       host?.stop(true);
       await Promise.all([localBench.sessions?.idle(), remoteBench?.sessions?.idle()]);
       db.close();

@@ -26,7 +26,7 @@ Status labels used below and in the reports: **VERIFIED** (observed working, evi
 7. **Application Integration**: no registry that prefers a native API or an MCP server over screen driving. *PENDING.*
 8. **MCP Hub Manager**: no health, latency or integration view. *PENDING.*
 9. **Task Orchestrator**: `computer_task` runs up to 30 declared steps, no expectations, no evidence bundle, no multi-application plans. *PENDING.*
-10. **Remote model**: desktop control cannot be given to a remote client in any graded way; no approvals, no emergency stop, no protection against capturing credentials on screen. *PENDING (phase 3, before any remote enablement).*
+10. **Remote model**: desktop control cannot be given to a remote client in any graded way; no approvals, no emergency stop, no protection against capturing credentials on screen. *Done in phase 3 (section 9); enabling it remotely stays the owner's decision.*
 11. **Invocation experience**: per-call process start, no session reuse, no reconnect, no latency telemetry. *Done in phase 1 for pictures (persistent host, replaced automatically, `desktop_status`); the input steps still start one PowerShell per call until phase 4.*
 
 ## 3. Permission model for remote desktop control (design)
@@ -141,3 +141,63 @@ Typecheck, lint, build and tests after each effective phase; no commit when they
 - Continuous monitoring of applications.
 - Applications other than Notepad. Each target application stays NOT VERIFIED until it is tested with the owner's approval.
 - Enabling `manage` in the owner's config, which is the owner's decision.
+
+## 9. Phase 3 result (2026-11-25)
+
+**What was built** (`src/desktop-guard.ts`, used by every desktop tool and by the `computer_task` job)
+
+- **Tiers per application and per connection.**
+  - The tiers are `observe` < `interact` < `manage`.
+  - On the PC an application has `computerUse.apps[app]`, or `interact` (`manage` with `computerUse.manage`), so today's rights are unchanged.
+  - A remote client gets `remote.interactive.desktop[app]`, **`observe` when it names none**, and never more than the PC.
+  - Tiers are enforced by narrowing the permitted-application list handed to the existing per-process checks, so there is no second path.
+- **Denied applications.**
+  - A built-in list of credential stores and Windows prompts, plus `computerUse.deniedApps`. These can never be in `allowedApps`; the config is refused.
+  - Their visible windows are painted black in every picture before it is kept.
+- **Emergency stop.**
+  - The switch is the file `desktop-stop.json` in the state directory.
+  - The `desktop_stop` tool (any connection) or `nas-agent desktop-stop [reason]` throws it.
+  - While it exists, every desktop tool and `vision_view` refuse, the running `computer_task` stops between steps, and the workbench ends the desktop host within a second.
+  - **Only the owner resumes**, with `nas-agent desktop-resume`; no MCP tool can.
+- **Approvals.**
+  - A remote call to an operation in `computerUse.approve` (default launch and close; window and act can be added) records a pending request and answers `approval_required` with an `approvalId` immediately.
+  - The owner approves or denies on the PC (`desktop-approvals`, `desktop-approve <id>`, `desktop-deny <id>`); no MCP tool can approve, because a local MCP client is also an AI.
+  - The same call repeated with the `approvalId` runs once. It must match the same connection, operation and arguments, within 15 minutes.
+- **Audit.** Every call, refusal, pending approval, decision, stop and resume is recorded. `desktop_status` shows the stop, the tiers of the connection and, on the PC, the pending approvals.
+- **No Administrator.** An elevated desktop host refuses to start unless `computerUse.allowElevated` is set. The daemon's task runs at `Limited`.
+- **Other changes.**
+  - Remote pictures of whole displays or regions are refused; windows only.
+  - The desktop lease message no longer promises a release on close.
+
+**Evidence**
+
+- Unit tests (`test/desktop-guard.test.ts`, 6):
+  - tier defaults and the remote cap;
+  - denied applications and tier validation in the config;
+  - observe allows reading but refuses acting, before the driver is reached;
+  - the approval lifecycle: pending, a mismatched use refused, approved, used once, denied, expired;
+  - remote display pictures refused;
+  - the emergency stop refuses six tools on both connections and the `computer_task` job, no resume tool exists, and calls work again after the owner resumes;
+  - an elevated host is refused unless allowed.
+- Live (`node scripts/verify-guard.mjs`, 16/16, real host, real CLI, real Notepad, temporary config):
+  - a denied application's window came out pure black in a region picture;
+  - a remote display picture was refused;
+  - a remote launch answered `approval_required` and started nothing;
+  - the CLI listed and approved it, the repeated call launched Notepad, and a second use was refused;
+  - a remote place ran at the granted tier;
+  - the PC was refused while the remote session held the desktop;
+  - the CLI stop ended the running host within 1.6 s and refused calls from both connections;
+  - after resume the window was untouched;
+  - a remote close needed and used its own approval;
+  - 15 audit records.
+- No regression:
+  - 67/67 tests;
+  - `verify-windows` 16/16 and `verify-vision` 12/12;
+  - after a daemon restart, `verify-remote` 25/25 and `verify-workflow --skip-bridge` 41/41, with remote still offering no desktop tool;
+  - `verify-interactive-local` 7/8, the same SendKeys `^a` failure as before (phase 4).
+
+**Not done**
+
+- Approvals in the companion UI; the CLI only for now.
+- Masking of owned or child windows of denied applications (only top-level windows are blacked out).
+- Remote desktop enablement in the owner's config, which is the owner's decision.

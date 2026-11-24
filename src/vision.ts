@@ -46,7 +46,7 @@ export function clipRegion(region: Rect, width: number, height: number): Rect {
 export interface Display { index: number; primary: boolean; name: string; scale: number; bounds: Rect; workArea: Rect }
 const toRect = (value: unknown): Rect => { const [x, y, width, height] = (Array.isArray(value) ? value : []).map(Number); return { x: x ?? 0, y: y ?? 0, width: width ?? 0, height: height ?? 0 }; };
 
-interface CaptureRecord { id: string; origin: JobOrigin; label: string; width: number; height: number; screen?: { x: number; y: number }; at: number }
+interface CaptureRecord { id: string; origin: JobOrigin; label: string; width: number; height: number; screen?: { x: number; y: number }; masked?: number; at: number }
 
 export interface FitAnswer { mime: string; data: string; width: number; height: number; scale: number; quality: number; chars: number; overBudget: boolean; region: number[] }
 
@@ -77,9 +77,12 @@ export class Vision {
   }
 
   /** Captures a rectangle of the virtual screen (all displays together, in physical pixels). */
-  async captureRect(origin: JobOrigin, rect: Rect, label: string): Promise<CaptureRecord> {
-    const answer = await this.host.request<{ id: string; width: number; height: number }>('capture', { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) });
-    const record: CaptureRecord = { id: answer.id, origin, label, width: answer.width, height: answer.height, screen: { x: Math.round(rect.x), y: Math.round(rect.y) }, at: Date.now() };
+  async captureRect(origin: JobOrigin, rect: Rect, label: string, maskApps: string[] = []): Promise<CaptureRecord> {
+    const answer = await this.host.request<{ id: string; width: number; height: number; x?: number; y?: number; masked?: number }>('capture',
+      { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), ...(maskApps.length ? { maskApps } : {}) });
+    // The host reports where the kept picture really starts (a request reaching past the screens is clipped).
+    const record: CaptureRecord = { id: answer.id, origin, label, width: answer.width, height: answer.height,
+      screen: { x: answer.x ?? Math.round(rect.x), y: answer.y ?? Math.round(rect.y) }, ...(answer.masked ? { masked: answer.masked } : {}), at: Date.now() };
     this.remember(record);
     return record;
   }
@@ -118,6 +121,7 @@ export class Vision {
       shown: { ...region, kind: options.tile ? `tile ${options.tile.col},${options.tile.row}` : options.region ? 'region' : 'whole capture' },
       picture: { width: fit.width, height: fit.height, scale: fit.scale, format: fit.mime, quality: fit.quality, base64Chars: fit.chars, ...(fit.overBudget ? { overBudget: true } : {}) },
       ...(record.screen ? { screenOrigin: record.screen } : {}),
+      ...(record.masked ? { masked: `${record.masked} window(s) of denied applications are blacked out` } : {}),
       tiles: { cols: grid.cols, rows: grid.rows, tileWidth: grid.tileWidth, tileHeight: grid.tileHeight },
       next: grid.cols * grid.rows > 1 || fit.scale < 1 ? 'For more detail call vision_view with this captureId and a tile {col,row} or a region {x,y,width,height} in capture pixels.' : undefined,
     };

@@ -2,6 +2,30 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude — Universal Desktop Control, phase 3: permission tiers, approvals, emergency stop, denied applications
+
+- **Tool/author:** Claude.
+- **Branch:** `feature/universal-desktop-control`. Nothing pushed; owner config unchanged.
+- **Added:**
+  - `src/desktop-guard.ts`.
+  - Config: `computerUse.apps`, `deniedApps`, `approve` and `allowElevated`; `remote.interactive.desktop`.
+  - Tool: `desktop_stop`.
+  - CLI: `desktop-stop`, `desktop-resume`, `desktop-status`, `desktop-approvals`, `desktop-approve`, `desktop-deny`.
+  - Host: `ping.elevated`, and capture masking of denied windows.
+  - Tests: `test/desktop-guard.test.ts` (6).
+  - Live check: `scripts/verify-guard.mjs`.
+- **Changed:**
+  - Every desktop entry point checks the stop and its tier.
+  - The `computer_task` job checks both.
+  - Remote display and region pictures are refused.
+  - The desktop lease message is corrected.
+- **Checks (actual):**
+  - Typecheck PASS, lint PASS (excluding the untracked `ui/`), tests 67/67.
+  - `verify-guard` 16/16, `verify-windows` 16/16, `verify-vision` 12/12.
+  - After a daemon restart: `verify-remote` 25/25, `verify-workflow --skip-bridge` 41/41.
+  - `verify-interactive-local` 7/8: the known SendKeys `^a` defect, for phase 4. Its test Notepad was closed.
+- **Next:** phases 4 (input), 5 (integration registry and hub health) and 6 (orchestrator) in parallel agents on separate worktrees, at the owner's request.
+
 ## 2026-11-25 — Claude — Universal Desktop Control, phase 2: application and window managers
 
 - **Tool/author:** Claude.

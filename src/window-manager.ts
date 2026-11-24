@@ -40,42 +40,42 @@ export class WindowManager {
   private get allowedApps(): string[] { return this.config.computerUse?.enabled ? this.config.computerUse.allowedApps : []; }
   private get launchPaths(): Record<string, string> { return this.config.computerUse?.launchPaths ?? {}; }
 
-  async apps(): Promise<{ apps: AppInfo[]; windows: WindowState[] }> {
-    const answer = await this.host.request<{ apps: unknown; windows: unknown }>('apps', { allowedApps: this.allowedApps, launchPaths: this.launchPaths });
+  async apps(allowed = this.allowedApps): Promise<{ apps: AppInfo[]; windows: WindowState[] }> {
+    const answer = await this.host.request<{ apps: unknown; windows: unknown }>('apps', { allowedApps: allowed, launchPaths: this.launchPaths });
     return {
       apps: list(answer.apps).map((item) => ({ app: String(item.app), launchPath: typeof item.launchPath === 'string' ? item.launchPath : null, running: Number(item.running ?? 0), windows: Number(item.windows ?? 0) })),
       windows: list(answer.windows).map(toWindowState),
     };
   }
 
-  async launch(app: string, waitMs = 8_000): Promise<{ app: string; path: string; pid: number; window: WindowState | null }> {
+  async launch(app: string, waitMs = 8_000, allowed = this.allowedApps): Promise<{ app: string; path: string; pid: number; window: WindowState | null }> {
     const name = app.toLowerCase();
-    if (!this.allowedApps.includes(name)) throw new Error('The application is not permitted');
-    const answer = await this.host.request<Record<string, unknown>>('launch', { app: name, allowedApps: this.allowedApps, launchPaths: this.launchPaths, waitMs }, waitMs + 15_000);
+    if (!allowed.includes(name)) throw new Error('The application is not permitted');
+    const answer = await this.host.request<Record<string, unknown>>('launch', { app: name, allowedApps: allowed, launchPaths: this.launchPaths, waitMs }, waitMs + 15_000);
     const window = answer.window && typeof answer.window === 'object' && !Array.isArray(answer.window) && 'handle' in answer.window ? toWindowState(answer.window as Record<string, unknown>) : null;
     return { app: String(answer.app), path: String(answer.path), pid: Number(answer.pid), window };
   }
 
-  async window(handle: number, op: WindowOp): Promise<WindowState> {
-    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: this.allowedApps, op }));
+  async window(handle: number, op: WindowOp, allowed = this.allowedApps): Promise<WindowState> {
+    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: allowed, op }));
   }
 
-  async place(handle: number, rect: Rect): Promise<WindowState> {
-    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: this.allowedApps, op: 'place', ...rect }));
+  async place(handle: number, rect: Rect, allowed = this.allowedApps): Promise<WindowState> {
+    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: allowed, op: 'place', ...rect }));
   }
 
   /** Moves a window to another display, keeping its size where the display allows. */
-  async toDisplay(handle: number, display: Display): Promise<WindowState> {
-    const current = (await this.apps()).windows.find((item) => item.handle === handle);
+  async toDisplay(handle: number, display: Display, allowed = this.allowedApps): Promise<WindowState> {
+    const current = (await this.apps(allowed)).windows.find((item) => item.handle === handle);
     if (!current) throw new Error('The window does not exist or does not belong to a permitted application');
-    return this.place(handle, rectOnDisplay(current.bounds, display));
+    return this.place(handle, rectOnDisplay(current.bounds, display), allowed);
   }
 
   /** Asks the application's windows (or one of them) to close, as the close button would; unsaved work makes the application ask, and the window stays. */
-  async closeApp(app: string, window?: number): Promise<{ app: string; asked: number; stillOpen: WindowState[] }> {
+  async closeApp(app: string, window?: number, allowed = this.allowedApps): Promise<{ app: string; asked: number; stillOpen: WindowState[] }> {
     const name = app.toLowerCase();
-    if (!this.allowedApps.includes(name)) throw new Error('The application is not permitted');
-    const answer = await this.host.request<Record<string, unknown>>('close_app', { app: name, allowedApps: this.allowedApps, ...(window !== undefined ? { window } : {}) }, 20_000);
+    if (!allowed.includes(name)) throw new Error('The application is not permitted');
+    const answer = await this.host.request<Record<string, unknown>>('close_app', { app: name, allowedApps: allowed, ...(window !== undefined ? { window } : {}) }, 20_000);
     return { app: String(answer.app), asked: Number(answer.asked ?? 0), stillOpen: list(answer.stillOpen).map(toWindowState) };
   }
 }

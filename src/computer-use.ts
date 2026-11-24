@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config, Job } from './types.js';
 import { ExecutionPolicy } from './policy.js';
+import { appsAt, assertNotStopped, tierOfStep } from './desktop-guard.js';
 
 export type ComputerAction =
   | { action: 'list_windows' }
@@ -58,13 +59,18 @@ export async function runComputerTask(job: Job, policy: ExecutionPolicy, config:
   if (job.origin === 'remote') throw new Error('Computer use is not available to remote clients');
   const settings = config.computerUse;
   if (!settings?.enabled || settings.allowedApps.length === 0) throw new Error('Computer use is not enabled or no application is permitted');
+  assertNotStopped(config.stateDir);
   const steps = parseComputerSteps(job.prompt);
   const screenshotPath = job.destination ? policy.write(job.destination) : undefined;
   if (job.destination && !/\.png$/i.test(job.destination)) throw new Error('Screenshot destination must be a .png file');
   const results: Record<string, unknown>[] = [];
   for (const step of steps) {
     signal.throwIfAborted();
-    const answer = await driver.run(step, settings.allowedApps, signal);
+    assertNotStopped(config.stateDir); // the stop also ends a task between steps
+    // Each step sees only the applications whose tier allows it (denied applications never).
+    const apps = appsAt(config, 'local', tierOfStep(step.action));
+    if (apps.length === 0) throw new Error(`No permitted application allows ${step.action} (its tier is too low)`);
+    const answer = await driver.run(step, apps, signal);
     if (step.action === 'screenshot' && typeof answer.pngBase64 === 'string') {
       const image = Buffer.from(answer.pngBase64, 'base64');
       delete answer.pngBase64;

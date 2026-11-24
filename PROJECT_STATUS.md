@@ -23,8 +23,11 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
   - **VERIFIED:** `verify-windows` 16/16 on a real Notepad through the MCP tools (launch, exact placement, maximise and restore, minimise and focus, every display, a picture, polite close, refusals, audit); 61/61 tests; no regression (vision 12/12, relay 25/25, workflow 41/41).
   - The launch, window and close tools need `computerUse.manage`, which is off in the owner's config; turning it on is the owner's decision.
   - Other applications: NOT VERIFIED.
+- **Phase 3 (permission model):**
+  - **Done:** see section 9: tiers, denied applications blacked out of pictures, emergency stop ( / , owner only), remote approvals with the CLI, audit, and no elevated host.
+  - **VERIFIED:**  16/16 live; 67/67 tests; no regression.
+  - Approvals in the companion UI: PENDING.
 - **Pending:**
-  - Phase 3: permission tiers, approvals, emergency stop and audit. This comes before any remote desktop enablement, which needs the owner's approval.
   - Phases 4–7: input, integration registry, orchestrator, and ChatGPT acceptance on test applications, then on target applications after approval. No target application is claimed as supported.
 - **Daemon:** restarted on 2026-11-25 to load this build (scheduled task, no reboot). `remote.interactive.computer` is still off.
 

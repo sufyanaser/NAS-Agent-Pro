@@ -11,6 +11,26 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
 import type { Config } from './types.js';
+import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
+import { openStore } from './store.js';
+
+/** The owner's desktop controls, on the PC only: the emergency stop and approvals. No connection can resume or approve. */
+function desktopCommand(command: string, rest: string[], config: Config): void {
+  const db = openStore(config.stateDir);
+  try {
+    switch (command) {
+      case 'desktop-stop': console.log(JSON.stringify(setStop(config.stateDir, 'owner (CLI)', rest.join(' ')))); recordStopAudit(db, 'stop', rest.join(' ')); break;
+      case 'desktop-resume': clearStop(config.stateDir); recordStopAudit(db, 'resume', ''); console.log(JSON.stringify(readStop(config.stateDir))); break;
+      case 'desktop-status': console.log(JSON.stringify({ stop: readStop(config.stateDir), pending: listApprovals(db, true) })); break;
+      case 'desktop-approvals': console.log(JSON.stringify(listApprovals(db))); break;
+      case 'desktop-approve': case 'desktop-deny':
+        if (!rest[0]) throw new Error(`${command} needs the approval id`);
+        console.log(JSON.stringify(decideApproval(db, rest[0], command === 'desktop-approve')));
+        break;
+      default: throw new Error('Desktop commands: desktop-stop [reason], desktop-resume, desktop-status, desktop-approvals, desktop-approve <id>, desktop-deny <id>');
+    }
+  } finally { db.close(); }
+}
 
 async function remoteCommand(command: string, rest: string[], config: Config): Promise<void> {
   if (command === 'remote-init') {
@@ -54,6 +74,7 @@ async function main(): Promise<void> {
   if (command === 'daemon') { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`) }).run(); return; }
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
+  if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
   if (command === 'engines') {
     const { detectEngines } = await import('./agent-adapters.js');
     console.log(JSON.stringify(detectEngines(config), null, 2));
@@ -100,7 +121,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-status, remote-approve, remote-revoke, models, engines, bridge-login');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-status, remote-approve, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }
