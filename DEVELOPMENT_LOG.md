@@ -2,6 +2,16 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 — MCP control plane and local hub foundation
+
+- Tool/author: Codex.
+- Branch: `develop`.
+- Changed area: MCP v2 stdio server, scoped job tools, configurable MCP client hub, CLI commands, tests, and README.
+- Reason: continue beyond the verified Phase 01 foundation without exposing raw machine control to chat clients.
+- Checks: typecheck PASS; lint PASS; build PASS; six tests PASS, including a real stdio client/server call. One initial test found premature SQLite closure; fixed and rerun PASS.
+- Commit: this local change set when checks pass; no push.
+- Remaining: OAuth, remote HTTP serving, persistent hub connections, MCP server manager, AI worker, and later integrations.
+
 ## 2026-11-24 — Shared Codex/Claude handoff
 
 - Tool/author: Codex.

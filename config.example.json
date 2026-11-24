@@ -2,5 +2,6 @@
   "stateDir": "C:\\NAS-Agent-State",
   "readRoots": ["C:\\NAS-Agent-Input"],
   "writeRoots": ["C:\\NAS-Agent-Output"],
-  "pollMs": 250
+  "pollMs": 250,
+  "mcpServers": []
 }

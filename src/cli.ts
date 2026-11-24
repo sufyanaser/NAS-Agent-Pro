@@ -3,6 +3,8 @@ import { loadConfig } from './config.js';
 import { Daemon } from './daemon.js';
 import { Ledger } from './ledger.js';
 import type { JobInput } from './types.js';
+import { runNasMcpServer } from './mcp-server.js';
+import { McpHub } from './mcp-hub.js';
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -16,6 +18,19 @@ async function main(): Promise<void> {
   args.splice(configIndex, 2);
   const [command, ...rest] = args;
   if (command === 'daemon') { await new Daemon(config).run(); return; }
+  if (command === 'mcp-server') { await runNasMcpServer(config); return; }
+  if (command === 'mcp-servers') { console.log(JSON.stringify(config.mcpServers.map((server) => server.name))); return; }
+  if (command === 'mcp-tools' || command === 'mcp-call') {
+    const hub = new McpHub(config.mcpServers);
+    if (!rest[0]) throw new Error('MCP server name required');
+    if (command === 'mcp-tools') console.log(JSON.stringify(await hub.listTools(rest[0])));
+    else {
+      if (!rest[1]) throw new Error('MCP tool name required');
+      const callArgs = rest[2] ? JSON.parse(rest[2]) as Record<string, unknown> : {};
+      console.log(JSON.stringify(await hub.callTool(rest[0], rest[1], callArgs)));
+    }
+    return;
+  }
   const ledger = new Ledger(config.stateDir);
   try {
     switch (command) {
@@ -31,7 +46,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call');
     }
   } finally { ledger.close(); }
 }

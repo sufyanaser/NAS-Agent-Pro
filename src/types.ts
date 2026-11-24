@@ -24,4 +24,19 @@ export interface Config {
   readRoots: string[];
   writeRoots: string[];
   pollMs: number;
+  mcpServers: McpServerConfig[];
 }
+
+export type McpServerConfig = {
+  name: string;
+  transport: 'stdio';
+  command: string;
+  args: string[];
+  allowedTools: string[];
+  envAllowlist: string[];
+} | {
+  name: string;
+  transport: 'http';
+  url: string;
+  allowedTools: string[];
+};

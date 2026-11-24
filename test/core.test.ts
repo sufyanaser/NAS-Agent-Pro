@@ -16,7 +16,7 @@ function fixture(): { root: string; config: Config; cleanup: () => void } {
   mkdirSync(input); mkdirSync(output);
   return {
     root,
-    config: { stateDir: state, readRoots: [input], writeRoots: [output], pollMs: 50 },
+    config: { stateDir: state, readRoots: [input], writeRoots: [output], pollMs: 50, mcpServers: [] },
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
 }

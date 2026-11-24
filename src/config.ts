@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import type { Config } from './types.js';
+import type { Config, McpServerConfig } from './types.js';
 
 export function loadConfig(path: string): Config {
   const configPath = resolve(path);
@@ -29,5 +29,35 @@ export function loadConfig(path: string): Config {
     throw new Error('State directory cannot be inside a write root');
   }
   if (dirname(configPath) === stateDir) throw new Error('Configuration cannot be in state directory');
-  return { stateDir, readRoots, writeRoots, pollMs };
+  const rawServers = value.mcpServers ?? [];
+  if (!Array.isArray(rawServers)) throw new Error('mcpServers must be an array');
+  const mcpServers: McpServerConfig[] = rawServers.map((entry: unknown) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid MCP server');
+    const item = entry as Record<string, unknown>;
+    if (typeof item.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(item.name)) throw new Error('Invalid MCP server name');
+    if (!Array.isArray(item.allowedTools) || !item.allowedTools.every((tool) => typeof tool === 'string' && tool.length > 0)) {
+      throw new Error('MCP allowedTools must be an array of names');
+    }
+    if (item.transport === 'stdio') {
+      if (typeof item.command !== 'string' || !isAbsolute(item.command)) throw new Error('MCP command must be absolute');
+      if (!Array.isArray(item.args) || !item.args.every((arg) => typeof arg === 'string')) throw new Error('Invalid MCP args');
+      const envAllowlist = item.envAllowlist ?? [];
+      if (!Array.isArray(envAllowlist) || !envAllowlist.every((name) => typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) {
+        throw new Error('Invalid MCP environment allowlist');
+      }
+      return { name: item.name, transport: 'stdio', command: resolve(item.command), args: item.args, allowedTools: item.allowedTools, envAllowlist };
+    }
+    if (item.transport === 'http') {
+      if (typeof item.url !== 'string') throw new Error('Invalid MCP URL');
+      const url = new URL(item.url);
+      if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
+        throw new Error('MCP HTTP must use HTTPS or loopback');
+      }
+      if (url.username || url.password) throw new Error('Credentials in MCP URL are forbidden');
+      return { name: item.name, transport: 'http', url: url.href, allowedTools: item.allowedTools };
+    }
+    throw new Error('Unsupported MCP transport');
+  });
+  if (new Set(mcpServers.map((server) => server.name)).size !== mcpServers.length) throw new Error('Duplicate MCP server name');
+  return { stateDir, readRoots, writeRoots, pollMs, mcpServers };
 }
