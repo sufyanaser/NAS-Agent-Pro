@@ -43,7 +43,7 @@ HTTP entries use `"transport": "http"` and an `"url"` with HTTPS, or HTTP on loo
 
 Set `agentExecutables.codex` and `agentExecutables.claude` to absolute paths of the installed programs. Submit `{"kind":"agent_task","source":"C:\\absolute\\workspace","engine":"codex","prompt":"..."}` or use `"claude"`. The current adapters are **read only**: Codex uses its read-only sandbox and Claude runs in restricted mode with read tools. They can analyze workspaces and return reports; they do not perform development edits yet. Agent output is bounded and stored in the SQLite ledger. Keep secrets out of task prompts and results.
 
-On Windows, build first, then run `scripts/install-windows-task.ps1 -ConfigPath C:\absolute\config.json -StartNow` to register `NASAgentPro-Daemon` for the current user's sign-in with limited privileges. The task restarts after failures. Inspect it with `Get-ScheduledTask -TaskName NASAgentPro-Daemon` and `Get-ScheduledTaskInfo -TaskName NASAgentPro-Daemon`.
+On Windows, build first, then run `scripts/install-windows-task.ps1 -ConfigPath C:\absolute\config.json -StartNow` to register `NASAgentPro-Daemon` for the current user's sign-in with limited privileges. It starts at sign-in only (the daemon needs the signed-in user's profile, so nothing runs before sign-in) and has a watchdog trigger that starts it again within 5 minutes if the process was killed or crashed (measured 2026-11-25: 48 s after a hard kill; Task Scheduler's own "restart on failure" does not fire for a killed process). A running daemon is left alone. To stop it for good use `Disable-ScheduledTask`, not `Stop-ScheduledTask`. Inspect it with `Get-ScheduledTask -TaskName NASAgentPro-Daemon` and `Get-ScheduledTaskInfo -TaskName NASAgentPro-Daemon`.
 
 Optional `mcpHttpPort` starts an MCP endpoint on `127.0.0.1:<port>/mcp` with the daemon. The first start creates a random bearer token in `stateDir/mcp-local.token`; the token is never printed by the CLI. The endpoint rejects requests without the token and rejects unexpected Host and Origin headers. This is a **local** endpoint; it is not an OAuth server or a ChatGPT connection. Do not expose or tunnel it directly to the internet.
 
@@ -78,7 +78,7 @@ Connecting a client: add the MCP server URL `https://<worker>/mcp` with OAuth. T
 
 What a remote client can do: the task tools above, limited to `remote.allowedKinds`, to `remote.readRoots` / `remote.writeRoots`, and to tasks submitted remotely. Tasks submitted on the PC, the local roots, the state directory, and any shell are out of reach. Remote agent tasks are read-only and need the workspace inside `remote.readRoots`. When the daemon is down the endpoint answers 503.
 
-`node scripts/verify-remote.mjs <config.json> [--restart-task]` checks the live endpoint: authentication, OAuth flow, task lifecycle, isolation, browser guard, revocation and, with the flag, recovery after killing the scheduled task.
+`node scripts/verify-remote.mjs <config.json> [--restart-task]` checks the live endpoint: authentication, OAuth flow, task lifecycle, isolation, browser guard, revocation and, with the flag, recovery after stopping the scheduled task (it then starts the task by hand; the unattended restart is the watchdog above).
 
 ## Commands (policy-bound terminal)
 
