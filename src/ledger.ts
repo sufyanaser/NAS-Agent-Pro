@@ -1,0 +1,135 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import type { Job, JobInput, JobStatus } from './types.js';
+
+function now(): string { return new Date().toISOString(); }
+
+export class Ledger {
+  private readonly db: DatabaseSync;
+
+  constructor(stateDir: string) {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(join(stateDir, 'ledger.db'));
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, source TEXT NOT NULL,
+        destination TEXT, expected_sha256 TEXT, status TEXT NOT NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, result TEXT,
+        error TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+        job_id TEXT, event TEXT NOT NULL, detail TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT OR IGNORE INTO settings (key, value) VALUES ('halted', '0');
+    `);
+  }
+
+  close(): void { this.db.close(); }
+
+  private audit(jobId: string | null, event: string, detail: string): void {
+    this.db.prepare('INSERT INTO audit (at, job_id, event, detail) VALUES (?, ?, ?, ?)')
+      .run(now(), jobId, event, detail);
+  }
+
+  submit(input: JobInput): string {
+    if (!input || typeof input !== 'object') throw new Error('Invalid job');
+    if (!['verify_file', 'copy_file'].includes(input.kind)) throw new Error('Unsupported job kind');
+    if (typeof input.source !== 'string' || input.source.length === 0) throw new Error('Source is required');
+    if (input.kind === 'copy_file' && !input.destination) throw new Error('Copy requires destination');
+    if (input.destination !== undefined && typeof input.destination !== 'string') throw new Error('Invalid destination');
+    if (input.expectedSha256 !== undefined && typeof input.expectedSha256 !== 'string') throw new Error('Invalid SHA-256');
+    if (input.expectedSha256 && !/^[a-fA-F0-9]{64}$/.test(input.expectedSha256)) throw new Error('Invalid SHA-256');
+    const id = randomUUID();
+    const at = now();
+    this.db.prepare(`INSERT INTO jobs
+      (id, kind, source, destination, expected_sha256, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`).run(
+      id, input.kind, input.source, input.destination ?? null, input.expectedSha256?.toLowerCase() ?? null, at, at,
+    );
+    this.audit(id, 'submitted', input.kind);
+    return id;
+  }
+
+  get(id: string): Job | null {
+    const row = this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row ? this.map(row) : null;
+  }
+
+  list(): Job[] {
+    const rows = this.db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100').all() as Record<string, unknown>[];
+    return rows.map((row) => this.map(row));
+  }
+
+  private map(row: Record<string, unknown>): Job {
+    return {
+      id: row.id as string, kind: row.kind as Job['kind'], source: row.source as string,
+      destination: row.destination as string | undefined, expectedSha256: row.expected_sha256 as string | undefined,
+      status: row.status as JobStatus, createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+      result: row.result as string | null, error: row.error as string | null,
+      cancelRequested: Boolean(row.cancel_requested), attempts: row.attempts as number,
+    };
+  }
+
+  recover(): void {
+    const rows = this.db.prepare("SELECT id FROM jobs WHERE status = 'running'").all() as { id: string }[];
+    for (const row of rows) {
+      const cancelled = this.get(row.id)?.cancelRequested;
+      this.db.prepare('UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?')
+        .run(cancelled ? 'cancelled' : 'queued', now(), row.id);
+      this.audit(row.id, 'recovered', cancelled ? 'Interrupted cancellation completed' : 'Interrupted job returned to queue');
+    }
+  }
+
+  claim(): Job | null {
+    if (this.halted()) return null;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare("SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1")
+        .get() as { id: string } | undefined;
+      if (!row) { this.db.exec('COMMIT'); return null; }
+      this.db.prepare("UPDATE jobs SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?")
+        .run(now(), row.id);
+      this.audit(row.id, 'started', '');
+      this.db.exec('COMMIT');
+      return this.get(row.id);
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  finish(id: string, status: Extract<JobStatus, 'succeeded' | 'failed' | 'cancelled'>, result: string | null, error: string | null): void {
+    const current = this.get(id);
+    if (!current || current.status !== 'running') throw new Error('Job is not running');
+    this.db.prepare('UPDATE jobs SET status = ?, result = ?, error = ?, updated_at = ? WHERE id = ?')
+      .run(status, result, error, now(), id);
+    this.audit(id, status, error ?? result ?? '');
+  }
+
+  cancel(id: string): boolean {
+    const job = this.get(id);
+    if (!job || !['queued', 'running'].includes(job.status)) return false;
+    this.db.prepare(`UPDATE jobs SET cancel_requested = 1,
+      status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END, updated_at = ? WHERE id = ?`)
+      .run(now(), id);
+    this.audit(id, 'cancel_requested', '');
+    return true;
+  }
+
+  halted(): boolean {
+    return (this.db.prepare("SELECT value FROM settings WHERE key = 'halted'").get() as { value: string }).value === '1';
+  }
+
+  setHalted(halted: boolean): void {
+    this.db.prepare("UPDATE settings SET value = ? WHERE key = 'halted'").run(halted ? '1' : '0');
+    this.audit(null, halted ? 'halted' : 'resumed', '');
+  }
+
+  events(id?: string): Record<string, unknown>[] {
+    return (id ? this.db.prepare('SELECT * FROM audit WHERE job_id = ? ORDER BY id').all(id)
+      : this.db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 100').all()) as Record<string, unknown>[];
+  }
+}
