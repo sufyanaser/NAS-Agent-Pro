@@ -1,5 +1,6 @@
 import OAuthProvider, { type AuthRequest, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { DurableObject } from 'cloudflare:workers';
+import { DurableKv, OAuthStore, type StoreRequest, type StoreResponse } from './oauth-store';
 
 /** Must match the deployed origin; OAuth metadata is derived from it. */
 const PUBLIC_ORIGIN = 'https://nas-agent-relay.sufianaser.workers.dev';
@@ -50,6 +51,10 @@ async function isDevice(request: Request, env: Env): Promise<boolean> {
 }
 
 const tunnel = (env: Env): DurableObjectStub<DeviceTunnel> => env.TUNNEL.get(env.TUNNEL.idFromName(OWNER));
+
+/** The OAuth library's storage. KV is eventually consistent and allows one write per second per key; the Durable Object is neither. */
+const durableKv = (env: Env): DurableKv => new DurableKv(async (request: StoreRequest) =>
+  (await tunnel(env).fetch('https://tunnel/kv', { method: 'POST', body: JSON.stringify(request) })).json<StoreResponse>());
 
 /** Pending approvals live in the Durable Object: an approval must be visible to the very next request, which KV does not promise. */
 async function pendingCall<T>(env: Env, body: Record<string, unknown>): Promise<T> {
@@ -214,9 +219,19 @@ interface RpcResult { type: 'rpc_result'; id: string; status: number; contentTyp
 /** Holds the daemon's single outbound WebSocket and pairs each forwarded request with its answer. */
 export class DeviceTunnel extends DurableObject<Env> {
   private readonly waiting = new Map<string, (result: RpcResult) => void>();
+  private readonly oauthStore: OAuthStore;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.oauthStore = new OAuthStore(ctx.storage.sql);
+  }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/kv' && request.method === 'POST') {
+      const { status, body } = this.oauthStore.handle(await request.json<StoreRequest>());
+      return json(body, status);
+    }
     if (url.pathname === '/device') {
       const pair = new WebSocketPair();
       for (const old of this.ctx.getWebSockets()) old.close(4000, 'replaced by a newer connection');
@@ -289,7 +304,7 @@ export class DeviceTunnel extends DurableObject<Env> {
   webSocketClose(socket: WebSocket): void { try { socket.close(1000, 'closed'); } catch { /* already closed */ } }
 }
 
-export default new OAuthProvider({
+const provider = new OAuthProvider({
   apiRoute: '/mcp',
   apiHandler: ApiHandler as never,
   defaultHandler: DefaultHandler as never,
@@ -299,3 +314,8 @@ export default new OAuthProvider({
   scopesSupported: ['mcp:use'],
   resourceMetadata: { resource: `${PUBLIC_ORIGIN}/mcp`, authorization_servers: [PUBLIC_ORIGIN] },
 });
+
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext): Promise<Response> =>
+    provider.fetch(request, { ...env, OAUTH_KV: durableKv(env) as unknown as KVNamespace }, ctx),
+};

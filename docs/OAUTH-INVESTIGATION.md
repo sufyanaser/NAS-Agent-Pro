@@ -150,3 +150,42 @@ Expected effects: existing OAuth records in KV stop being visible, so every conn
 ### State after this pass
 
 Live grants: 0 (`remote-status`). Nothing deployed, `relay/src` unchanged. The earlier 1-in-7 failure is still unexplained; no OAuth failure has occurred in the 34 probe runs, the readiness check or the workflow runs since. A real ChatGPT connection remains the only test of the cross-location suspicion.
+
+## 10. Deployment (2026-11-24, late evening, on the owner's instruction)
+
+The reviewed storage fix is **deployed** and verified live.
+
+### Checkpoint and rollback
+
+- Git: annotated tag `rollback/pre-oauth-do-store` on `1488b71` (the repository state that matched the live Worker; `relay/src` had not changed since the previous deployment). Work was done on branch `deploy/oauth-do-store`.
+- Cloudflare: the version serving all traffic before the change was `c8a167a6-6edf-4bcc-965a-0831ee7240e3`; the deployment created `448f39d3-e233-4df3-9e7e-5fcef7adb568`. Deployments are listed with `npx wrangler deployments list --name nas-agent-relay` (run in `relay`).
+- Private config backed up as `data/config.pre-oauth-deploy.json` (and found byte-identical to the live config afterwards). KV held 83 dead test client registrations and no grants or tokens, so nothing needed saving.
+- **Rollback:** from `relay`, `npx wrangler rollback c8a167a6-6edf-4bcc-965a-0831ee7240e3 --name nas-agent-relay`; or `git switch` to the tag, `npx wrangler deploy`. Effect: OAuth records written to the Durable Object are not visible to the old code, so any connected client must connect again once; the Worker's secrets and bindings are unchanged either way. The rollback was documented and its target confirmed in the deployment list; it was not executed.
+
+### What was deployed
+
+`relay/src/oauth-store.ts` (new, identical to `proposed/oauth-store.ts`) and the four edits of `index.patch` in `relay/src/index.ts`. Git rejected the patch at first because the working copy has CRLF line endings; `git apply --ignore-whitespace` applied it, and the result was compared with the source that passed the runtime test: identical apart from the local origin constant. Typecheck, the offline adapter test and a dry-run bundle (282.6 KiB, same bindings) passed before uploading. `DEVICE_TOKEN_SHA256` was confirmed present as a secret. No `wrangler.jsonc` change.
+
+### Results after deployment (live relay)
+
+| Check | Result |
+|---|---|
+| Daemon tunnel after the Durable Object restart | reconnected on its own within 5 seconds |
+| ChatGPT readiness (`verify-chatgpt-readiness.mjs`) | 29 of 29 PASS |
+| Remote regression (`verify-remote.mjs`) | 25 of 25 PASS |
+| Complete workflow (`verify-workflow.mjs`) | 55 of 55 PASS; own-grant revocation effective in 0 s |
+| Local hub and path guard (`verify-local.mjs`) | 22 PASS, 1 FAIL (optional `bonsai-local` not running; unchanged) |
+| Desktop tools (`verify-interactive-local.mjs`) | 8 of 8 PASS |
+| Token issued, then used after 1.4 idle minutes, refreshed, revoked | access 200; refresh 200; after revoke 401 |
+| Second token, idle for **10.5 minutes** (the Durable Object had gone to sleep), then used, refreshed, revoked | access 200; refresh 200; after revoke 401 |
+| **Exact grant count right after creating 4 grants** | 4 (the old Worker listed 0 of 2 and 19 of 20) |
+| **Global revoke** | removed exactly 4, `remote-status` 0 at once, all 3 earlier tokens 401 at once (the old Worker left 5 of 21 records after the first revoke) |
+| KV namespace after dozens of registrations and flows | still 84 keys, all dead `client:` entries: the library no longer writes OAuth records to KV |
+| Tools, hints, schemas, scope, roots, enabled commands, both OAuth metadata documents before vs after | identical |
+| Private config before vs after | byte-identical |
+
+The repository checks pass with the change: typecheck, lint, build, 50 of 50 tests, relay typecheck, offline adapter test.
+
+### What this does and does not show
+
+It shows that the Worker behaves exactly as before for every client-visible flow, that OAuth records now live in the Durable Object and persist, and that listing and revocation are exact immediately, which is where the old design visibly lagged. It does not show a change in the earlier 1-in-7 failure (it never recurred, so there is nothing to compare), nor behaviour from another region or from ChatGPT's own backend.
