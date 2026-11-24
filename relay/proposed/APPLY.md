@@ -1,6 +1,8 @@
-# Applying the Durable Object OAuth store (proposal, not deployed)
+# Durable Object OAuth store: applied and deployed 2026-11-24
 
-Nothing here is part of the live Worker. `relay/tsconfig.json` includes only `src/**`, so these files are neither type-checked nor bundled.
+Status: **applied to elay/src and deployed** (Worker version 448f39d3-e233-4df3-9e7e-5fcef7adb568; previous c8a167a6-6edf-4bcc-965a-0831ee7240e3). Results and rollback: docs/OAUTH-INVESTIGATION.md section 10. Note: if git apply rejects the patch on a CRLF working copy, use git apply --ignore-whitespace. The text below is the original proposal, kept for the record.
+
+Before the deployment nothing here was part of the live Worker: `relay/tsconfig.json` includes only `src/**`. The files in this folder are the proposal and its tests, kept as they are.
 
 Files:
 - `oauth-store.ts` - `OAuthStore` (runs in the existing `DeviceTunnel` Durable Object over its SQLite storage) and `DurableKv` (handed to the library as `env.OAUTH_KV`).

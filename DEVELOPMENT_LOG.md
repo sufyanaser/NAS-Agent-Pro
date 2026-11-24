@@ -2,6 +2,19 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 (night) — Claude — OAuth storage fix deployed to the live Worker and verified
+
+- Tool/author: Claude. Branch: `deploy/oauth-do-store` from `develop` at `1488b71`, then merged into `develop` locally. Nothing pushed.
+- Instruction (owner): deploy the reviewed OAuth storage fix; checkpoint first; verify authorization, token persistence, revocation and MCP after; full live regression and readiness; confirm tools and permissions unchanged; update the shared files; no push; no features, engines or dependencies.
+- Checkpoint: annotated tag `rollback/pre-oauth-do-store` at `1488b71`; live version before the change `c8a167a6-6edf-4bcc-965a-0831ee7240e3` (rollback: `wrangler rollback`); private config backed up as `data/config.pre-oauth-deploy.json`; a "before" snapshot of the live tool list, annotations, schemas, scope and OAuth metadata.
+- Change: `relay/src/oauth-store.ts` added and the four edits applied to `relay/src/index.ts`. `git apply` first rejected the patch because of CRLF line endings in the working copy; `--ignore-whitespace` applied it, and the result matched the source that passed the local runtime test. Typecheck, offline adapter test and dry-run bundle passed. `wrangler deploy` produced version `448f39d3-e233-4df3-9e7e-5fcef7adb568`. No dependency, config or secret change.
+- Verified live (PASS/FAIL): tunnel reconnected on its own in 5 s PASS; ChatGPT readiness 29 of 29 PASS; remote regression 25 of 25 PASS; complete workflow 55 of 55 PASS; desktop tools 8 of 8 PASS; local hub and path guard 22 PASS and 1 FAIL (optional `bonsai-local` not running, unchanged); exact grant count of 4 right after creating 4 PASS; global revoke removed exactly 4, 0 listed at once, all earlier tokens 401 at once PASS; token usable, refreshable and revocable after 1.4 idle minutes PASS and again after 10.5 idle minutes PASS; KV namespace unchanged at 84 dead `client:` keys through dozens of new registrations PASS (records no longer go to KV); tool names, annotations, schemas, scope, roots, enabled commands and OAuth metadata identical before and after PASS; private config byte-identical PASS. Repository: typecheck, lint, build, relay typecheck PASS, 50 of 50 tests PASS.
+- Found: the first attempt to compare KV key counts was flawed (the baseline was taken before the "before" snapshot, which itself registered a client); redone with counts after many flows.
+- Not shown: any effect on the earlier 1-in-7 failure (it never recurred); behaviour from another region or from ChatGPT's backend; a real ChatGPT connection. The rollback was documented and its target confirmed, not executed.
+- Outside the repository: Worker version `448f39d3…` live; a scratch helper and snapshots in the session scratch folder; roughly ten OAuth grants created and revoked by the checks; the live relay holds 0 grants.
+- Remaining blockers (owner): add the connector in ChatGPT (setup card in `docs/CHATGPT-CONNECTOR.md`), the web-channel sign-in if wanted, the reboot check.
+- Commit: this change set on `deploy/oauth-do-store`, then merged into `develop`; local only.
+
 ## 2026-11-24 (late evening) — Claude — OAuth grants cleared, OAuth fix reviewed and runtime-tested, ChatGPT connector readiness, navigation and hand-off verified, merge into develop
 
 - Tool/author: Claude.

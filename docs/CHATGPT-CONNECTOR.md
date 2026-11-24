@@ -1,6 +1,25 @@
 # Connecting ChatGPT to NAS Agent Pro
 
-Updated: 2026-11-24 (Asia/Baghdad). Everything that can be checked without a ChatGPT account has been checked against the live relay (`node scripts/verify-chatgpt-readiness.mjs data\config.json`, 29 of 29). What remains needs you: adding the connector in ChatGPT and approving it on the PC.
+Updated: 2026-11-24 (Asia/Baghdad), after the OAuth storage fix was deployed (Worker version `448f39d3-e233-4df3-9e7e-5fcef7adb568`). Everything that can be checked without a ChatGPT account has been checked against the live relay on that version (`node scripts/verify-chatgpt-readiness.mjs data\config.json`, 29 of 29; the full workflow 55 of 55). What remains needs you: adding the connector in ChatGPT and approving it on the PC.
+
+## Setup card
+
+| Field in ChatGPT | Value |
+|---|---|
+| Name | NAS Agent Pro |
+| MCP server URL | `https://nas-agent-relay.sufianaser.workers.dev/mcp` |
+| Authentication | OAuth (ChatGPT registers itself; no client id or secret to enter) |
+| Scopes | leave the default (the server advertises `mcp:use`) |
+| Approval | on the PC, in `G:\PROJECTS\NAS Agent Pro`: `npm run cli -- remote-approve <CODE> --config data\config.json` |
+
+Before you start, on the PC (both should look like this; the daemon is a scheduled task that starts at sign-in):
+
+```powershell
+npm run cli -- remote-status --config data\config.json
+# expect: {"deviceConnected":true,"grants":0,...}
+```
+
+`grants: 0` means no authorization from my own verification runs is left, so the first grant you see afterwards is ChatGPT's. If `deviceConnected` is false, start the task: `Start-ScheduledTask -TaskName NASAgentPro-Daemon`.
 
 ## What ChatGPT requires, and where this relay stands
 
@@ -27,7 +46,7 @@ OpenAI's help article says custom MCP servers have full MCP support on ChatGPT B
 
 ## Steps (owner)
 
-1. **Optional but cheapest now: deploy the OAuth storage change.** See `relay/proposed/APPLY.md`. Nothing real is connected yet, so the one-time re-connect it causes costs nothing. Skip it if you prefer to observe the current behaviour first.
+1. **Done: the OAuth storage fix is deployed** (`docs/OAUTH-INVESTIGATION.md` section 10; rollback target `c8a167a6-6edf-4bcc-965a-0831ee7240e3`). Nothing to do.
 2. In ChatGPT on the web, add a custom MCP server (Settings, then Connectors or Plugins, depending on the current layout). URL: `https://nas-agent-relay.sufianaser.workers.dev/mcp`. Authentication: OAuth. Name: NAS Agent Pro.
 3. ChatGPT registers itself, opens the relay's authorization page, which shows a code like `ABCD-EFGH`. The page waits; nothing completes until you approve on the PC.
 4. On the PC, in `G:\PROJECTS\NAS Agent Pro`:
@@ -67,6 +86,8 @@ If something is refused, the error text says why; that text is the intended beha
 | Tools missing | The plan may limit connectors (see the caveat), or a switch in `remote.interactive` is off. `get_capabilities` shows what is on. |
 
 ## Revoking
+
+Revocation is now exact and immediate: the grant count is right straight after a connection, and a revoke removes exactly the grants that exist and refuses their tokens at once (measured live on the new Worker).
 
 - Everything at once: `npm run cli -- remote-revoke --config data\config.json` (kills the ChatGPT grant too).
 - Without deleting the connector in ChatGPT, set `remote.interactive` switches to false and restart the daemon; the tools disappear at the next `tools/list`.
