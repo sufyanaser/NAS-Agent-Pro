@@ -2,6 +2,19 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 (end of night) — Claude — CSP fix deployed, ChatGPT connected, newer MCP protocol handled, first real tool call
+
+- Tool/author: Claude. Branch: `develop`. Nothing pushed. One Worker deployment, on the owner's explicit "انشر".
+- Request (owner): add the connector from the browser; then deploy the fix.
+- Deployed: Worker `7e1697f5-0403-4157-b4d4-ceb4e275cd25` = working tree = committed code + the CSP hunks (`form-action 'self' <redirect origin>`) + another tool's uncommitted logging change in the authorization handler (it is in the working tree, so it went live with the deploy). Checkpoint: tag `rollback/pre-authorize-form-action`, previous version `bf53f76c…` (also deployed by that other tool, unannounced), config backup `data/config.pre-form-action-deploy.json`. Readiness after deploy: 31 of 31 PASS (it now checks the CSP).
+- Result: ChatGPT reconnected (authorization page, code approved on the PC, redirect completed). "Refresh tools" still failed ("Couldn't update the app").
+- Diagnosis: `wrangler tail` showed ChatGPT's first authenticated request reaching the Worker and returning 400 from the daemon. Added a small private log of refused requests to `src/relay-client.ts`; it recorded `server/discover`, protocol header `2026-07-28`, error -32020 "the required Mcp-Method header is absent". Read the SDK source to confirm which headers the new spec requires (`Mcp-Method` always; `Mcp-Name` for tools/call, prompts/get, resources/read, tasks/get|update|cancel; `Mcp-Param-*` only for tools declaring `x-mcp-header`, and none do).
+- Change (daemon only, no Worker change): `standardMcpHeaders(body)` in `src/relay-client.ts` derives `Mcp-Method` and `Mcp-Name` from the body (Base64 sentinel for non-ASCII), applied in `answer()`. The log was then narrowed to method, protocol header and the start of the refusal, never the request body or arguments.
+- Checks (actual): unit calls on the helper (server/discover, tools/call, Arabic name, array body, invalid JSON, prototype-key method) as expected; build, typecheck, lint PASS and 52 of 52 tests PASS (two new in `test/relay-headers.test.ts`); scripted 2026-07-28 client through the live relay: server/discover 200 (supportedVersions 2026-07-28), tools/list 200 with 54 tools, tools/call get_capabilities 200; readiness 31 of 31, remote 25 of 25, workflow 55 of 55; local 22 PASS and 1 FAIL (optional bonsai-local); ChatGPT "Refresh tools" gave no error and no new refused request; **a new ChatGPT conversation with "@NAS Agent Pro MCP" called `get_capabilities` and showed version 0.3.0, connection remote and six task kinds** (read-only; no task or file created).
+- Not verified: write or interactive tools from ChatGPT; plan limits on the number of tools; image results; ChatGPT confirmation behaviour; reconnection after the access token expires (the refresh path is covered by the scripts, not by ChatGPT itself).
+- Cleanup: the scripted test grants were revoked; the live relay holds ChatGPT's one grant. The ChatGPT test chat "Show capabilities summary" is left in the owner's history.
+- Commit: my files only (`src/relay-client.ts`, docs, readiness script, the CSP patch applied to `relay/src/index.ts` in the index only); the other tool's edits to `relay/src/index.ts` and `relay/proposed/e2e-node.mjs` stay uncommitted in the working tree.
+
 ## 2026-11-24 (late night) — Claude — ChatGPT connector added in the browser; blocked by a CSP defect; fix prepared, not deployed
 
 - Tool/author: Claude. Branch: `develop` (docs, script and a patch file only). Nothing pushed, nothing deployed.

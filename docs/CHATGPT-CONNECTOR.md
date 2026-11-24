@@ -2,7 +2,7 @@
 
 Updated: 2026-11-24 (Asia/Baghdad), after the OAuth storage fix was deployed (Worker version `448f39d3-e233-4df3-9e7e-5fcef7adb568`). Everything that can be checked without a ChatGPT account has been checked against the live relay on that version (`node scripts/verify-chatgpt-readiness.mjs data\config.json`, 29 of 29; the full workflow 55 of 55). What remains needs you: adding the connector in ChatGPT and approving it on the PC.
 
-> **Open blocker (2026-11-24, found in a real Chrome run):** the connector can be added in ChatGPT, but the authorization page cannot send the browser back to ChatGPT until the one-line fix in `relay/proposed/authorize-form-action.patch` is deployed (`docs/OAUTH-INVESTIGATION.md` section 11). The connector "NAS Agent Pro MCP" already exists in your ChatGPT account, unauthorized; after the deployment, open it and connect again.
+> **Status (2026-11-24, night): connected.** The connector "NAS Agent Pro MCP" is authorized in the owner's ChatGPT (web) and a conversation with `@NAS Agent Pro MCP` called `get_capabilities` through the relay. Two defects had to be fixed first: the authorization page's `form-action` rule (Worker version `7e1697f5…`) and ChatGPT's newer MCP protocol revision 2026-07-28, whose `server/discover` request needs `Mcp-Method`/`Mcp-Name` headers (daemon, `src/relay-client.ts`). Details: `PROJECT_STATUS.md`, `docs/OAUTH-INVESTIGATION.md` section 11. Only the read-only call is verified from ChatGPT so far.
 
 ## Setup card
 
@@ -83,7 +83,8 @@ If something is refused, the error text says why; that text is the intended beha
 | 504 after 25 seconds | The PC did not answer in time; a half-open connection. Restart the daemon task. Long commands should be polled with `run_status`, not waited for. |
 | `invalid_token` or 401 on every call | The authorization was revoked or replaced (a global `remote-revoke` kills every grant). Remove and re-add the connector. |
 | `invalid_grant` while connecting | The code was used twice or expired; start the connection again. The library revokes a grant whose code is replayed. |
-| Page stays on "approved, completing" after the code was approved | The browser blocked the redirect back to ChatGPT (`form-action` rule). Known defect, fix prepared, see the blocker note at the top. Reload nothing: connect again after the fix is deployed. |
+| Page stays on "approved, completing" after the code was approved | Fixed in Worker `7e1697f5…`: the page allows its form to redirect to the validated redirect URI's origin. If it returns, check the CSP header of `/authorize` with `verify-chatgpt-readiness.mjs`. |
+| "Refresh tools" says "Couldn't update the app" | See `data\relay-refused.log` on the PC (method, protocol version header and the daemon's refusal; never arguments). The 2026-07-28 revision needs `Mcp-Method`/`Mcp-Name`, which the daemon rebuilds from the body. A new MCP revision may need a similar adjustment. |
 | Approval page never completes | The code was not approved within ten minutes, or the browser lost its cookie; reload and approve the new code. |
 | `needs_human` from a bridge call | A sign-in or verification page is showing in the bridge profile; see `docs/BRIDGE.md`. |
 | Tools missing | The plan may limit connectors (see the caveat), or a switch in `remote.interactive` is off. `get_capabilities` shows what is on. |
