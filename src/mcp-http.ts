@@ -9,6 +9,7 @@ import { Ledger } from './ledger.js';
 import { ExecutionPolicy } from './policy.js';
 import type { Config } from './types.js';
 import { createNasMcpServer } from './mcp-server.js';
+import type { McpHub } from './mcp-hub.js';
 
 function localToken(stateDir: string): string {
   const path = join(stateDir, 'mcp-local.token');
@@ -21,10 +22,10 @@ function localToken(stateDir: string): string {
   return token;
 }
 
-export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy): Promise<Server> {
+export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy, hub?: McpHub): Promise<Server> {
   if (config.mcpHttpPort === undefined) throw new Error('mcpHttpPort is not configured');
   const token = Buffer.from(localToken(config.stateDir));
-  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config }));
+  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config, hub }));
   const nodeHandler = toNodeHandler(handler);
   let port = config.mcpHttpPort;
   const server = createServer((request, reply) => {

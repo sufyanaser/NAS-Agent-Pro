@@ -160,7 +160,7 @@ try {
 const revoked = JSON.parse(cli('remote-revoke'));
 const afterRevoke = await fetch(`${origin}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${tokens.access_token}` },
   body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
-check('revoking grants invalidates the access token', revoked.revoked >= 1 && afterRevoke.status === 401, `revoked ${revoked.revoked}, HTTP ${afterRevoke.status}`);
+check('revoking invalidates the access token immediately', afterRevoke.status === 401, `grant records removed ${revoked.revoked}, HTTP ${afterRevoke.status}`);
 
 // Replaying a code makes the provider revoke its grant, so this runs last.
 const badVerifier = await fetch(serverMeta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },

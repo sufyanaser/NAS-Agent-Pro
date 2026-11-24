@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import type { Config, JobKind, McpServerConfig, RemoteConfig } from './types.js';
+import type { CommandSpec, Config, JobKind, McpServerConfig, ModelConfig, RemoteConfig } from './types.js';
 
 export function loadConfig(path: string): Config {
   const configPath = resolve(path);
@@ -100,12 +100,48 @@ export function loadConfig(path: string): Config {
       return list.map((entry) => resolve(entry as string));
     };
     const kinds = item.allowedKinds ?? ['verify_file', 'copy_file', 'browser_task', 'agent_task'];
-    if (!Array.isArray(kinds) || !kinds.every((kind) => ['verify_file', 'copy_file', 'browser_task', 'agent_task'].includes(kind as string))) {
+    if (!Array.isArray(kinds) || !kinds.every((kind) => ['verify_file', 'copy_file', 'browser_task', 'agent_task', 'code_task'].includes(kind as string))) {
       throw new Error('remote.allowedKinds contains an unsupported kind');
     }
     remote = { relayUrl: relay.origin, readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[] };
   }
-  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables,
+  const commands: Record<string, CommandSpec> = {};
+  if (value.commands !== undefined) {
+    if (!value.commands || typeof value.commands !== 'object' || Array.isArray(value.commands)) throw new Error('commands must be an object');
+    for (const [name, entry] of Object.entries(value.commands as Record<string, unknown>)) {
+      if (!/^[a-z0-9_-]{1,40}$/.test(name)) throw new Error('Invalid command name');
+      if (!entry || typeof entry !== 'object') throw new Error(`Invalid command ${name}`);
+      const item = entry as Record<string, unknown>;
+      if (typeof item.executable !== 'string' || !isAbsolute(item.executable)) throw new Error(`Command ${name} needs an absolute executable path`);
+      const fixedArgs = item.fixedArgs ?? [];
+      if (!Array.isArray(fixedArgs) || !fixedArgs.every((arg) => typeof arg === 'string')) throw new Error(`Command ${name} has invalid fixedArgs`);
+      const shell = item.shell === true;
+      const executable = resolve(item.executable);
+      const interpreter = /\\(cmd|powershell|pwsh|wscript|cscript|mshta|bash|sh|wsl)(\.exe)?$/i.test(executable) || /\.(cmd|bat|ps1|vbs|js)$/i.test(executable);
+      if (interpreter && !shell) throw new Error(`Command ${name} is a command interpreter or script; set "shell": true to accept that`);
+      const timeoutMs = item.timeoutMs === undefined ? 600_000 : item.timeoutMs;
+      if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 3_600_000) throw new Error(`Command ${name} has an invalid timeoutMs`);
+      commands[name] = { executable, fixedArgs: fixedArgs as string[], allowExtraArgs: item.allowExtraArgs === true, shell, timeoutMs };
+    }
+  }
+  let model: ModelConfig | undefined;
+  if (value.model !== undefined) {
+    if (!value.model || typeof value.model !== 'object') throw new Error('Invalid model configuration');
+    const item = value.model as Record<string, unknown>;
+    if (typeof item.baseUrl !== 'string' || typeof item.model !== 'string' || !item.model) throw new Error('model.baseUrl and model.model are required');
+    const base = new URL(item.baseUrl);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
+    if (base.username || base.password || (base.protocol !== 'https:' && !(base.protocol === 'http:' && loopback))) {
+      throw new Error('model.baseUrl must be HTTPS, or HTTP on loopback, without credentials');
+    }
+    if (item.apiKeyEnv !== undefined && (typeof item.apiKeyEnv !== 'string' || !/^[A-Z_][A-Z0-9_]*$/.test(item.apiKeyEnv))) throw new Error('model.apiKeyEnv must name an environment variable');
+    const maxSteps = item.maxSteps === undefined ? 40 : item.maxSteps;
+    const contextChars = item.contextChars === undefined ? 120_000 : item.contextChars;
+    if (typeof maxSteps !== 'number' || !Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 200) throw new Error('model.maxSteps must be 1 to 200');
+    if (typeof contextChars !== 'number' || !Number.isInteger(contextChars) || contextChars < 8_000) throw new Error('model.contextChars must be at least 8000');
+    model = { baseUrl: base.href.replace(/\/$/, ''), model: item.model, apiKeyEnv: item.apiKeyEnv as string | undefined, maxSteps, contextChars };
+  }
+  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, commands, model,
     mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
     browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote };
 }

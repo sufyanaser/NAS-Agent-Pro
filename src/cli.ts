@@ -57,12 +57,14 @@ async function main(): Promise<void> {
   if (command === 'mcp-tools' || command === 'mcp-call') {
     const hub = new McpHub(config.mcpServers);
     if (!rest[0]) throw new Error('MCP server name required');
-    if (command === 'mcp-tools') console.log(JSON.stringify(await hub.listTools(rest[0])));
-    else {
-      if (!rest[1]) throw new Error('MCP tool name required');
-      const callArgs = rest[2] ? JSON.parse(rest[2]) as Record<string, unknown> : {};
-      console.log(JSON.stringify(await hub.callTool(rest[0], rest[1], callArgs)));
-    }
+    try {
+      if (command === 'mcp-tools') console.log(JSON.stringify(await hub.listTools(rest[0])));
+      else {
+        if (!rest[1]) throw new Error('MCP tool name required');
+        const callArgs = rest[2] ? JSON.parse(rest[2]) as Record<string, unknown> : {};
+        console.log(JSON.stringify(await hub.callTool(rest[0], rest[1], callArgs)));
+      }
+    } finally { await hub.close(); }
     return;
   }
   const ledger = new Ledger(config.stateDir, { maxAttempts: config.maxAttempts });

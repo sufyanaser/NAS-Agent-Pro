@@ -36,7 +36,7 @@ test('MCP control plane submits, reads and cancels scoped jobs', async () => {
     await client.connect(clientTransport);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(),
-      ['cancel_task', 'get_capabilities', 'get_result', 'get_status', 'list_tasks', 'submit_agent_task', 'submit_browser_task', 'submit_task']);
+      ['cancel_task', 'get_capabilities', 'get_result', 'get_status', 'list_tasks', 'submit_agent_task', 'submit_browser_task', 'submit_code_task', 'submit_command_task', 'submit_task']);
     const denied = await client.callTool({ name: 'submit_task', arguments: { kind: 'verify_file', source: join(root, 'outside.txt') } });
     assert.equal(denied.isError, true);
     assert.equal(ledger.list().length, 0);
@@ -82,7 +82,29 @@ test('MCP hub permits only configured advertised tools over stdio', async () => 
     assert.deepEqual(tools.map((tool) => tool.name), ['get_status']);
     const result = await hub.callTool('local-nas', 'get_status', { id: '00000000-0000-4000-8000-000000000001' }) as { content: { text: string }[] };
     assert.equal(result.content[0]?.text, 'null');
-  } finally { cleanup(root); }
+    assert.equal(hub.describe()[0]?.connected, true, 'the host keeps the connection open between calls');
+    // Server role: the hosted tools are re-exposed through the local control plane, and only there.
+    const ledger = new Ledger(join(root, 'state2'));
+    const policy = new ExecutionPolicy({ stateDir: join(root, 'state2'), readRoots: [input], writeRoots: [output], pollMs: 50, mcpServers: [] });
+    const local = createNasMcpServer(ledger, policy, { hub });
+    const remote = createNasMcpServer(ledger, policy, { hub, origin: 'remote' });
+    const client = new Client({ name: 'hub-test', version: '1.0.0' });
+    const remoteClient = new Client({ name: 'hub-remote-test', version: '1.0.0' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const [c, d] = InMemoryTransport.createLinkedPair();
+    try {
+      await local.connect(b); await client.connect(a);
+      await remote.connect(d); await remoteClient.connect(c);
+      const servers = JSON.parse(((await client.callTool({ name: 'hub_list_servers', arguments: {} })).content as { text: string }[])[0]!.text) as { name: string }[];
+      assert.deepEqual(servers.map((entry) => entry.name), ['local-nas']);
+      const proxied = await client.callTool({ name: 'hub_call_tool', arguments: { server: 'local-nas', tool: 'get_status', arguments: { id: '00000000-0000-4000-8000-000000000001' } } });
+      assert.equal(proxied.isError, undefined);
+      const denied = await client.callTool({ name: 'hub_call_tool', arguments: { server: 'local-nas', tool: 'submit_task', arguments: {} } });
+      assert.equal(denied.isError, true);
+      const remoteTools = (await remoteClient.listTools()).tools.map((entry) => entry.name);
+      assert.equal(remoteTools.some((name) => name.startsWith('hub_') || name === 'submit_command_task'), false);
+    } finally { await client.close(); await remoteClient.close(); await local.close(); await remote.close(); ledger.close(); }
+  } finally { await hub.close(); cleanup(root); }
 });
 
 test('loopback MCP HTTP requires bearer token and serves a client', async () => {

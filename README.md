@@ -1,6 +1,6 @@
 # NAS Agent Pro
 
-Local Windows oriented Node.js/TypeScript foundation. The daemon stores jobs in SQLite and executes four bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), and `browser_task` (declared headless browser steps). It has no unrestricted shell, elevated privilege, or desktop control.
+Local Windows oriented Node.js/TypeScript foundation. The daemon stores jobs in SQLite and executes six bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), `browser_task` (declared headless browser steps), `command_task` (one configured program) and `code_task` (native coding harness). It has no unrestricted shell, elevated privilege, or desktop control.
 
 ## Setup
 
@@ -18,7 +18,7 @@ Access to the config and state directory is controlled by the local Windows user
 
 ## MCP control and hub
 
-Run `npm run mcp-server -- --config C:\path\to\config.json` as a local stdio MCP server. Its eight tools are `get_capabilities`, `submit_task`, `submit_browser_task`, `submit_agent_task`, `get_status`, `get_result`, `list_tasks`, and `cancel_task`. The daemon must run separately to process queued tasks. Submitted paths are checked against the configured roots before they enter the queue. This MCP server is suitable for a trusted local host that launches it; no remote endpoint or ChatGPT ordinary-chat connection is configured.
+Run `npm run mcp-server -- --config C:\path\to\config.json` as a local stdio MCP server. Its tools are `get_capabilities`, `submit_task`, `submit_browser_task`, `submit_agent_task`, `submit_code_task`, `submit_command_task`, `get_status`, `get_result`, `list_tasks`, `cancel_task`, and, when `mcpServers` is not empty, `hub_list_servers`, `hub_list_tools` and `hub_call_tool`. Remote connections never receive `submit_command_task` or the `hub_*` tools, and receive `submit_code_task` only if `remote.allowedKinds` lists `code_task`. The daemon must run separately to process queued tasks. Submitted paths are checked against the configured roots before they enter the queue. This MCP server is suitable for a trusted local host that launches it; no remote endpoint or ChatGPT ordinary-chat connection is configured.
 
 `mcpServers` in the config is an explicit list of servers the local hub may contact. Each entry lists the tools NAS Agent may call. The CLI commands are `mcp-servers`, `mcp-tools <name>`, and `mcp-call <name> <tool> [json-arguments]`, all with `--config`.
 
@@ -53,7 +53,7 @@ Submit `{"kind":"browser_task","source":"https://example.com/","prompt":"[{\"act
 
 Limits: URLs with embedded credentials and non-HTTP(S) schemes are rejected. The screenshot path must end in `.png`, sit in a write root, and not exist; an existing file is never overwritten. Downloads are disabled. Each context is new, so the task has no access to your signed-in browser profile, cookies, or saved passwords. Page text is untrusted content; results carry `contentTrust: "untrusted"` and a notice, and a client that reads them must not treat the text as instructions.
 
-Network guard: the start URL and every request the page makes (redirects, frames, scripts, images, WebSockets) are checked. Loopback, private, link-local, carrier-grade NAT, multicast and internal host names such as `localhost`, single-label names and `.local` are refused, and so is a public name whose DNS answer includes such an address. Blocked hosts are listed in `blockedRequests`. Service workers are disabled. For local tasks only, `browserAllowedHosts` exempts named hosts and `browserAllowPrivateNetwork: true` turns the guard off; tasks submitted through the remote control plane are always guarded. The check resolves names itself, so a DNS answer that changes between the check and the browser's own lookup is not covered.
+Network guard: the start URL and every request the page makes (redirects, frames, scripts, images, WebSockets) are checked. Loopback, private, link-local, carrier-grade NAT, multicast and internal host names such as `localhost`, single-label names and `.local` are refused, and so is a public name whose DNS answer includes such an address. Blocked hosts are listed in `blockedRequests`. Service workers are disabled. For local tasks only, `browserAllowedHosts` exempts named hosts and `browserAllowPrivateNetwork: true` turns the guard off; tasks submitted through the remote control plane are always guarded. DNS rebinding is closed by a loopback forward proxy started for each task (`src/guard-proxy.ts`): the browser is launched with that proxy, with its own name resolution disabled, QUIC off and non-proxied WebRTC UDP off. The proxy resolves each host once, applies the address rules, and connects to the address it checked, so no second lookup exists to be changed.
 
 ## Recovery, retries and shutdown
 
@@ -72,8 +72,41 @@ Setup, once:
 2. In `relay/`: `npm install`, create a KV namespace and put its id in `wrangler.jsonc`, set `PUBLIC_ORIGIN` in `src/index.ts` to your Worker URL, `npx wrangler deploy`, then `npx wrangler secret put DEVICE_TOKEN_SHA256` with the printed value.
 3. Add to the config: `"remote": { "relayUrl": "https://<worker>", "readRoots": ["C:\\shared"], "writeRoots": ["C:\\shared"], "allowedKinds": ["verify_file","copy_file","browser_task","agent_task"] }` and restart the daemon.
 
-Connecting a client: add the MCP server URL `https://<worker>/mcp` with OAuth. The authorization page shows a code; approve it on the PC with `npm run cli -- remote-approve <CODE> --config ...`. No password is typed anywhere. Approve only a request you started yourself: whoever holds the browser that opened the page receives the access. `remote-status` shows the tunnel state and grant count; `remote-revoke` revokes every grant.
+Connecting a client: add the MCP server URL `https://<worker>/mcp` with OAuth. The authorization page shows a code; approve it on the PC with `npm run cli -- remote-approve <CODE> --config ...`. No password is typed anywhere. Approve only a request you started yourself: whoever holds the browser that opened the page receives the access. `remote-status` shows the tunnel state and grant count; `remote-revoke` cuts off every token issued before that moment, at once, and then removes the stored grant records. The grant count comes from an eventually consistent store and can lag by up to a minute; the cutoff does not.
 
-What a remote client can do: the eight MCP tools above, limited to `remote.allowedKinds`, to `remote.readRoots` / `remote.writeRoots`, and to tasks submitted remotely. Tasks submitted on the PC, the local roots, the state directory, and any shell are out of reach. Remote agent tasks are read-only and need the workspace inside `remote.readRoots`. When the daemon is down the endpoint answers 503.
+What a remote client can do: the task tools above, limited to `remote.allowedKinds`, to `remote.readRoots` / `remote.writeRoots`, and to tasks submitted remotely. Tasks submitted on the PC, the local roots, the state directory, and any shell are out of reach. Remote agent tasks are read-only and need the workspace inside `remote.readRoots`. When the daemon is down the endpoint answers 503.
 
 `node scripts/verify-remote.mjs <config.json> [--restart-task]` checks the live endpoint: authentication, OAuth flow, task lifecycle, isolation, browser guard, revocation and, with the flag, recovery after killing the scheduled task.
+
+## Commands (policy-bound terminal)
+
+`commands` in the config names every program the agent may run:
+
+```json
+"commands": {
+  "typecheck": { "executable": "C:\\Program Files\\nodejs\\node.exe", "fixedArgs": ["C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js", "run", "typecheck"] },
+  "git": { "executable": "C:\\Program Files\\Git\\cmd\\git.exe", "allowExtraArgs": true, "timeoutMs": 120000 }
+}
+```
+
+A `command_task` is `{"kind":"command_task","source":"C:\\workspace","prompt":"{\"command\":\"git\",\"args\":[\"status\"]}"}`. The program starts without a shell, so pipes, redirection and chaining in arguments are plain text. Its environment is cut down to a fixed list, so keys in the daemon's environment do not reach it. The working folder must be inside both a read root and a write root. `fixedArgs` always come first; extra arguments are accepted only with `allowExtraArgs`. Batch files, script hosts and interpreters such as PowerShell are rejected unless the entry says `"shell": true`; such an entry is usable by `command_task` only, never by the coding harness, and no command task can be submitted remotely. Giving the agent PowerShell this way is giving it everything your Windows account can do.
+
+## Native coding harness
+
+`code_task` runs our own loop against any OpenAI-compatible chat endpoint, local or cloud:
+
+```json
+"model": { "baseUrl": "http://127.0.0.1:11434/v1", "model": "your-model", "maxSteps": 40, "contextChars": 120000 }
+```
+
+For a cloud provider use its HTTPS base URL and `"apiKeyEnv": "NAME_OF_ENV_VAR"`; the key is read from that variable and never stored in the config. Submit `{"kind":"code_task","source":"C:\\workspace","prompt":"{\"instruction\":\"...\",\"checks\":[\"typecheck\",\"test\"]}"}` or use `submit_code_task`.
+
+The model gets these tools: `update_plan`, `list_dir`, `read_file`, `search`, `edit_file` (one exact match), `write_file`, `run_check`, `finish`. It has no shell. Paths stay inside the workspace; `.git`, `node_modules` and files that look like credentials are refused. Each file is backed up under `stateDir/checkpoints/<job>` before its first change. On `finish` the listed checks run: all pass and the task is accepted; a failure goes back to the model, up to three repair rounds, after which every change is rolled back and the task fails. A failure, cancel or halt also rolls back. Old tool output is shortened when the conversation passes `contextChars`. With no checks listed the result says `"verified": false`.
+
+## MCP hub
+
+The daemon hosts the servers in `mcpServers`, keeps their connections open, reconnects once after a failure, and exposes only each entry's `allowedTools`. Local MCP clients reach them through `hub_list_servers`, `hub_list_tools` and `hub_call_tool`; the CLI through `mcp-servers`, `mcp-tools` and `mcp-call`. Hosted tools can be raw file or shell tools (Desktop Commander), so the hub is never offered on the remote control plane.
+
+## After a Windows restart
+
+`scripts/verify-reboot.ps1 -ConfigPath data\config.json -Arm` queues a task behind the halt switch; after the restart and sign-in, the same script without `-Arm` reports whether the task started by itself, whether the queued task survived, and whether the relay reconnected.

@@ -42,8 +42,27 @@ const systemResolve = async (host: string): Promise<string[]> =>
 /** Rejects URLs whose host is, or resolves to, a non-public address unless the options allow it. */
 export async function assertPublicUrl(url: URL, options: NetGuardOptions): Promise<void> {
   if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) throw new Error('Blocked: unsupported URL scheme');
+  await vetHost(url.hostname, options);
+}
+
+/**
+ * Resolves a host once, applies the address rules to every answer, and returns the address to connect to.
+ * Connecting to the returned address instead of the name is what closes DNS rebinding: no second lookup happens.
+ */
+export async function resolveVetted(hostname: string, options: NetGuardOptions): Promise<string> {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  await vetHost(host, options, true);
+  if (isIP(host)) return host;
+  const addresses = await (options.resolve ?? systemResolve)(host);
+  const exempt = options.allowPrivate || options.allowedHosts.includes(host);
+  const usable = exempt ? addresses : addresses.filter((address) => !isPrivateAddress(address));
+  if (usable.length === 0 || (!exempt && usable.length !== addresses.length)) throw new Error(`Blocked: ${host} resolves to a non-public address`);
+  return usable[0]!;
+}
+
+async function vetHost(hostname: string, options: NetGuardOptions, namesOnly = false): Promise<void> {
   if (options.allowPrivate) return;
-  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
   if (options.allowedHosts.includes(host)) return;
   if (isIP(host)) {
     if (isPrivateAddress(host)) throw new Error(`Blocked: ${host} is not a public address`);
@@ -52,6 +71,7 @@ export async function assertPublicUrl(url: URL, options: NetGuardOptions): Promi
   if (host === 'localhost' || /\.(localhost|local|internal|lan|home|intranet|corp)$/.test(host) || !host.includes('.')) {
     throw new Error(`Blocked: ${host} is an internal host name`);
   }
+  if (namesOnly) return;
   const addresses = await (options.resolve ?? systemResolve)(host);
   if (addresses.length === 0) throw new Error(`Blocked: ${host} did not resolve`);
   if (addresses.some((address) => isPrivateAddress(address))) throw new Error(`Blocked: ${host} resolves to a non-public address`);

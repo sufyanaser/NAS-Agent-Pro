@@ -116,9 +116,12 @@ const DefaultHandler = {
         return json({ approved: true, client: pending.clientName, redirectHost: pending.redirectHost });
       }
       if (url.pathname === '/device/revoke' && request.method === 'POST') {
+        // The cutoff lives in the Durable Object, which is strongly consistent: every token issued before it stops working
+        // at once. Deleting the KV grant records is cleanup; KV listing can lag behind a grant created seconds ago.
+        const cutoff = await (await tunnel(env).fetch('https://tunnel/revoke', { method: 'POST' })).json<{ revokedBefore: number }>();
         const grants = await oauth.listUserGrants(OWNER);
         for (const grant of grants.items) await oauth.revokeGrant(grant.id, OWNER);
-        return json({ revoked: grants.items.length });
+        return json({ revoked: grants.items.length, revokedBefore: new Date(cutoff.revokedBefore).toISOString() });
       }
       return json({ error: 'not found' }, 404);
     }
@@ -181,7 +184,7 @@ setTimeout(tick,2000);})();
       await env.OAUTH_KV.delete(`nas:code:${pending.code.replace('-', '')}`);
       const { redirectTo } = await oauth.completeAuthorization({
         request: pending.request, userId: OWNER, metadata: { client: pending.clientName, approvedAt: new Date().toISOString() },
-        scope: pending.request.scope, props: { userId: OWNER },
+        scope: pending.request.scope, props: { userId: OWNER, issuedAt: Date.now() },
       });
       return new Response(null, { status: 302, headers: {
         location: redirectTo, 'set-cookie': '__Host-nas_auth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
@@ -196,13 +199,13 @@ setTimeout(tick,2000);})();
 
 /** Reached only with a valid OAuth access token; the provider has already rejected everything else with 401. */
 const ApiHandler = {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext & { props?: { userId?: string } }): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext & { props?: { userId?: string; issuedAt?: number } }): Promise<Response> {
     if (ctx.props?.userId !== OWNER) return json({ error: 'forbidden' }, 403);
     if (request.method !== 'POST') return json({ error: 'Only POST is supported on this endpoint' }, 405, { allow: 'POST' });
     const body = await request.text();
     if (body.length > MAX_BODY_BYTES) return json({ error: 'request too large' }, 413);
     return tunnel(env).fetch('https://tunnel/rpc', { method: 'POST', body,
-      headers: { 'x-mcp-protocol-version': request.headers.get('mcp-protocol-version') ?? '' } });
+      headers: { 'x-mcp-protocol-version': request.headers.get('mcp-protocol-version') ?? '', 'x-grant-issued': String(ctx.props.issuedAt ?? 0) } });
   },
 };
 
@@ -221,7 +224,16 @@ export class DeviceTunnel extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: pair[0], headers: { 'sec-websocket-protocol': SUBPROTOCOL } });
     }
     if (url.pathname === '/connected') return json({ connected: this.ctx.getWebSockets().length > 0 });
+    if (url.pathname === '/revoke' && request.method === 'POST') {
+      const revokedBefore = Date.now();
+      await this.ctx.storage.put('revokedBefore', revokedBefore);
+      return json({ revokedBefore });
+    }
     if (url.pathname === '/rpc' && request.method === 'POST') {
+      // A grant without an issue time, or one issued at or before the last revocation, is dead.
+      const issued = Number(request.headers.get('x-grant-issued') ?? 0);
+      const revokedBefore = (await this.ctx.storage.get<number>('revokedBefore')) ?? 0;
+      if (!issued || issued <= revokedBefore) return json({ error: 'invalid_token', error_description: 'This authorization was revoked' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
       const socket = this.ctx.getWebSockets()[0];
       if (!socket) return json({ error: 'The NAS Agent PC is offline or its daemon is not running.' }, 503, { 'retry-after': '30' });
       const id = crypto.randomUUID();

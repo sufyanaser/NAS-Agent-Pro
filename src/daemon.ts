@@ -7,6 +7,8 @@ import { ExecutionPolicy, remotePolicy } from './policy.js';
 import { execute } from './operations.js';
 import { startLocalMcpHttp } from './mcp-http.js';
 import { startRelayClient, type RelayClient } from './relay-client.js';
+import { McpHub } from './mcp-hub.js';
+import { AgentEvents } from './events.js';
 
 function acquireLock(stateDir: string): () => void {
   const path = join(stateDir, 'daemon.lock');
@@ -39,6 +41,9 @@ export class Daemon {
   private releaseLock?: () => void;
   private http?: Server;
   private relay?: RelayClient;
+  private readonly hub: McpHub;
+  /** Live feed for a desktop UI or monitor. Nothing in the daemon depends on a listener being present. */
+  readonly events = new AgentEvents();
 
   constructor(config: Config, options: DaemonOptions = {}) {
     this.config = config;
@@ -47,6 +52,7 @@ export class Daemon {
     this.ledger = new Ledger(config.stateDir, { maxAttempts: config.maxAttempts });
     this.policy = new ExecutionPolicy(config);
     this.remote = config.remote ? remotePolicy(config) : undefined;
+    this.hub = new McpHub(config.mcpServers);
   }
 
   /** Graceful stop: the running job is aborted and returned to the queue, then the loop exits. */
@@ -64,13 +70,22 @@ export class Daemon {
     try {
       const policy = job.origin === 'remote' ? this.remote : this.policy;
       if (!policy) throw new Error('Remote control is not configured');
+      this.events.emit({ type: 'task.started', at: new Date().toISOString(), id: job.id, kind: job.kind, origin: job.origin ?? 'local', attempt: job.attempts });
       const result = await this.executor(job, policy, controller.signal, this.config);
       this.ledger.finish(job.id, 'succeeded', result, null);
     } catch (error) {
       if (this.ledger.get(job.id)?.cancelRequested || interruption === 'cancel') this.ledger.finish(job.id, 'cancelled', null, 'Cancelled');
-      else if (controller.signal.aborted) this.ledger.requeue(job.id, this.stopping ? 'Daemon stopping' : 'Halt switch set');
+      else if (controller.signal.aborted) {
+        const reason = this.stopping ? 'Daemon stopping' : 'Halt switch set';
+        const status = this.ledger.requeue(job.id, reason);
+        if (status) this.events.emit({ type: 'task.requeued', at: new Date().toISOString(), id: job.id, kind: job.kind, status, reason });
+      }
       else this.ledger.finish(job.id, 'failed', null, error instanceof Error ? error.message : String(error));
-    } finally { clearInterval(watch); this.active = undefined; }
+    } finally {
+      clearInterval(watch); this.active = undefined;
+      const final = this.ledger.get(job.id);
+      if (final && !['queued', 'running'].includes(final.status)) this.events.emit({ type: 'task.finished', at: new Date().toISOString(), id: job.id, kind: job.kind, status: final.status });
+    }
   }
 
   async run(): Promise<void> {
@@ -79,9 +94,10 @@ export class Daemon {
     try {
       this.releaseLock = acquireLock(this.config.stateDir);
       this.ledger.recover();
-      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy);
+      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub);
       if (this.remote && this.options.relay !== false) this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log);
       if (handleSignals) for (const signal of SIGNALS) process.once(signal, onSignal);
+      this.events.emit({ type: 'daemon.started', at: new Date().toISOString(), pid: process.pid });
       while (!this.stopping) {
         let job: Job | null = null;
         try { job = this.ledger.claim(); }
@@ -95,6 +111,8 @@ export class Daemon {
       }
     } finally {
       if (handleSignals) for (const signal of SIGNALS) process.removeListener(signal, onSignal);
+      this.events.emit({ type: 'daemon.stopping', at: new Date().toISOString() });
+      await this.hub.close().catch(() => undefined);
       if (this.relay) await this.relay.close().catch(() => undefined);
       if (this.http) await new Promise<void>((resolve) => this.http!.close(() => resolve()));
       this.releaseLock?.();

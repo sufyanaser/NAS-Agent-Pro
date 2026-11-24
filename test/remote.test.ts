@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
@@ -50,6 +50,13 @@ test('remote control plane is confined to remote roots, remote kinds and remote 
     assert.equal(browser.isError, true, 'browser_task is not in remote.allowedKinds');
     const agent = await client.callTool({ name: 'submit_agent_task', arguments: { engine: 'codex', workspace: shared, prompt: 'x' } });
     assert.equal(agent.isError, true);
+    // A junction inside the remote root that points at a private folder does not widen the root.
+    symlinkSync(privateDir, join(shared, 'link'), 'junction');
+    const viaLink = await client.callTool({ name: 'submit_task', arguments: { kind: 'verify_file', source: join(shared, 'link', 'secret.txt') } });
+    assert.equal(viaLink.isError, true);
+    const copyOut = await client.callTool({ name: 'submit_task', arguments: { kind: 'copy_file', source: join(shared, 'public.txt'), destination: join(privateDir, 'dropped.txt') } });
+    assert.equal(copyOut.isError, true, 'remote clients cannot write outside the remote write root');
+    assert.throws(() => ledger.submit({ kind: 'command_task', source: shared, prompt: '{"command":"node"}', origin: 'remote' }), /cannot be submitted remotely/);
     assert.equal(ledger.list().length, 0);
 
     const accepted = text(await client.callTool({ name: 'submit_task', arguments: { kind: 'verify_file', source: join(shared, 'public.txt') } })) as { id: string };

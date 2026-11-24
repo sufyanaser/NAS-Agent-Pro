@@ -45,6 +45,8 @@ test('daemon loop executes a real copy job and releases its lock on stop', async
     writeFileSync(source, 'daemon content');
     const id = ledger.submit({ kind: 'copy_file', source, destination });
     const daemon = new Daemon(fx.config, { handleSignals: false });
+    const seen: string[] = [];
+    daemon.events.subscribe((event) => seen.push(event.type));
     const running = daemon.run();
     await until(() => ledger.get(id)?.status === 'succeeded', 'copy to succeed');
     assert.equal(readFileSync(destination, 'utf8'), 'daemon content');
@@ -53,6 +55,7 @@ test('daemon loop executes a real copy job and releases its lock on stop', async
     await running;
     assert.equal(existsSync(join(fx.config.stateDir, 'daemon.lock')), false);
     assert.deepEqual(ledger.events(id).map((event) => event.event), ['submitted', 'started', 'succeeded']);
+    assert.deepEqual(seen, ['daemon.started', 'task.started', 'task.finished', 'daemon.stopping']);
   } finally { ledger.close(); fx.cleanup(); }
 });
 

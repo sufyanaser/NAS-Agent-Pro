@@ -5,7 +5,7 @@ Updated: 2026-11-24 (Asia/Baghdad). Current state lives in `PROJECT_STATUS.md`; 
 ## Order of work
 
 1. **Track A — core execution** (in progress). Daemon, ledger, policy, job kinds, MCP control planes, remote relay.
-2. **Track B — open-source evolution** (requirement recorded, audit not started). See below.
+2. **Track B — open-source evolution** (first audit done 2026-11-24, see `docs/OSS-AUDIT.md`; spikes pending).
 3. **Track C — desktop UI** and **Track D — Mini & Pets** (documented now, built later).
 
 Tracks C and D start only after the core is stable. "Stable" means: the event interface in this file exists and is tested, a real ChatGPT conversation has driven a task through the relay, reboot recovery of the scheduled task is verified, and typecheck, lint, build and tests pass on `develop`. UI work must not change daemon behaviour or block core tasks.
@@ -33,11 +33,11 @@ Projects to audit, with the capability the owner wants from each:
 | Open Interpreter | local execution, system interaction |
 | Playwright MCP | browser control |
 
-Required outcome of the audit: for each project, current release, licence, what it actually does today, and one decision — `REUSE`, `ADAPT`, `REIMPLEMENT` or `SKIP` — followed by an updated architecture and phased implementation. No decision has been made yet; none of the repositories has been inspected for this project.
+Required outcome of the audit: for each project, current release, licence, what it actually does today, and one decision — `REUSE`, `ADAPT`, `REIMPLEMENT` or `SKIP` — followed by an updated architecture and phased implementation. The first pass is in `docs/OSS-AUDIT.md`: releases, licences and decisions are recorded; capabilities are not yet verified against source code, and every `REUSE` needs its spike.
 
 Constraints from the brief: keep everything that works now; take a component, not a whole project, when one component is what is needed; check licence, compatibility and security before merging; one adapter interface per capability, no duplicate engines; keep ChatGPT, Claude, Codex and Desktop Commander integration; add MCP and ACP; an engine of our own that runs local and cloud models without depending on an outside agent; skills, plugins, memory, context, tasks, recovery, verification and multi-agent coordination; wide read/write inside the authorised workspace without repeated prompts, with credentials and sensitive operations protected; no raw system tools on the internet; phased work with real tests; no commit on failed checks; no push without approval.
 
-Known tension to resolve in the audit: "wide read/write" and "local execution" from projects such as Open Interpreter meet the standing rule in `AGENTS.md` that no job kind runs an unrestricted shell. Any execution tool that comes out of Track B needs an explicit policy design and the owner's decision before it is built.
+Resolved on 2026-11-24 by the owner's instruction: local terminal capability is provided through an enforceable policy. Only programs named in `commands` run, without a shell, inside a permitted workspace, never for remote clients; an interpreter must be marked `"shell": true` by the owner and is still refused to the coding harness.
 
 ## Track C — desktop UI (future)
 
@@ -74,13 +74,19 @@ Planned shape; nothing below exists yet.
 - Direction: daemon to UI for events; UI to daemon for commands through the existing job API (submit, cancel, halt, resume, approve), so the policy stays the single gate.
 - Types: one shared TypeScript module with runtime-validated schemas, versioned, imported by both sides.
 - Events the character and the workspace need: daemon started and stopping; task submitted, started, requeued, recovered, succeeded, failed, cancelled; phase within a task (planning, acting, verifying); halt switch changed; relay connected and disconnected; authorization code waiting for approval; retry limit reached; engine availability.
-- Today the daemon records most of these as audit rows but emits nothing live, and it has no "verifying" phase event. Both are core work items for this interface.
+- Built so far: `src/events.ts`, an in-process typed feed (version 1) with daemon start and stop, task started, finished and requeued. Not built: the loopback transport and its token, phase events inside a task, halt and relay change events (declared in the type, not yet emitted).
 
-### Open decisions for the owner
+### Decisions (owner, 2026-11-24)
 
-1. Where the UI lives. A NASai desktop app already exists at `H:\Projects\NASai` (Electron, React, TypeScript, release 0.2.0) with its own workspace engine. Either NAS Agent Pro gets a new `ui/` package that reuses only the Nasai assets and motion, or the existing NASai app becomes the UI of this daemon. The two are separate projects today and are not to be merged without an explicit decision.
-2. Voice. Local or cloud speech recognition and speech output, wake word or push-to-talk, and which languages. Arabic support is assumed; nothing is chosen.
-3. Theme tokens. Light and dark palettes are to be taken from the existing NASai styles, not invented. The extraction has not been done.
+- The desktop UI is a separate package inside this repository (`ui/`). The existing NASai application at `H:\Projects\NASai` is not modified.
+- Mini & Pets reuses the original NASai assets, animations and identity.
+- Voice: local and cloud providers, Arabic and English, push-to-talk, wake word optional.
+- The daemon stays independent of the UI. The core is finished before UI work starts.
+
+### Still open
+
+1. Which speech engines: no local or cloud provider has been chosen or tested for Arabic.
+2. Theme tokens. Light and dark palettes are to be taken from the existing NASai styles, not invented. The extraction has not been done.
 
 ## Track D — Mini & Pets (future)
 

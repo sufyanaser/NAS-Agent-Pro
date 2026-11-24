@@ -7,6 +7,8 @@ import { ExecutionPolicy } from './policy.js';
 import { runLocalAgent } from './agent-adapters.js';
 import { runBrowserTask } from './browser.js';
 import { sha256 } from './hash.js';
+import { runCodeTask } from './harness.js';
+import { runCommand } from './terminal.js';
 import type { Config } from './types.js';
 
 export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSignal, config?: Config): Promise<string> {
@@ -14,6 +16,20 @@ export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSi
     if (!config || !job.engine || !job.prompt) throw new Error('Agent task is incomplete');
     const workspace = job.origin === 'remote' ? policy.readWorkspace(job.source) : policy.workspace(job.source);
     return runLocalAgent(job.engine, workspace, job.prompt, config, signal);
+  }
+  if (job.kind === 'command_task') {
+    if (!config) throw new Error('Command config is missing');
+    if (job.origin === 'remote') throw new Error('Command tasks cannot run for remote clients');
+    const request = JSON.parse(job.prompt ?? '{}') as { command?: unknown; args?: unknown };
+    if (typeof request.command !== 'string') throw new Error('Command task needs a command name');
+    const args = Array.isArray(request.args) ? request.args.map(String) : [];
+    const result = await runCommand(config, request.command, args, policy.workspace(job.source), signal, { allowShell: true });
+    if (result.exitCode !== 0 || result.timedOut) throw new Error(`Command ${request.command} failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''}): ${result.output.slice(-1_500)}`);
+    return JSON.stringify({ ...result, verified: true });
+  }
+  if (job.kind === 'code_task') {
+    if (!config) throw new Error('Coding config is missing');
+    return runCodeTask(job, policy, config, signal);
   }
   if (job.kind === 'browser_task') {
     if (!config) throw new Error('Browser config is missing');

@@ -2,6 +2,19 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-24 — Guard proxy, coding harness, command policy, MCP hub host/server, audit
+
+- Tool/author: Claude.
+- Branch: `develop`, continuing from `050d346`.
+- Changed area: `src/guard-proxy.ts`, `src/netguard.ts`, `src/browser.ts` (DNS rebinding); `src/harness.ts`, `src/model.ts` (native coding harness); `src/terminal.ts` (configured commands); `src/mcp-hub.ts`, `src/mcp-server.ts`, `src/mcp-http.ts` (hub host, client, server; new tools); `src/events.ts`, `src/daemon.ts` (event feed); `src/config.ts`, `src/types.ts`, `src/ledger.ts`, `src/operations.ts`, `src/cli.ts`; `relay/src/index.ts` (revocation cutoff); `scripts/install-windows-task.ps1`, `scripts/verify-reboot.ps1`, `scripts/verify-remote.mjs`; tests `harness` (new), `browser`, `mcp`, `remote`, `daemon`; `docs/OSS-AUDIT.md` (new), `docs/ROADMAP.md`, `AGENTS.md`, `README.md`.
+- Reason: owner instructions of 18:39 and 18:41: close browser network gaps, validate remote isolation, build the hub and an independent coding harness, provide terminal capability through an enforceable policy, prepare for computer use and the UI, and start the comparative open-source audit with the approved UI decisions.
+- Found and fixed: (1) `remote-revoke` reported zero grants and left a just-issued token working, because KV listing lags; revocation now uses a cutoff in the Durable Object and is immediate. (2) The scheduled task carried the default battery and idle stop rules; the installer now turns them off and the live task was re-registered. (3) A failed `edit_file` was reported as a changed file; the backup is now taken only when the edit applies.
+- Outside the repository: redeployed Worker `nas-agent-relay` (revocation change); re-registered and restarted scheduled task `NASAgentPro-Daemon`; throwaway OAuth clients registered by the verification script, their tokens cut off; GitHub API read for fourteen repositories.
+- Checks: typecheck PASS; lint PASS; build PASS; 26 tests PASS; relay typecheck PASS; live verification 25 of 25 PASS. Earlier live run with `--restart-task` 27 of 28, FAIL on revocation, fixed as above. Coding harness with a real model NOT VERIFIED (no endpoint configured). Windows restart NOT VERIFIED (owner must restart). ChatGPT connection NOT VERIFIED.
+- Audit limits: release, licence and activity data verified through the GitHub API; capabilities taken from repository descriptions and general knowledge, not from reading code; no project integrated.
+- Commit: this local change set; no push.
+- Remaining: model endpoint and command list from the owner; reboot check; ChatGPT connection; engine adapters and spikes listed in `docs/OSS-AUDIT.md`; computer use; loopback event transport; desktop UI after the core.
+
 ## 2026-11-24 — Roadmap: desktop UI, Mini & Pets, open-source evolution brief
 
 - Tool/author: Claude.

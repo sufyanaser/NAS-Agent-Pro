@@ -1,4 +1,4 @@
-export type JobKind = 'verify_file' | 'copy_file' | 'agent_task' | 'browser_task';
+export type JobKind = 'verify_file' | 'copy_file' | 'agent_task' | 'browser_task' | 'command_task' | 'code_task';
 export type JobOrigin = 'local' | 'remote';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
@@ -40,6 +40,31 @@ export interface Config {
   /** Times a job may be started before an interruption marks it failed. Default 5. */
   maxAttempts?: number;
   remote?: RemoteConfig;
+  /** Named programs that command tasks and the coding harness may run. Nothing outside this map is executable. */
+  commands?: Record<string, CommandSpec>;
+  /** OpenAI-compatible chat endpoint for the native coding harness; local or cloud. */
+  model?: ModelConfig;
+}
+
+export interface CommandSpec {
+  /** Absolute path to an executable file. Batch files and script hosts are rejected unless `shell` is true. */
+  executable: string;
+  /** Arguments always placed first; callers may only append. */
+  fixedArgs: string[];
+  /** Whether callers may append their own arguments. */
+  allowExtraArgs: boolean;
+  /** Marks a command interpreter (PowerShell, cmd, bash). Refused for the coding harness and for remote tasks. */
+  shell: boolean;
+  timeoutMs: number;
+}
+
+export interface ModelConfig {
+  baseUrl: string;
+  model: string;
+  /** Name of the environment variable that holds the API key. The key itself never goes in the config. */
+  apiKeyEnv?: string;
+  maxSteps: number;
+  contextChars: number;
 }
 
 export interface RemoteConfig {
