@@ -145,6 +145,41 @@ describe('DaemonLink', () => {
   });
 });
 
+describe('DaemonLink.callTool', () => {
+  const answer = (reply: ServerResponse, text: string, isError = false): void => {
+    reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { isError, content: [{ type: 'text', text }] } }));
+  };
+
+  it('sends the tool name, the arguments and the local token, and returns the parsed answer', async () => {
+    let seen: { auth?: string; body?: { params?: { name?: string; arguments?: unknown } } } = {};
+    const port = await listen((request, reply) => {
+      let body = '';
+      request.on('data', (chunk) => { body += chunk; });
+      request.on('end', () => { seen = { auth: request.headers.authorization, body: JSON.parse(body) }; answer(reply, JSON.stringify([{ ok: 1 }])); });
+    });
+    const link = makeLink(port);
+    expect(await link.callTool('list_tasks', { limit: 3 })).toEqual([{ ok: 1 }]);
+    expect(seen.auth).toBe(`Bearer ${LOCAL_TOKEN}`);
+    expect(seen.body?.params).toEqual({ name: 'list_tasks', arguments: { limit: 3 } });
+  });
+
+  it('throws the message of the daemon itself when the tool reports an error', async () => {
+    const port = await listen((_request, reply) => answer(reply, 'Unknown work item', true));
+    await expect(makeLink(port).callTool('work_resume', {})).rejects.toThrow('Unknown work item');
+  });
+
+  it('explains a refused token, a missing token and non-JSON answers', async () => {
+    const refusing = await listen((_request, reply) => { reply.writeHead(401).end(); });
+    await expect(makeLink(refusing).callTool('x', {})).rejects.toThrow(/refused the local access token/);
+    const plain = await listen((_request, reply) => answer(reply, 'not json at all'));
+    await expect(makeLink(plain).callTool('x', {})).rejects.toThrow(/not JSON/);
+    const port = await listen((_request, reply) => { reply.writeHead(200).end(); });
+    const link = makeLink(port);
+    rmSync(join(dir, 'mcp-local.token'));
+    await expect(link.callTool('x', {})).rejects.toThrow(/mcp-local.token/);
+  });
+});
+
 describe('loadConnection', () => {
   it('explains a missing configuration file and a missing event port', () => {
     expect(() => loadConnection(join(dir, 'missing.json'))).toThrow(/NAS_AGENT_CONFIG/);

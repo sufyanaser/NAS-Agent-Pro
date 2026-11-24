@@ -1,6 +1,8 @@
 // Contracts shared by the Electron main process and the renderer. The daemon never imports this package: the daemon's own
 // definition is src/events.ts (version 1), and the UI re-validates everything it receives at runtime instead of trusting it.
 
+import type { ApiMethod, ApiReply, ApiRequest, ApiResults } from './api.js';
+
 export const EVENT_VERSION = 1;
 
 export const JOB_KINDS = ['verify_file', 'copy_file', 'browser_task', 'agent_task', 'command_task', 'code_task', 'computer_task', 'git_task', 'bridge_task'] as const;
@@ -129,6 +131,8 @@ export interface NasBridge {
   onState(listener: (state: DaemonState) => void): () => void;
   onEvent(listener: (entry: FeedEntry) => void): () => void;
   setSettings(settings: UiSettings): Promise<UiSettings>;
+  /** One of the fixed, validated requests in shared/api.ts. */
+  request<M extends ApiMethod>(request: Extract<ApiRequest, { method: M }>): Promise<ApiReply<ApiResults[M]>>;
 }
 
-export const IPC = { snapshot: 'nas:snapshot', state: 'nas:state', event: 'nas:event', setSettings: 'nas:set-settings' } as const;
+export const IPC = { snapshot: 'nas:snapshot', state: 'nas:state', event: 'nas:event', setSettings: 'nas:set-settings', api: 'nas:api' } as const;

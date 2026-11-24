@@ -15,6 +15,7 @@ const bridge: NasBridge = {
     return () => { ipcRenderer.off('nas:event', handler); };
   },
   setSettings: (settings: UiSettings) => ipcRenderer.invoke('nas:set-settings', settings),
+  request: (request) => ipcRenderer.invoke('nas:api', request),
 };
 
 contextBridge.exposeInMainWorld('nas', bridge);

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DEFAULT_SETTINGS, type DaemonState, type FeedEntry, type NasBridge, type UiSettings } from '../../shared/contracts';
-import { directionOf, formatNumber, formatTime, resolveLanguage, translate, type Lang, type MessageKey } from '../i18n';
+import { directionOf, formatDateTime, formatNumber, formatTime, resolveLanguage, translate, type Lang, type MessageKey } from '../i18n';
 
 export type ResolvedTheme = 'light' | 'dark';
 
@@ -15,6 +15,9 @@ export interface AppValue {
   t: (key: MessageKey, params?: Record<string, string | number>) => string;
   num: (value: number) => string;
   time: (iso: string) => string;
+  dateTime: (iso: string) => string;
+  /** Asks the daemon one of the fixed questions in shared/api.ts. Outside the desktop shell it answers that there is no connection. */
+  request: NasBridge['request'];
 }
 
 const NOT_IN_ELECTRON: DaemonState = {
@@ -78,7 +81,9 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
     t: (key, params) => translate(lang, key, params),
     num: (n) => formatNumber(lang, n),
     time: (iso) => formatTime(lang, iso),
-  }), [state, feed, settings, setSettings, lang, dir, theme]);
+    dateTime: (iso) => formatDateTime(lang, iso),
+    request: (req) => (bridge ? bridge.request(req) : Promise.resolve({ ok: false as const, error: 'This window has no connection to the daemon.' })),
+  }), [state, feed, settings, setSettings, lang, dir, theme, bridge]);
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

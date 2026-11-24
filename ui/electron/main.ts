@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IPC } from '../shared/contracts.js';
 import { DaemonLink, loadConnection } from './daemon-link.js';
+import { handleApi } from './local-api.js';
 import { SettingsStore } from './settings-store.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,10 @@ app.whenReady().then(() => {
     const saved = settings.save(value);
     nativeTheme.themeSource = saved.theme;
     return saved;
+  });
+  ipcMain.handle(IPC.api, (event, request: unknown) => {
+    if (!trusted(event)) throw new Error('Refused');
+    return handleApi(request, (name, args) => link.callTool(name, args));
   });
   link.on('state', (state) => window?.webContents.send(IPC.state, state));
   link.on('event', (entry) => window?.webContents.send(IPC.event, entry));

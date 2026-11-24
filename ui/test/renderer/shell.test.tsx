@@ -13,7 +13,7 @@ const ONLINE: DaemonState = {
 
 interface Harness { bridge: NasBridge; push: (state: DaemonState) => void; emit: (entry: FeedEntry) => void; saved: UiSettings[] }
 
-function harness(state: DaemonState, settings: UiSettings = DEFAULT_SETTINGS, feed: FeedEntry[] = [], systemLanguage = 'en-US'): Harness {
+function harness(state: DaemonState, settings: UiSettings = DEFAULT_SETTINGS, feed: FeedEntry[] = [], systemLanguage = 'en-US', request?: NasBridge['request']): Harness {
   const stateListeners = new Set<(s: DaemonState) => void>();
   const eventListeners = new Set<(e: FeedEntry) => void>();
   const saved: UiSettings[] = [];
@@ -22,6 +22,7 @@ function harness(state: DaemonState, settings: UiSettings = DEFAULT_SETTINGS, fe
     onState: (listener) => { stateListeners.add(listener); return () => { stateListeners.delete(listener); }; },
     onEvent: (listener) => { eventListeners.add(listener); return () => { eventListeners.delete(listener); }; },
     setSettings: async (next) => { saved.push(next); return next; },
+    request: request ?? (async () => ({ ok: false as const, error: 'not used in this test' })),
   };
   return { bridge, saved, push: (next) => stateListeners.forEach((listener) => listener(next)), emit: (entry) => eventListeners.forEach((listener) => listener(entry)) };
 }
@@ -85,10 +86,10 @@ describe('application shell', () => {
   });
 
   it('routes by hash and renders planned screens honestly: a badge, the real tool names, no controls', async () => {
-    await mount(harness(ONLINE), '#/tasks');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tasks');
+    await mount(harness(ONLINE), '#/workspace');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent workspace');
     expect(screen.getByText('Not built yet')).toBeInTheDocument();
-    for (const tool of ['list_tasks', 'get_status', 'get_result', 'cancel_task']) expect(screen.getByText(tool)).toBeInTheDocument();
+    for (const tool of ['session_open', 'fs_list', 'fs_read', 'run_command']) expect(screen.getByText(tool)).toBeInTheDocument();
     const content = screen.getByRole('main');
     expect(within(content).queryAllByRole('button')).toHaveLength(0);
     expect(within(content).queryAllByRole('textbox')).toHaveLength(0);

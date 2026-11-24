@@ -3,9 +3,12 @@ import { Icon } from '../components/Icon';
 import { StatusPill } from '../components/StatusPill';
 import { useNavIndicator, useRouteTransition } from '../motion/transitions';
 import { Activity } from '../screens/Activity';
+import { Mcp } from '../screens/Mcp';
+import { Memory } from '../screens/Memory';
 import { Overview } from '../screens/Overview';
 import { Planned } from '../screens/Planned';
 import { Settings } from '../screens/Settings';
+import { Tasks } from '../screens/Tasks';
 import { useApp } from '../state/app-state';
 import { ROUTES, routeFromHash, type RouteSpec } from './routes';
 import type { ThemeChoice } from '../../shared/contracts';
@@ -18,6 +21,9 @@ function Screen({ route }: { route: RouteSpec }): ReactNode {
     case 'overview': return <Overview />;
     case 'activity': return <Activity />;
     case 'settings': return <Settings />;
+    case 'tasks': return <Tasks />;
+    case 'mcp': return <Mcp />;
+    case 'memory': return <Memory />;
     default: return <Planned route={route} />;
   }
 }

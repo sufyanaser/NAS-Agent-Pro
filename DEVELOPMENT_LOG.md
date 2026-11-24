@@ -2,6 +2,16 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 (later) — Claude — desktop UI stage 2: Tasks, MCP servers and Memory screens
+
+- Tool/author: Claude. Branch `feature/desktop-ui`. Nothing pushed, no daemon file changed. Owner: "Yes, stage 2".
+- Built: `shared/api.ts` (eight fixed, runtime-validated requests), `electron/local-api.ts` (request whitelist and result validation), `DaemonLink.callTool` (the only place the local token is used for calls), the `request` function in the preload (five functions in total, no generic tool call), screens Tasks, MCP servers and Memory with English and Arabic strings, a stale-while-revalidate loader, status badges, table and form styles. Tasks can be cancelled from the window after a confirmation (the first control in the UI that changes the daemon).
+- Findings while reading the real tools: records are partitioned by origin, so the PC-origin window cannot see notes and work items ChatGPT saved through the relay (the screen says so; a daemon change and an owner decision would be needed); hub servers connect lazily and `hub_list_tools` starts them (so descriptions load only on request); stored errors contain terminal colour codes (stripped for display).
+- Checks (actual): `ui`: lint, typecheck, **115 of 115 tests**, build PASS; `verify-app.mjs` against the live daemon **31 of 31 PASS** (Tasks equal `list_tasks`; a real task appeared as Running by itself and was cancelled from the window, daemon status `cancelled`; hub servers and tool counts equal the daemon's; a real note appeared, showed as plain text, and disappeared after the daemon deleted it). Root: typecheck, lint, 53 of 53 tests PASS.
+- Mistakes on the way: escape-heavy edits through shell strings corrupted a regular expression and a string twice (fixed by switching to script files); two tests had wrong expectations (a missing-token test reused a directory that already had the token; one translation exempt list).
+- Not verified: Memory with real work items (the daemon has none for this origin; covered by tests only); the Arabic text of the new screens by a native reader; keyboard-only and screen-reader use of the new tables.
+- Not built: Conversation bridge and Computer control screens (stage 2b), workspace, Skills (needs an owner decision), wizard, Mini & Pets companion, voice.
+
 ## 2026-11-25 — Claude — desktop UI stage 1 (design system, shell, navigation, live connection); interrupted acceptance round recorded
 
 - Tool/author: Claude. Branch `feature/desktop-ui` from `develop` (rollback tag `rollback/pre-desktop-ui`). Nothing pushed, nothing deployed, no daemon file changed.

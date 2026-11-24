@@ -160,23 +160,36 @@ export class DaemonLink extends EventEmitter {
     this.refreshTimer.unref();
   }
 
+  /**
+   * Calls one tool of the daemon's local MCP endpoint with the local token, which only this process ever reads. Returns the tool's JSON answer;
+   * throws the daemon's own message when the tool reports an error. The renderer never gets this function, only the fixed requests in local-api.ts.
+   */
+  async callTool(name: string, args: Record<string, unknown>, timeoutMs = 20_000): Promise<unknown> {
+    if ('error' in this.connection) throw new Error(this.connection.error);
+    const token = readToken(this.connection.stateDir, LOCAL_TOKEN_FILE);
+    if (!token) throw new Error(`The local access token ${LOCAL_TOKEN_FILE} is missing from the daemon state folder.`);
+    const response = await this.fetcher(`http://127.0.0.1:${this.connection.port}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'mcp-protocol-version': '2025-06-18' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status === 401) throw new Error('The daemon refused the local access token.');
+    if (!response.ok) throw new Error(`The daemon answered HTTP ${response.status}.`);
+    const text = await response.text();
+    const json = (response.headers.get('content-type') ?? '').includes('event-stream')
+      ? text.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('') : text;
+    const envelope = JSON.parse(json) as { result?: { isError?: boolean; content?: { type: string; text?: string }[] }; error?: { message?: string } };
+    if (envelope.error) throw new Error(envelope.error.message ?? 'The daemon returned a protocol error.');
+    const content = envelope.result?.content?.find((block) => block.type === 'text')?.text ?? '';
+    if (envelope.result?.isError) throw new Error(content.slice(0, 400) || 'The daemon reported an error.');
+    try { return JSON.parse(content); } catch { throw new Error('The daemon answered with text that is not JSON.'); }
+  }
+
   private async refreshCapabilities(): Promise<void> {
     if (this.stopped || 'error' in this.connection) return;
-    const token = readToken(this.connection.stateDir, LOCAL_TOKEN_FILE);
-    if (!token) return;
     try {
-      const response = await this.fetcher(`http://127.0.0.1:${this.connection.port}/mcp`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'mcp-protocol-version': '2025-06-18' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_capabilities', arguments: {} } }),
-        signal: AbortSignal.timeout(8_000),
-      });
-      const text = await response.text();
-      const json = (response.headers.get('content-type') ?? '').includes('event-stream')
-        ? text.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('') : text;
-      const content = (JSON.parse(json) as { result?: { content?: { type: string; text?: string }[] } }).result?.content?.[0]?.text;
-      if (!content) return;
-      const parsed = JSON.parse(content) as Record<string, unknown>;
+      const parsed = (await this.callTool('get_capabilities', {}, 8_000)) as Record<string, unknown>;
       const capabilities = parseCapabilities(parsed);
       const tasks = parsed.tasks !== null && typeof parsed.tasks === 'object' ? (parsed.tasks as Record<string, unknown>) : undefined;
       const counts: Record<string, number> = {};

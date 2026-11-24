@@ -20,7 +20,7 @@ describe('dictionaries', () => {
       expect(ar[key].length, key).toBeGreaterThan(0);
     }
     const arabic = /[؀-ۿ]/;
-    const exempt = new Set(['app.name', 'language.en', 'nav.mcp', 'overview.hubServers', 'event.task.finished']);
+    const exempt = new Set(['app.name', 'language.en', 'nav.mcp', 'overview.hubServers', 'event.task.finished', 'common.dash']);
     for (const key of Object.keys(ar) as (keyof typeof ar)[]) if (!exempt.has(key)) expect(arabic.test(ar[key]), key).toBe(true);
   });
 });
