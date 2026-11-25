@@ -59,6 +59,7 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 export class HubHealth {
   private report?: { at: number; value: HubHealthReport };
   private pending?: Promise<HubHealthReport>;
+  private runSeq = 0;
   private readonly healthyAt = new Map<string, string>();
   private readonly cacheMs: number;
   private readonly timeoutMs: number;
@@ -77,12 +78,15 @@ export class HubHealth {
 
   async check(refresh = false): Promise<HubHealthReport> {
     if (!refresh && this.report && this.now() - this.report.at < this.cacheMs) return { ...this.report.value, cached: true };
-    // Two callers at once share one round of checks.
-    this.pending ??= this.run().finally(() => { this.pending = undefined; });
-    return this.pending;
+    // Concurrent non-refresh callers share an in-flight check; refresh=true forces a new check.
+    if (!refresh && this.pending) return this.pending;
+    const seq = ++this.runSeq;
+    const current = this.run(seq).finally(() => { if (this.pending === current) this.pending = undefined; });
+    this.pending = current;
+    return current;
   }
 
-  private async run(): Promise<HubHealthReport> {
+  private async run(seq: number): Promise<HubHealthReport> {
     const states = new Map(this.hub.describe().map((state) => [state.name, state]));
     const servers = await Promise.all(this.hub.names().map((name) => this.one(name, states.get(name))));
     const value: HubHealthReport = {
@@ -92,7 +96,7 @@ export class HubHealth {
         'Calls are made exactly as before; this report does not change them.',
       ],
     };
-    this.report = { at: this.now(), value };
+    if (seq === this.runSeq) this.report = { at: this.now(), value };
     return value;
   }
 
@@ -100,9 +104,15 @@ export class HubHealth {
     const started = this.now();
     const coldStart = !(state?.connected ?? false);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`No answer within ${Math.round(this.timeoutMs / 1000)} s`)), this.timeoutMs); });
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`No answer within ${Math.round(this.timeoutMs / 1000)} s`)), this.timeoutMs);
+      timer.unref?.();
+    });
+    const probe = this.hub.advertisedTools(name);
+    // Attach a noop rejection handler so a probe settling after timeout never triggers UnhandledPromiseRejection.
+    probe.catch(() => undefined);
     try {
-      const advertised = await Promise.race([this.hub.advertisedTools(name), timeout]);
+      const advertised = await Promise.race([probe, timeout]);
       const checkedAt = new Date(this.now()).toISOString();
       const permitted = state?.allowedTools ?? [];
       const missing = permitted.filter((tool) => !advertised.includes(tool));

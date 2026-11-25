@@ -1,16 +1,13 @@
-// PROPOSAL, not deployed and not part of the Worker build (relay/tsconfig.json only includes src/**).
-// A strongly consistent replacement for the KV namespace that @cloudflare/workers-oauth-provider reads and writes.
+// Durable Object SQLite-backed KV store for @cloudflare/workers-oauth-provider (`env.OAUTH_KV`).
 //
-// Why: the library keeps clients, grants, authorization codes and access tokens in `env.OAUTH_KV`. Workers KV is eventually
-// consistent across Cloudflare locations (stale values and "not found" answers can live in a location for the cacheTtl,
-// default 60 s) and allows one write per second per key. A Durable Object serialises every operation and is read-your-writes
-// consistent from anywhere. This file holds both halves:
+// Why: Workers KV is eventually consistent across Cloudflare locations (stale values and "not found" answers can live in
+// a location for the cacheTtl, default 60 s) and allows one write per second per key. A Durable Object serialises every
+// operation and is read-your-writes consistent from anywhere. This file holds both halves:
 //   - OAuthStore: runs inside the existing DeviceTunnel Durable Object over its SQLite storage.
-//   - DurableKv: the object that is handed to the library as `env.OAUTH_KV`; it forwards each call to that Durable Object.
-// Only the KV methods the library calls are implemented (checked against @cloudflare/workers-oauth-provider 1.3.0):
-//   get(key[, 'text' | { type: 'text' | 'json' }]), put(key, string, { expirationTtl | expiration, metadata }),
-//   delete(key), list({ prefix, limit, cursor }) returning keys with name, expiration and metadata.
-// Everything is erasable TypeScript so Node 24 can run it unchanged for the offline test in e2e-node.mjs.
+//   - DurableKv: the object handed to the library as `env.OAUTH_KV`; it forwards each call to that Durable Object.
+// Implements the KV methods the library calls: get(key[, 'text' | { type: 'text' | 'json' }]),
+// put(key, string, { expirationTtl | expiration, metadata }), delete(key), list({ prefix, limit, cursor }).
+// Erasable TypeScript so Node 24 can also run it directly in offline tests (relay/proposed/e2e-node.mjs).
 
 /** The slice of the Durable Object SQL API the store uses (`ctx.storage.sql` satisfies it). */
 export interface SqlLike { exec(query: string, ...bindings: unknown[]): { toArray(): unknown[] } }

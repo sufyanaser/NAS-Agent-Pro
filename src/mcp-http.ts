@@ -26,12 +26,27 @@ function localToken(stateDir: string, file = 'mcp-local.token'): string {
 
 export const UI_EVENTS_TOKEN_FILE = 'ui-events.token';
 
-export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: ExecutionPolicy, hub?: McpHub, events?: AgentEvents, workbench?: Workbench): Promise<Server> {
+export interface LocalMcpHttpOptions {
+  onerror?: (error: Error) => void;
+}
+
+export async function startLocalMcpHttp(
+  config: Config,
+  ledger: Ledger,
+  policy: ExecutionPolicy,
+  hub?: McpHub,
+  events?: AgentEvents,
+  workbench?: Workbench,
+  options: LocalMcpHttpOptions = {},
+): Promise<Server> {
   if (config.mcpHttpPort === undefined) throw new Error('mcpHttpPort is not configured');
   const token = Buffer.from(localToken(config.stateDir));
   const uiToken = events ? Buffer.from(localToken(config.stateDir, UI_EVENTS_TOKEN_FILE)) : undefined;
-  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config, hub, workbench }));
+  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config, hub, workbench }), {
+    onerror: (error) => { options.onerror?.(error); },
+  });
   const nodeHandler = toNodeHandler(handler);
+  const sseStreams = new Set<() => void>();
   let port = config.mcpHttpPort;
   const server = createServer((request, reply) => {
     const host = request.headers.host;
@@ -41,9 +56,12 @@ export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: 
     if (origin && ![`http://127.0.0.1:${port}`, `http://localhost:${port}`].includes(origin)) {
       reply.writeHead(403).end(); return;
     }
+    let pathname: string;
+    try { pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname; }
+    catch { reply.writeHead(400).end(); return; }
     const authorization = request.headers.authorization;
     const supplied = authorization?.startsWith('Bearer ') ? Buffer.from(authorization.slice(7)) : Buffer.alloc(0);
-    if (request.url === '/events' && events && uiToken) {
+    if (pathname === '/events' && events && uiToken) {
       // Read-only feed for the desktop UI. It has its own token, so a UI never holds the credential that can submit tasks.
       if (request.method !== 'GET') { reply.writeHead(405, { allow: 'GET' }).end(); return; }
       if (supplied.length !== uiToken.length || !timingSafeEqual(supplied, uiToken)) { reply.writeHead(401).end(); return; }
@@ -52,16 +70,38 @@ export async function startLocalMcpHttp(config: Config, ledger: Ledger, policy: 
       send('hello', { version: AGENT_EVENT_VERSION, at: new Date().toISOString(), halted: ledger.halted(), tasks: ledger.counts() });
       const unsubscribe = events.subscribe((event) => send('agent', event));
       const beat = setInterval(() => reply.write(': keep-alive\n\n'), 20_000);
-      request.on('close', () => { clearInterval(beat); unsubscribe(); });
+      beat.unref();
+      const closeStream = (): void => {
+        if (!sseStreams.delete(closeStream)) return;
+        clearInterval(beat);
+        unsubscribe();
+        try { if (!reply.writableEnded) reply.end(); } catch { /* ignore */ }
+      };
+      sseStreams.add(closeStream);
+      request.on('close', closeStream);
       return;
     }
-    if (request.url !== '/mcp') { reply.writeHead(404).end(); return; }
+    if (pathname !== '/mcp') { reply.writeHead(404).end(); return; }
     if (supplied.length !== token.length || !timingSafeEqual(supplied, token)) { reply.writeHead(401).end(); return; }
     void Promise.resolve(nodeHandler(request, reply)).catch(() => {
       if (!reply.headersSent) reply.writeHead(500);
       reply.end();
     });
   });
+
+  const rawClose = server.close.bind(server);
+  let shuttingDown = false;
+  server.close = ((cb?: (err?: Error) => void) => {
+    if (!shuttingDown) {
+      shuttingDown = true;
+      for (const closeStream of [...sseStreams]) closeStream();
+      void handler.close().catch(() => undefined).finally(() => {
+        server.closeIdleConnections?.();
+      });
+    }
+    return rawClose(cb);
+  }) as Server['close'];
+
   try {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

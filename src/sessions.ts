@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync, type Dirent } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config, JobOrigin } from './types.js';
@@ -155,10 +155,11 @@ export class SessionService {
   }
 
   private async withLock<T>(workspace: string, task: () => Promise<T> | T): Promise<T> {
-    const previous = this.locks.get(workspace) ?? Promise.resolve();
+    const key = process.platform === 'win32' ? workspace.toLowerCase() : workspace;
+    const previous = this.locks.get(key) ?? Promise.resolve();
     const current = previous.catch(() => undefined).then(task);
-    this.locks.set(workspace, current);
-    try { return await current; } finally { if (this.locks.get(workspace) === current) this.locks.delete(workspace); }
+    this.locks.set(key, current);
+    try { return await current; } finally { if (this.locks.get(key) === current) this.locks.delete(key); }
   }
 
   // ---- reading --------------------------------------------------------------------------------------------------
@@ -215,12 +216,14 @@ export class SessionService {
       buffer.toString('utf8').split(/\r?\n/).forEach((line, index) => { if (hits.length < limit && pattern.test(line)) hits.push({ path: rel, line: index + 1, text: line.trim().slice(0, 240) }); });
     };
     const walk = (dir: string): void => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      let entries: Dirent[];
+      try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
         if (hits.length >= limit || scanned > 5_000) return;
         const full = join(dir, entry.name);
         if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name) && !isSecretName(entry.name)) walk(full); continue; }
         if (!entry.isFile() || isSecretName(entry.name) || sensitiveReason(relative(record.workspace, full)) !== undefined) continue;
-        scanFile(full);
+        try { scanFile(full); } catch { /* skip unreadable or vanished file */ }
       }
     };
     if (statSync(base).isDirectory()) walk(base); else scanFile(base);
@@ -368,9 +371,16 @@ export class SessionService {
         expected.set(path, change.before_sha as string | null);
       }
       if (conflicts.length > 0 && !force) return { rolledBack: 0, conflicts, note: 'Files were changed outside this session after the checkpoint. Nothing was touched. Review them, or set force to restore anyway.' };
+      // Pre-validate every target path and pre-image blob before touching any file or marking changes undone.
       for (const change of pending) {
         const path = change.path as string;
         this.policy.writePath(path);
+        if (change.before_sha && !existsSync(this.blobPath(id, change.before_sha as string))) {
+          throw new Error(`Rollback aborted: missing pre-image blob for ${relative(record.workspace, path)}`);
+        }
+      }
+      for (const change of pending) {
+        const path = change.path as string;
         if (change.before_sha) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, readFileSync(this.blobPath(id, change.before_sha as string))); }
         else if (existsSync(path)) unlinkSync(path);
         this.db.prepare('UPDATE changes SET undone = 1 WHERE seq = ?').run(change.seq as number);

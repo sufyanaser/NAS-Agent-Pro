@@ -46,9 +46,14 @@ export interface Workbench {
   orchestrator?: TaskOrchestrator;
 }
 
+const callerClosers = new WeakMap<Workbench, () => Promise<void>>();
+
 /** Gives a workbench with the computer facade its orchestrator; plan steps call the same tools this origin's connections have. */
 export function attachOrchestrator(bench: Workbench, db: DatabaseSync): void {
-  if (bench.computer) bench.orchestrator = new TaskOrchestrator({ db, origin: bench.origin, stateDir: bench.config.stateDir, caller: desktopCaller(bench) });
+  if (!bench.computer) return;
+  const caller = desktopCaller(bench);
+  callerClosers.set(bench, () => caller.close());
+  bench.orchestrator = new TaskOrchestrator({ db, origin: bench.origin, stateDir: bench.config.stateDir, caller });
 }
 
 export interface Workbenches {
@@ -115,6 +120,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     close: async () => {
       // Desktop plans still running become interrupted; they can be continued after the restart.
       localBench.orchestrator?.close(); remoteBench?.orchestrator?.close();
+      await Promise.all([callerClosers.get(localBench)?.(), remoteBench ? callerClosers.get(remoteBench)?.() : undefined].map((p) => p?.catch(() => undefined)));
       // Commands still running at shutdown are stopped, then given a moment to record their end.
       localBench.sessions?.cancelAll(); remoteBench?.sessions?.cancelAll();
       monitor?.stop();

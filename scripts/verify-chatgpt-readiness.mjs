@@ -99,6 +99,37 @@ for (const version of ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']) 
   const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: version, capabilities: {}, clientInfo: { name: 'chatgpt-readiness', version: '1.0.0' } } });
   check(`initialize with protocol ${version} is answered with a version, capabilities and server info`, init.status === 200 && typeof init.json?.result?.protocolVersion === 'string' && Boolean(init.json.result.serverInfo?.name) && Boolean(init.json.result.capabilities?.tools), `${init.json?.result?.protocolVersion ?? init.status} (${init.type.split(';')[0]})`);
 }
+const modernEnvelope = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'chatgpt-readiness', version: '1.0.0' } };
+const rpcModern = async (body, extraHeaders = {}) => {
+  const reply = await fetch(`${origin}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${access}`, 'mcp-protocol-version': '2026-07-28', ...extraHeaders },
+    body: JSON.stringify(body),
+  });
+  const raw = await reply.text();
+  let json = null;
+  if (raw) {
+    const data = (reply.headers.get('content-type') ?? '').includes('event-stream') ? raw.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('') : raw;
+    try { json = JSON.parse(data); } catch { json = null; }
+  }
+  return { status: reply.status, type: reply.headers.get('content-type') ?? '', json, bytes: raw.length };
+};
+const discoverHeaderless = await rpcModern({ jsonrpc: '2.0', id: 'd1', method: 'server/discover', params: { _meta: modernEnvelope } });
+check('2026-07-28 server/discover without Mcp-Method header succeeds (relay-client rebuilds mirror)',
+  discoverHeaderless.status === 200 && Array.isArray(discoverHeaderless.json?.result?.supportedVersions) && discoverHeaderless.json.result.supportedVersions.includes('2026-07-28') && Boolean(discoverHeaderless.json?.result?.capabilities?.tools),
+  `${discoverHeaderless.status} ${JSON.stringify(discoverHeaderless.json?.result?.supportedVersions ?? discoverHeaderless.json?.error)}`);
+const discoverStrict = await rpcModern({ jsonrpc: '2.0', id: 'd2', method: 'server/discover', params: { _meta: modernEnvelope } }, { 'mcp-method': 'server/discover' });
+check('2026-07-28 server/discover with Mcp-Method header succeeds',
+  discoverStrict.status === 200 && Array.isArray(discoverStrict.json?.result?.supportedVersions) && discoverStrict.json.result.supportedVersions.includes('2026-07-28'),
+  `${discoverStrict.status} ${JSON.stringify(discoverStrict.json?.result?.supportedVersions ?? discoverStrict.json?.error)}`);
+const modernList = await rpcModern({ jsonrpc: '2.0', id: 'l1', method: 'tools/list', params: { _meta: modernEnvelope } }, { 'mcp-method': 'tools/list' });
+check('2026-07-28 tools/list returns tools with resultType=complete',
+  modernList.status === 200 && Array.isArray(modernList.json?.result?.tools) && modernList.json.result.tools.length > 0 && modernList.json.result.resultType === 'complete',
+  `${modernList.status}, tools=${modernList.json?.result?.tools?.length ?? 0}, resultType=${modernList.json?.result?.resultType}`);
+const modernCall = await rpcModern({ jsonrpc: '2.0', id: 'c1', method: 'tools/call', params: { name: 'get_capabilities', arguments: {}, _meta: modernEnvelope } }, { 'mcp-method': 'tools/call', 'mcp-name': 'get_capabilities' });
+check('2026-07-28 tools/call get_capabilities with Mcp-Method/Mcp-Name succeeds',
+  modernCall.status === 200 && Array.isArray(modernCall.json?.result?.content) && modernCall.json.result.resultType === 'complete',
+  `${modernCall.status}, resultType=${modernCall.json?.result?.resultType}`);
 const initialized = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, access, '2025-06-18');
 check('the initialized notification is accepted (202 or 200)', [200, 202, 204].includes(initialized.status), `HTTP ${initialized.status}`);
 const ping = await rpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, access, '2025-06-18');
