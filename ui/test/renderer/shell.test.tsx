@@ -89,14 +89,12 @@ describe('application shell', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Halted');
   });
 
-  it('routes by hash and renders planned screens honestly: a badge, the real tool names, no controls', async () => {
-    // The agent workspace is built now; Skills stays planned until the owner defines what a skill is.
+  it('has no placeholder screens: every route in the navigation is built and none renders a "not built" page', async () => {
+    // The owner's rule: no placeholder pages. Skills, the workspace, bridge and computer control were the last planned screens.
+    expect(ROUTES.filter((route) => !route.built).map((route) => route.id)).toEqual([]);
     await mount(harness(ONLINE), '#/skills');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
-    expect(screen.getByText('Not built yet')).toBeInTheDocument();
-    const content = screen.getByRole('main');
-    expect(within(content).queryAllByRole('button')).toHaveLength(0);
-    expect(within(content).queryAllByRole('textbox')).toHaveLength(0);
+    expect(screen.queryByText('Not built yet')).not.toBeInTheDocument();
   });
 
   it('Activity shows only events that really arrived, newest first, and the filter and clear controls work', async () => {

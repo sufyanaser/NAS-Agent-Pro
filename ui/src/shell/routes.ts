@@ -20,7 +20,7 @@ export const ROUTES: RouteSpec[] = [
   { id: 'mcp', icon: 'mcp', title: 'nav.mcp', built: true },
   { id: 'bridge', icon: 'bridge', title: 'nav.bridge', built: true },
   { id: 'computer', icon: 'computer', title: 'nav.computer', built: true },
-  { id: 'skills', icon: 'skills', title: 'nav.skills', built: false, planned: { about: 'planned.skills', tools: [] } },
+  { id: 'skills', icon: 'skills', title: 'nav.skills', built: true },
   { id: 'memory', icon: 'memory', title: 'nav.memory', built: true },
   { id: 'activity', icon: 'activity', title: 'nav.activity', built: true },
   { id: 'settings', icon: 'settings', title: 'nav.settings', built: true },

@@ -4,6 +4,7 @@ import { wizardEn } from './wizard.en';
 import { workspaceEn } from './workspace.en';
 import { voiceEn } from './voice.en';
 
+import { skillsEn } from './skills.en';
 export const en = {
   ...voiceEn,
   'app.name': 'NAS Agent Pro',
@@ -256,7 +257,7 @@ export const en = {
   'settings.voiceState': 'Voice output: {n} Windows voices installed. Arabic voice: {arabic}.',
   'settings.voiceNone': 'No Windows voice is available, so spoken status cannot work.',
   'settings.voiceInput': 'Voice input is not built. It needs a speech engine that the owner has not chosen yet.',
-  ...computerEn, ...bridgeEn, ...wizardEn, ...workspaceEn,
+  ...computerEn, ...bridgeEn, ...wizardEn, ...workspaceEn, ...skillsEn,
 } as const;
 
 export type MessageKey = keyof typeof en;

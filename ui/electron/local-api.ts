@@ -6,6 +6,7 @@ import { handleDesktopRequest, type CallBlocks } from './desktop-api.js';
 import { handleWorkbenchApi, isWorkbenchRequest, validateWorkbenchRequest } from './workbench-api.js';
 import type { WorkbenchRequest } from '../shared/api-workbench.js';
 import type { SetupProbes } from './setup-probes.js';
+import { handleSkillsApi, isSkillsRequest } from './skills-api.js';
 
 export type CallTool = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
 
@@ -36,6 +37,7 @@ export function validateRequest(value: unknown): ApiRequest | null {
 
 /** Runs one allowed request through the daemon's own tools and returns a validated result, or the reason it failed. */
 export async function handleApi(value: unknown, call: CallTool, blocks?: CallBlocks, probes?: SetupProbes): Promise<ApiReply<ApiResults[keyof ApiResults]>> {
+  if (isSkillsRequest(value)) return handleSkillsApi(value, call); // skills_* (electron/skills-api.ts)
   const request = validateRequest(value);
   if (!request) return { ok: false, error: 'This request is not one the desktop window is allowed to make.' };
   try {

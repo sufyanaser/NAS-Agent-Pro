@@ -3,6 +3,7 @@
 import { JOB_STATUSES, type JobOrigin, type JobStatus } from './contracts.js';
 import type { DesktopRequest, DesktopResults } from './desktop-api.js';
 import type { WorkbenchRequest, WorkbenchResults } from './api-workbench.js';
+import type { SkillsRequest, SkillsResults } from './skills-api.js';
 
 export interface TaskSummary {
   id: string; kind: string; origin: JobOrigin; status: JobStatus; source: string; destination: string | null; engine: string | null; expectedSha256: string | null;
@@ -27,9 +28,10 @@ export type ApiRequest =
   | { method: 'memory.get'; id: string }                           // memory_get
   | { method: 'work.list'; status?: WorkStatus }                   // work_list
   | DesktopRequest                                                 // computer control and bridge: shared/desktop-api.ts
-  | WorkbenchRequest;                                              // setup wizard and agent workspace: shared/api-workbench.ts
+  | WorkbenchRequest                                               // setup wizard and agent workspace: shared/api-workbench.ts
+  | SkillsRequest;                                                 // skills manager: shared/skills-api.ts
 
-export interface ApiResults extends DesktopResults, WorkbenchResults {
+export interface ApiResults extends DesktopResults, WorkbenchResults, SkillsResults {
   'tasks.list': TaskSummary[]; 'tasks.detail': TaskDetail; 'tasks.cancel': { cancelled: boolean }; 'hub.servers': HubServer[]; 'hub.tools': HubTool[];
   'memory.search': NoteSummary[]; 'memory.get': Note | null; 'work.list': WorkItem[];
 }

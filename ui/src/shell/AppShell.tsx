@@ -10,6 +10,7 @@ import { Memory } from '../screens/Memory';
 import { Overview } from '../screens/Overview';
 import { Planned } from '../screens/Planned';
 import { Settings } from '../screens/Settings';
+import { Skills } from '../screens/Skills';
 import { Tasks } from '../screens/Tasks';
 import { Wizard, useFirstRunWizard } from '../setup/Wizard';
 import { Workspace } from '../workspace/Workspace';
@@ -32,6 +33,7 @@ function Screen({ route }: { route: RouteSpec }): ReactNode {
     case 'bridge': return <Bridge />;
     case 'workspace': return <Workspace />;
     case 'setup': return <Wizard />;
+    case 'skills': return <Skills />;
     default: return <Planned route={route} />;
   }
 }
