@@ -8,6 +8,7 @@ import { Memory } from '../screens/Memory';
 import { Overview } from '../screens/Overview';
 import { Planned } from '../screens/Planned';
 import { Settings } from '../screens/Settings';
+import { Skills } from '../screens/Skills';
 import { Tasks } from '../screens/Tasks';
 import { useApp } from '../state/app-state';
 import { ROUTES, routeFromHash, type RouteSpec } from './routes';
@@ -24,6 +25,7 @@ function Screen({ route }: { route: RouteSpec }): ReactNode {
     case 'tasks': return <Tasks />;
     case 'mcp': return <Mcp />;
     case 'memory': return <Memory />;
+    case 'skills': return <Skills />;
     default: return <Planned route={route} />;
   }
 }

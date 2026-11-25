@@ -2,6 +2,14 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude agent — Skills Manager screen (branch `ui-skills`)
+
+- **Request (lead, owner decision):** replace the Skills "not built yet" page with a real Skills Manager over the daemon's new `skills_*` tools (daemon branch `skills-daemon`).
+- **Added (new files):** `ui/shared/skills-api.ts` (seven fixed requests and answer validators), `ui/electron/skills-api.ts` (main-process validation and mapping to `skills_list`, `skills_get`, `skills_update`, `skills_set_enabled`, `skills_set_categories`, `skills_set_projects`, `skills_import`), `ui/src/screens/Skills.tsx`, `skills-logic.ts`, `skills.css`, `ui/src/i18n/skills.en.ts` / `skills.ar.ts`, three test files (30 tests). Small edits: `local-api.ts` (import and one delegation line, plus a default branch), `shared/api.ts` (request and result unions), `en.ts`/`ar.ts` (one spread each), `routes.ts` (skills built), `AppShell.tsx` (one case).
+- **Screen:** dense table with search, category and state filters, roots and discovery problems; detail pane with frontmatter fields, tool requirements and availability, categories, projects, files (text files viewable), SKILL.md editor with sha conflict handling (keep, load disk version, overwrite with the current sha), unsaved-changes guard and an in-memory draft kept across screen changes; enable/disable (flag, or rename on writable roots); import by path with a second confirmation for scripts; feature-off state showing the daemon's example config, no controls.
+- **Checks:** `npm run verify` in `ui/` PASS (lint, typecheck, **190 of 190 tests**, build). Electron not launched and `verify:app` not run (lead's live check after the merge): NOT VERIFIED live. No push.
+
+
 ## 2026-11-25 (later still) — Claude — Mini & Pets companion (stage 5)
 
 - Tool/author: Claude. Branch `feature/desktop-ui`. Nothing pushed, no daemon file changed. Owner chose "Companion" as the next step.
