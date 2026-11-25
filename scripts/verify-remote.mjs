@@ -93,7 +93,10 @@ try {
   check('tool list through the relay', ['cancel_task', 'get_capabilities', 'get_result', 'get_status', 'list_tasks', 'submit_task'].every((name) => tools.includes(name)), tools.join(','));
   // Interactive session tools (fs_*, run_command, git...) are offered when the owner switched them on in `remote.interactive`;
   // they work inside the remote roots only (see scripts/verify-workflow.mjs). What must never appear is a shell, the hub or desktop control.
-  check('no shell, hub, command-task or desktop tool is exposed', !tools.some((name) => /(^|_)(shell|exec)(_|$)|^hub_|^submit_command_task$|^submit_computer_task$|^computer_|^read_file$|^write_file$/i.test(name)), tools.filter((name) => /shell|exec|hub_|computer_/.test(name)).join(','));
+  check('no shell, hub or command-task tool is exposed', !tools.some((name) => /(^|_)(shell|exec)(_|$)|^hub_|^submit_command_task$|^submit_computer_task$|^read_file$|^write_file$/i.test(name)), tools.filter((name) => /shell|exec|hub_|submit_computer/.test(name)).join(','));
+  // Desktop tools reach a remote client exactly when the owner switched remote.interactive.computer on.
+  const remoteComputer = config.remote?.interactive?.computer === true;
+  check(`desktop tools are exposed only when remote.interactive.computer is on (it is ${remoteComputer ? 'on' : 'off'})`, tools.some((name) => name.startsWith('computer_')) === remoteComputer);
   const capabilities = (await call('get_capabilities')).value;
   check('capability discovery reports the remote scope', capabilities.connection === 'remote' && JSON.stringify(capabilities.readRoots) === JSON.stringify(config.remote.readRoots), capabilities.taskKinds.join(','));
 

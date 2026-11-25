@@ -7,6 +7,7 @@ import { SessionService } from './sessions.js';
 import { MemoryService } from './memory.js';
 import { BrowserFacade, ComputerFacade, VisionFacade } from './interactive.js';
 import { BridgeService } from './bridge.js';
+import { BridgeMonitor } from './bridge-monitor.js';
 import { DesktopHost } from './desktop-host.js';
 import { Vision } from './vision.js';
 import { WindowManager } from './window-manager.js';
@@ -54,6 +55,8 @@ export interface Workbenches {
   db: DatabaseSync;
   local: Workbench;
   remote?: Workbench;
+  /** Live bridge monitoring; the daemon starts it, other processes only read what it recorded. */
+  monitor?: BridgeMonitor;
   /** The computer-use driver on the shared desktop host, for computer_task jobs (absent without a host: not Windows, or desktop control off). */
   computerDriver?: ComputerDriver;
   close(): Promise<void>;
@@ -82,11 +85,12 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const computerDriver = host && wantsComputer ? hostDriver(host, config) : undefined;
   const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined, host ? new InputControl(host, config) : undefined) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
+  const monitor = bridgeOn ? new BridgeMonitor(db) : undefined;
   const localBench: Workbench = {
     origin: 'local', config, policy: local, git: gitReady, browser, computer, vision,
     sessions: new SessionService({ db, stateDir: config.stateDir, policy: local, config, origin: 'local', commands: nonShell(config) }),
     memory: new MemoryService(db, 'local'),
-    bridge: bridgeOn ? new BridgeService({ db, config, policy: local, origin: 'local' }) : undefined,
+    bridge: bridgeOn ? new BridgeService({ db, config, policy: local, origin: 'local', monitor }) : undefined,
     integrations: new Integrations({ config, db, hub }),
     skills: new SkillsService({ config, db, policy: local, hub }),
   };
@@ -101,18 +105,19 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       sessions: switches.sessions ? new SessionService({ db, stateDir: config.stateDir, policy: remote, config, origin: 'remote',
         commands: switches.commands.filter((name) => nonShell(config).includes(name)) }) : undefined,
       memory: switches.memory ? new MemoryService(db, 'remote') : undefined,
-      bridge: bridgeOn && switches.bridge ? new BridgeService({ db, config, policy: remote, origin: 'remote' }) : undefined,
+      bridge: bridgeOn && switches.bridge ? new BridgeService({ db, config, policy: remote, origin: 'remote', monitor }) : undefined,
     };
   }
   attachOrchestrator(localBench, db);
   if (remoteBench) attachOrchestrator(remoteBench, db);
   return {
-    db, local: localBench, remote: remoteBench, computerDriver,
+    db, local: localBench, remote: remoteBench, monitor, computerDriver,
     close: async () => {
       // Desktop plans still running become interrupted; they can be continued after the restart.
       localBench.orchestrator?.close(); remoteBench?.orchestrator?.close();
       // Commands still running at shutdown are stopped, then given a moment to record their end.
       localBench.sessions?.cancelAll(); remoteBench?.sessions?.cancelAll();
+      monitor?.stop();
       if (stopWatch) clearInterval(stopWatch);
       host?.stop(true);
       await Promise.all([localBench.sessions?.idle(), remoteBench?.sessions?.idle()]);
