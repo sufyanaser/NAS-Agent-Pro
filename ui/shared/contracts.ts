@@ -2,6 +2,7 @@
 // definition is src/events.ts (version 1), and the UI re-validates everything it receives at runtime instead of trusting it.
 
 import type { ApiMethod, ApiReply, ApiRequest, ApiResults } from './api.js';
+import type { ControlRequest } from './desktop-api.js';
 
 export const EVENT_VERSION = 1;
 
@@ -158,8 +159,8 @@ export interface NasBridge {
   setSettings(settings: UiSettings): Promise<UiSettings>;
   /** One of the fixed, validated requests in shared/api.ts. */
   request<M extends ApiMethod>(request: Extract<ApiRequest, { method: M }>): Promise<ApiReply<ApiResults[M]>>;
-  /** The daemon's halt switch, through its own command line. */
-  control(method: 'halt' | 'resume'): Promise<ApiReply<{ output: string }>>;
+  /** The owner's commands through the daemon's own command line: the halt switch, and the desktop emergency stop, resume and approvals (shared/desktop-api.ts). */
+  control(method: ControlRequest): Promise<ApiReply<{ output: string }>>;
   /** Brings the main window forward on a screen. Allowed from the companion. */
   openApp(screen?: ScreenId): void;
   /** Only the companion window may use these; they move and resize the companion window itself. */

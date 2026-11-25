@@ -1,3 +1,5 @@
+import { bridgeAr } from './bridge.ar';
+import { computerAr } from './computer.ar';
 import type { MessageKey } from './en';
 
 export const ar: Record<MessageKey, string> = {
@@ -251,4 +253,5 @@ export const ar: Record<MessageKey, string> = {
   'settings.voiceState': 'الإخراج الصوتي: {n} أصوات ويندوز مثبّتة. صوت عربي: {arabic}.',
   'settings.voiceNone': 'لا يتوفر أي صوت في ويندوز، لذلك لا يمكن نطق الحالات.',
   'settings.voiceInput': 'الإدخال الصوتي غير مبنيّ بعد. يحتاج إلى محرك كلام لم يختره المالك بعد.',
+  ...computerAr, ...bridgeAr,
 };

@@ -165,6 +165,12 @@ export class DaemonLink extends EventEmitter {
    * throws the daemon's own message when the tool reports an error. The renderer never gets this function, only the fixed requests in local-api.ts.
    */
   async callTool(name: string, args: Record<string, unknown>, timeoutMs = 20_000): Promise<unknown> {
+    const content = (await this.callToolBlocks(name, args, timeoutMs)).find((block) => block.type === 'text')?.text ?? '';
+    try { return JSON.parse(content); } catch { throw new Error('The daemon answered with text that is not JSON.'); }
+  }
+
+  /** The same call, returning every content block of a successful answer (a picture arrives as an image block next to its description). */
+  async callToolBlocks(name: string, args: Record<string, unknown>, timeoutMs = 20_000): Promise<{ type: string; text?: string; data?: string; mimeType?: string }[]> {
     if ('error' in this.connection) throw new Error(this.connection.error);
     const token = readToken(this.connection.stateDir, LOCAL_TOKEN_FILE);
     if (!token) throw new Error(`The local access token ${LOCAL_TOKEN_FILE} is missing from the daemon state folder.`);
@@ -179,11 +185,11 @@ export class DaemonLink extends EventEmitter {
     const text = await response.text();
     const json = (response.headers.get('content-type') ?? '').includes('event-stream')
       ? text.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('') : text;
-    const envelope = JSON.parse(json) as { result?: { isError?: boolean; content?: { type: string; text?: string }[] }; error?: { message?: string } };
+    const envelope = JSON.parse(json) as { result?: { isError?: boolean; content?: { type: string; text?: string; data?: string; mimeType?: string }[] }; error?: { message?: string } };
     if (envelope.error) throw new Error(envelope.error.message ?? 'The daemon returned a protocol error.');
-    const content = envelope.result?.content?.find((block) => block.type === 'text')?.text ?? '';
-    if (envelope.result?.isError) throw new Error(content.slice(0, 400) || 'The daemon reported an error.');
-    try { return JSON.parse(content); } catch { throw new Error('The daemon answered with text that is not JSON.'); }
+    const blocks = Array.isArray(envelope.result?.content) ? envelope.result.content : [];
+    if (envelope.result?.isError) throw new Error(blocks.find((block) => block.type === 'text')?.text?.slice(0, 400) || 'The daemon reported an error.');
+    return blocks;
   }
 
   private async refreshCapabilities(): Promise<void> {

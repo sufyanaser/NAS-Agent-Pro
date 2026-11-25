@@ -1,8 +1,10 @@
 import {
   type ApiReply, type ApiRequest, type ApiResults, UUID, WORK_STATUSES, parseHubServers, parseHubTools, parseNote, parseNotes, parseTaskDetail, parseTasks, parseWorkItems,
 } from '../shared/api.js';
+import { validateDesktopRequest } from '../shared/desktop-api.js';
+import { handleDesktopRequest, type CallBlocks } from './desktop-api.js';
 
-export type CallTool = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+export type CallTool = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
 
 const SERVER_NAME = /^[\w.-]{1,64}$/;
 
@@ -24,12 +26,12 @@ export function validateRequest(value: unknown): ApiRequest | null {
     case 'work.list':
       if (raw.status === undefined) return { method: 'work.list' };
       return (WORK_STATUSES as readonly unknown[]).includes(raw.status) ? { method: 'work.list', status: raw.status as 'open' | 'blocked' | 'done' } : null;
-    default: return null;
+    default: return validateDesktopRequest(raw) ?? null;
   }
 }
 
 /** Runs one allowed request through the daemon's own tools and returns a validated result, or the reason it failed. */
-export async function handleApi(value: unknown, call: CallTool): Promise<ApiReply<ApiResults[keyof ApiResults]>> {
+export async function handleApi(value: unknown, call: CallTool, blocks?: CallBlocks): Promise<ApiReply<ApiResults[keyof ApiResults]>> {
   const request = validateRequest(value);
   if (!request) return { ok: false, error: 'This request is not one the desktop window is allowed to make.' };
   try {
@@ -48,6 +50,7 @@ export async function handleApi(value: unknown, call: CallTool): Promise<ApiRepl
       case 'memory.search': return { ok: true, value: parseNotes(await call('memory_search', request.query ? { query: request.query } : {})) };
       case 'memory.get': return { ok: true, value: parseNote(await call('memory_get', { id: request.id })) };
       case 'work.list': return { ok: true, value: parseWorkItems(await call('work_list', request.status ? { status: request.status } : {})) };
+      default: return { ok: true, value: await handleDesktopRequest(request, call, blocks) };
     }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message.slice(0, 400) : String(error) };

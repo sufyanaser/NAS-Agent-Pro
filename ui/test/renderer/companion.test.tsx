@@ -19,7 +19,7 @@ function rig(state: DaemonState = ONLINE, settings: UiSettings = DEFAULT_SETTING
     onState: () => () => undefined, onEvent: () => () => undefined, onSettings: () => () => undefined,
     setSettings: async (next) => next,
     request: (async (request: ApiRequest) => { requests.push(request); return handler ? handler(request) : { ok: false, error: 'unexpected' }; }) as NasBridge['request'],
-    control: async (method) => { controlled.push(method); return { ok: true, value: { output: '' } }; },
+    control: async (method) => { controlled.push(typeof method === 'string' ? method : method.method); return { ok: true, value: { output: '' } }; },
     openApp: (screenId) => { opened.push(screenId); },
     companion: {
       getLayout: async () => layout,

@@ -216,3 +216,9 @@ html[data-view="companion"] body { user-select: none; }
 .companion-form .input { min-width: 0; }
 .switch-row { display: flex; align-items: center; gap: var(--space-3); min-height: var(--target-min); }
 .switch-row input { width: 18px; height: 18px; accent-color: var(--color-accent); }
+
+/* Stage 2b: computer control and conversation bridge */
+.bare-list { list-style: none; margin: 0; padding: 0; }
+.capture { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.capture img { display: block; max-inline-size: 100%; block-size: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-canvas); }
+.message-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
