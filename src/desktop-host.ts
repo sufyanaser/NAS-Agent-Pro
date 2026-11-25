@@ -66,7 +66,7 @@ export class DesktopHost {
 
   private exchange<T>(action: string, args: Record<string, unknown>, timeoutMs: number): Promise<T> {
     const child = this.child;
-    if (!child) return Promise.reject(new Error('The desktop host is not running'));
+    if (!child || child.killed || child.exitCode !== null || child.stdin.destroyed) return Promise.reject(new Error('The desktop host is not running'));
     const rid = this.nextRid++;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -76,7 +76,13 @@ export class DesktopHost {
         reject(new Error(`The desktop host did not answer ${action} within ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(rid, { resolve: resolve as (value: unknown) => void, reject, timer });
-      child.stdin.write(`${JSON.stringify({ rid, action, args })}\n`);
+      try {
+        child.stdin.write(`${JSON.stringify({ rid, action, args })}\n`);
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(rid);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 
@@ -92,6 +98,7 @@ export class DesktopHost {
     this.child = child;
     this.starts += 1;
     this.buffer = '';
+    child.stdin.on('error', (error) => { this.lastError = error.message; });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => this.onData(chunk));
@@ -103,7 +110,12 @@ export class DesktopHost {
       this.child = undefined;
       this.failAll(`The desktop host stopped (exit code ${code ?? 'none'})`);
     });
-    child.once('error', (error) => { this.lastError = error.message; });
+    child.once('error', (error) => {
+      this.lastError = error.message;
+      if (this.child !== child) return;
+      this.child = undefined;
+      this.failAll(`The desktop host failed to start (${error.message})`);
+    });
     try {
       const pong = await this.exchange<{ elevated?: boolean }>('ping', {}, this.options.startTimeoutMs ?? 20_000);
       this.elevated = pong?.elevated === true;

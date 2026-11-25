@@ -309,8 +309,15 @@ export function assessApp(app: AppDefinition, input: { config: Config; snapshot:
     if (!app.exes.includes(name) && !app.processPattern?.test(name)) return false;
     return !(app.excludePath && proc.path && app.excludePath.test(proc.path));
   });
-  const names = app.exes;
-  const allowed = names.filter((exe) => config.computerUse?.enabled === true && config.computerUse.allowedApps.includes(exe));
+  const matchesExe = (exe: string): boolean => {
+    const lower = exe.toLowerCase();
+    return app.exes.includes(lower) || (app.processPattern?.test(lower) ?? false);
+  };
+  const configuredAllowed = (config.computerUse?.allowedApps ?? []).map((exe) => exe.toLowerCase());
+  const matchingAllowed = configuredAllowed.filter(matchesExe);
+  const matchingRunning = processes.map((proc) => proc.name.toLowerCase()).filter(matchesExe);
+  const names = [...new Set([...app.exes, ...matchingAllowed, ...matchingRunning])];
+  const allowed = config.computerUse?.enabled === true ? names.filter((exe) => configuredAllowed.includes(exe)) : [];
   const denied = names.some((exe) => deniedApps(config).includes(exe));
   const localTier = allowed.map((exe) => tierFor(config, 'local', exe)).find(Boolean) ?? null;
   const remoteTier = allowed.map((exe) => tierFor(config, 'remote', exe)).find(Boolean) ?? null;
@@ -407,7 +414,17 @@ export class Integrations {
   private detect(refresh: boolean): Promise<SystemSnapshot> {
     if (refresh || !this.snapshot || this.now() - this.snapshot.at >= this.cacheMs) {
       const exes = [...new Set(APPS.flatMap((app) => app.exes))];
-      this.snapshot = { at: this.now(), value: this.probe.snapshot(exes) };
+      const pending = this.probe.snapshot(exes).then(
+        (snapshot) => {
+          if (snapshot.error && this.snapshot?.value === pending) this.snapshot = undefined;
+          return snapshot;
+        },
+        (error: unknown) => {
+          if (this.snapshot?.value === pending) this.snapshot = undefined;
+          throw error;
+        },
+      );
+      this.snapshot = { at: this.now(), value: pending };
     }
     return this.snapshot.value;
   }

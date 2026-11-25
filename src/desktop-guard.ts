@@ -108,23 +108,39 @@ export function decideApproval(db: DatabaseSync, id: string, approve: boolean): 
 export function tierFor(config: Config, origin: JobOrigin, app: string): DesktopTier | undefined {
   const settings = config.computerUse;
   const name = app.toLowerCase();
-  if (!settings?.enabled || !settings.allowedApps.includes(name) || deniedApps(config).includes(name)) return undefined;
-  const local: DesktopTier = settings.apps?.[name] ?? (settings.manage ? 'manage' : 'interact');
+  const permitted = settings?.allowedApps.some((item) => item.toLowerCase() === name) ?? false;
+  if (!settings?.enabled || !permitted || deniedApps(config).includes(name)) return undefined;
+  const localApps = settings.apps ? Object.fromEntries(Object.entries(settings.apps).map(([key, value]) => [key.toLowerCase(), value])) : undefined;
+  const local: DesktopTier = localApps?.[name] ?? (settings.manage ? 'manage' : 'interact');
   if (origin === 'local') return local;
   if (!config.remote?.interactive.computer) return undefined;
   // A remote client gets only what remote.interactive.desktop grants per application (observe when it names none), never above the PC's tier.
-  const granted = config.remote.interactive.desktop?.[name] ?? 'observe';
+  const remoteApps = config.remote.interactive.desktop
+    ? Object.fromEntries(Object.entries(config.remote.interactive.desktop).map(([key, value]) => [key.toLowerCase(), value]))
+    : undefined;
+  const granted = remoteApps?.[name] ?? 'observe';
   return rank(granted) < rank(local) ? granted : local;
 }
 
 /** The permitted applications an origin may use at the given tier or above. */
 export function appsAt(config: Config, origin: JobOrigin, tier: DesktopTier): string[] {
-  return (config.computerUse?.allowedApps ?? []).filter((app) => { const has = tierFor(config, origin, app); return has !== undefined && rank(has) >= rank(tier); });
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of config.computerUse?.allowedApps ?? []) {
+    const app = raw.toLowerCase();
+    if (seen.has(app)) continue;
+    seen.add(app);
+    const has = tierFor(config, origin, app);
+    if (has !== undefined && rank(has) >= rank(tier)) out.push(app);
+  }
+  return out;
 }
 
-/** The tier a computer-use step needs: reading needs observe, anything that changes the window needs interact. */
+/** The tier a computer-use step needs: reading needs observe, close_window needs manage, anything else needs interact. */
 export function tierOfStep(action: string): DesktopTier {
-  return ['list_windows', 'tree', 'read_text', 'screenshot'].includes(action) ? 'observe' : 'interact';
+  if (['list_windows', 'tree', 'read_text', 'screenshot'].includes(action)) return 'observe';
+  if (action === 'close_window') return 'manage';
+  return 'interact';
 }
 
 export class DesktopGuard {
