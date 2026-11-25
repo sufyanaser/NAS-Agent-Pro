@@ -412,3 +412,23 @@ Recorded as evidence in the registry: visual window, capture, click, type_text, 
 - Before typing, the active tab had switched back to the owner's document, while the Figwright plugin showed activity from another session on that file. The run stopped without input.
 - The empty `Untitled` tab created by the test is still open.
 - Typing in Figma remains NOT VERIFIED until Figma is free.
+
+## 16. Acceptance from an ordinary ChatGPT conversation (2026-11-25)
+
+Run in ChatGPT's ordinary Chat mode (not Work), on the owner's account, after "Refresh tools" on the NAS Agent Pro connector. Each claim below was checked against the daemon's audit log or database.
+
+| Step | Result |
+|---|---|
+| `desktop_status` | PASS: budget 66,000, stop off, tiers Notepad manage, Figma and Photoshop interact |
+| `desktop_apps` | PASS: the test Notepad window found (handle, title, display) |
+| Arabic input | PASS: `desktop_find`, `desktop_input` type, `desktop_element` read returned exactly "مرحبا من ChatGPT ١٢٣ — NAS Agent Pro" (36 characters, Arabic digits and the long dash included) |
+| Picture delivery | PASS: `desktop_capture` of the window arrived (793x674 PNG, 27,288 characters); ChatGPT described the window, the typed line and the status bar; `vision_view` tile 0,0 arrived |
+| Multi-step task | PASS: `desktop_task_start` with four steps (Ctrl+A, type an Arabic sentence with a text expectation and evidence, Ctrl+A, Delete): 4 of 4 succeeded in 986 ms, expectation met, evidence capture kept, audit ids returned. The document read back empty afterwards (checked on the PC). |
+| Browser picture of a long page | First FAIL, then PASS after two fixes (below): the picture of en.wikipedia.org/wiki/Baghdad arrived (922x518, 65,504 characters) with the note that the whole page was not captured, and `vision_view` showed its tile |
+| Approval gate | PASS: `desktop_launch notepad.exe` answered `approval_required` with an id; nothing was launched; ChatGPT did not retry |
+
+**Defect found and fixed in this run:** after a full-page capture of a long page times out, the page stays busy and later captures time out too. The first fix (retry the visible part) still failed from ChatGPT. The visible part is now captured first, while the page is free, and returned with a note when the whole page cannot be captured (commit f28cad6).
+
+**Notes from ChatGPT, open:** `approval_required` is returned as a tool error, which ChatGPT shows as an error code although it is an expected state; pictures arrive in a separate content item from the text block. Neither blocks use.
+
+**Not verified from ChatGPT:** Figma and Photoshop (Photoshop was verified through the same tools on the PC, section 15; Figma typing was stopped by the guard); an approved launch or close (the owner approves on the PC); the emergency stop thrown from ChatGPT (verified through the same tool on the PC, section 9).

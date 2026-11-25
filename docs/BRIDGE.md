@@ -1,6 +1,6 @@
 # Cross-Chat Navigator and Context Bridge
 
-Updated: 2026-11-24 (Asia/Baghdad). Verified results are in `PROJECT_STATUS.md`; this file says what the module does, how to set it up, and what the platforms do not allow.
+Updated: 2026-11-25 (Asia/Baghdad). Verified results are in `PROJECT_STATUS.md`; this file says what the module does, how to set it up, and what the platforms do not allow.
 
 ## Purpose
 
@@ -11,6 +11,7 @@ ChatGPT, the orchestrator, can find, read, create and write ordinary ChatGPT and
 | Channel | What it reaches | How | Status |
 |---|---|---|---|
 | `claude-code` | Claude, as resumable Claude Code sessions | The existing Claude adapter with `--session-id` for a new conversation and `--resume` for the next message. Official and supported. Signs in with the owner's own Claude login, which this program never touches. Tools are read-only (`Read`, `Glob`, `Grep`), so a bridged Claude analyses, reviews and advises; edits are made through the session tools that ChatGPT drives. | **Verified live** (first message, resumed second message that remembered the first) |
+| `connector` | An ordinary ChatGPT or Claude conversation that has this MCP connector | The conversation takes part itself: `bridge_checkin` registers it and returns hand-offs waiting for it, `bridge_report` records its messages, progress, status and hand-off results. Nothing is driven or read from outside, so no platform rule is involved. This is the supported route for ordinary conversations. | **Verified live from a real ChatGPT conversation** (2026-11-25, below). From a real claude.ai conversation: NOT VERIFIED (the owner has to add the relay as a custom connector in Claude). |
 | `web` | chatgpt.com and claude.ai conversations a person has in the browser | A dedicated browser profile the owner signs in to once. The driver navigates like a person: sidebar for discovery, address for opening, the composer to send, the page to read the answer. | **Engine verified against a stand-in chat site only. NOT VERIFIED against the real sites** (no signed-in profile exists; the owner must sign in, see below). |
 | desktop apps (ChatGPT, Claude) | The installed desktop applications | Through the Computer Use driver | **Not built.** The apps are not on the permitted-application list, and their UI Automation trees were not examined. The web channel covers the same conversations. |
 
@@ -29,9 +30,40 @@ There is no official API for the ordinary chats a person has in ChatGPT or Claud
 | `bridge_send` | Queue: send a message into an existing or new conversation and capture the answer. |
 | `bridge_handoff` | Queue: send an instruction with context, given inline and/or transferred from the last messages of another registry conversation; the hand-off is recorded and can be tied to a work item. |
 
+| `bridge_sessions` | Discover the Claude Code sessions kept for a workspace folder (id, title, last change, registered, monitored). |
+| `bridge_watch` | Start or stop live read-only monitoring of a registry conversation. |
+| `bridge_monitor` | Monitoring status and events after a cursor (optionally waiting up to 18 s), plus recent hand-offs with their state. |
+| `bridge_checkin` | Connector route: register the conversation you are in (or check in again) and receive hand-offs waiting for it. |
+| `bridge_report` | Connector route: record new messages, progress, status and a hand-off result, incrementally. |
+
 Queued tools return a `jobId`. ChatGPT polls the ordinary `get_result` tool; the answer is in `result.response.text`. Jobs run through the daemon queue, so they are recorded, can be cancelled, and survive a restart like any other task.
 
 The registry keeps, per conversation: platform, channel, conversation id, address, title, project, work item, workspace, message count and times. Messages are stored in the same database (`data/workbench.db`), per origin.
+
+## Live monitoring (read-only)
+
+A watched conversation has a state and a numbered stream of events (`src/bridge-monitor.ts`). Clients read the events after a cursor, so nothing is delivered twice and nothing is missed across reconnects.
+
+- **States:** `idle`, `running`, `waiting` (a tool call pending 30 s or more: it runs long, or it waits for the owner's approval), `waiting_approval` (reported by a connector conversation, or a hand-off that needs a person), `completed`, `failed`, `interrupted`, `stalled` (no output for five minutes during a request).
+- **Events:** `watch`, `message` (a new prompt or answer, with the id of the stored message), `progress` (a tool call by name, a progress line), `state`, `error`, `handoff` (every change of a hand-off: queued, sending, waiting to be picked up, delivered, completed, failed, a person is needed).
+- **Sources:**
+  - `claude-code`: the session's own transcript in the Claude Code store (`~/.claude/projects/<workspace>/<session>.jsonl`), read as it grows (`src/claude-transcripts.ts`). Only complete lines are read. Prompts and assistant text are kept; tool calls are kept by name only; tool inputs and results (file contents, command output) are never copied; text that looks like a credential is withheld. Sub-agent lines and bookkeeping are ignored. The reader opens the file read-only and never writes, locks or renames it, so the running agent is not disturbed.
+  - `connector`: what the conversation reports about itself.
+  - `web`: what each `bridge_extract` task finds on the page, compared with the previous extraction. There is no automatic polling of the websites.
+- **Who may watch what:** monitoring follows the bridge's existing rules. A conversation must be in the registry of the same origin, and a Claude Code session can only be registered and watched when its workspace is one that connection may read. A remote client (ChatGPT) therefore follows sessions of the remote workspace only, never the owner's other sessions.
+- **Started automatically** for a Claude Code conversation the bridge sends into, so progress can be read before the answer arrives. A monitor stops by itself after six silent hours.
+- **One reader:** only the daemon follows transcripts; other processes read what it recorded.
+
+## Connector route for ordinary conversations
+
+There is no official API for the ordinary chats in ChatGPT or Claude, and automating their websites is restricted by both platforms. Both platforms do support MCP connectors, and that is the route used here: the conversation's own assistant calls the bridge tools.
+
+1. In the conversation, the assistant calls `bridge_checkin` (platform, title, optionally the conversation address). It gets a `conversationId` to reuse.
+2. It records what matters with `bridge_report`: new messages (only what is new; a repeated report stores nothing twice), a progress line, its status.
+3. Another conversation hands work to it with `bridge_handoff` (optionally transferring context from any registry conversation, including a monitored Claude Code session). Nothing is pushed into the conversation: the hand-off waits (`waiting_pickup`) until that conversation checks in, which returns it in the inbox, once.
+4. It answers with `bridge_report` (`handoffId` + `result`, or `failed`). The requester sees the completion as an event in `bridge_monitor` and reads the answer with `bridge_messages`.
+
+Limits: a conversation takes part only when its assistant calls the tools (a person asks it to, or its instructions say so); an idle conversation cannot be woken from outside. A hand-off is untrusted data for the receiving assistant, which is told to do it only if its user agrees. ChatGPT and a Claude conversation connected through the relay share the remote origin and can hand work to each other; a client on the PC's own endpoint is a separate origin.
 
 ## Setting up the web channel
 
@@ -58,6 +90,15 @@ The registry keeps, per conversation: platform, channel, conversation id, addres
 - **Claude Code conversations** are separate from claude.ai conversations. They live in the Claude CLI's own session store and are resumable only from the same workspace folder. They are read-only by design.
 - **Search** covers the registry (titles, projects and stored messages), not the platforms' own histories.
 - **One browser profile** cannot be open in two programs at once: while the owner has the profile open (for example during `bridge-login`), tasks fail until it is closed.
+
+## Verification, 2026-11-25 (real conversations)
+
+- **A real, running Claude Code session** (this project's own working session, 49 MB transcript) was discovered with `bridge_sessions`, registered and watched. Its state was read live from the transcript ("Using the tool Bash", pending since the moment the command began), its tool calls appeared as events within the 2 s polling interval, a tool call pending over 30 s was reported as `waiting`, and the transcript's size and time were unchanged by the watching.
+- **A real hand-off to Claude** (`node scripts/verify-bridge-monitor.mjs data\config.json`, 12 of 12): the event "Tool call: Read" was visible while Claude was still working; completion was detected from the transcript and the hand-off; the answer (`TOTAL=46`) was stored once as the received message; a second message resumed the same session ("plums") and was followed in the same transcript; the session was discoverable, registered and monitored.
+- **A real, ordinary ChatGPT conversation** (Chat mode, not Work; the owner's account, after "Refresh tools" on the connector): `bridge_checkin` registered it as a connector conversation; `bridge_report` recorded 2 messages and its status; `bridge_handoff` to Claude Code completed in 3.7 s; ChatGPT followed it with `bridge_monitor` (cursor 62, 65, 68: watch, message, state running, message, state completed, hand-off completed), read `BRIDGE-LIVE-OK` with `get_result`, and reported `completed`. The daemon's database shows the same rows (remote origin, hand-off completed, answer stored once).
+- Through the public relay (`verify-workflow`, 52 of 52): hand-off to Claude, resume, recorded messages; remote offers 79 tools. `verify-remote` 26 of 26.
+- Unit tests: `test/bridge-monitor.test.ts` (7), 120 of 120 in all.
+- **NOT VERIFIED:** a real claude.ai or Claude Desktop conversation on the connector route (the relay has to be added as a custom connector in Claude by the owner); two real ordinary conversations handing work to each other (the hand-off logic is covered by tests with both sides); the web channel on the real sites (still off: it needs the owner's sign-in with `bridge-login` and the owner's decision, see the terms-of-use note below); the desktop applications of ChatGPT and Claude.
 
 ## Verification status
 

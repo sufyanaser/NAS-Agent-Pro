@@ -2,6 +2,20 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude — bridge monitoring, connector route, ChatGPT acceptance
+
+- **Request (owner):** complete the Cross-Chat Navigator and Context Bridge: enable and verify the ordinary ChatGPT and Claude channels through supported integrations; discovery; live monitoring; incremental capture; two-way hand-off; detection of completion, errors, interruptions and approval requests; status and events through MCP and the Bridge screen; read-only monitoring; no bypassing of platform rules; verify on real conversations.
+- **Decision:** ordinary conversations take part through the MCP connector itself (`bridge_checkin`, `bridge_report`), which both platforms support; nothing is automated on their websites. The web channel stays off: it needs the owner's sign-in and decision, and both platforms restrict automated use of their sites.
+- **Added:** `src/bridge-monitor.ts`, `src/claude-transcripts.ts`, five tools in `src/bridge.ts`, `test/bridge-monitor.test.ts` (7), `scripts/verify-bridge-monitor.mjs`. The daemon starts the monitor; `verify-remote` made config-aware for desktop tools.
+- **Checks (actual):** typecheck, lint, tests 120/120; `verify-bridge-monitor` 12/12 on real conversations; `verify-remote` 26/26; `verify-workflow` 52/52 (79 remote tools).
+- **Real ChatGPT conversations (Chrome, the owner's account, ordinary Chat mode):**
+  - "Refresh tools" clicked on the connector (asked for by the owner).
+  - Bridge run 7/7: check-in, report, hand-off to Claude Code, monitoring by cursor, answer read, completion reported. The database matches.
+  - Desktop acceptance 7/7 after one fix (DESKTOP-CONTROL section 16). The long-page screenshot failed twice from ChatGPT; fixed by capturing the visible part first (f28cad6) and confirmed by ChatGPT.
+- **Commits:** 5d342e5 (bridge), f28cad6 (screenshot order), this entry.
+- **Left as is:** two test chats in the owner's ChatGPT history; one ChatGPT tab the extension could not close; this session is still registered and watched in the local registry (stop with `bridge_watch` stop).
+- **Next:** the monitoring view in the Bridge screen once the UI fix agent has finished; the owner adds the relay as a custom connector in Claude to verify that side.
+
 ## 2026-11-25 — Claude agent — Skills Manager, daemon side (branch `skills-daemon`)
 
 - **Request (lead, owner decision):** SKILL.md discovery, import, editing, enable/disable, categories, tool requirements and project association; PC connection only; no new dependencies.

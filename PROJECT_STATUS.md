@@ -47,6 +47,12 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
   - Figma is partly verified: stopped by the guard while another session used the owner's file.
   - The ChatGPT acceptance run and the develop merge wait for browser access.
 - **Skills Manager, daemon side (2026-11-25, agent branch `skills-daemon`, not merged):** seven `skills_*` tools on PC connections only, over a strict `skills` config section (absent = off; the tools say how to enable it). Tests 113/113. Live daemon NOT VERIFIED; the owner config has no `skills` section yet. Desktop UI screen on branch `ui-skills`.
+- **Acceptance from an ordinary ChatGPT conversation (2026-11-25, DESKTOP-CONTROL section 16):** 7 of 7 after one fix: status, discovery, Arabic input read back exactly, pictures seen, a four-step task with a check and evidence, a long-page browser picture, the approval gate.
+- **Cross-chat bridge completed (2026-11-25, docs/BRIDGE.md):**
+  - Live read-only monitoring, session discovery and the connector route for ordinary conversations; five new tools (`bridge_sessions`, `bridge_watch`, `bridge_monitor`, `bridge_checkin`, `bridge_report`).
+  - VERIFIED on real conversations: a running Claude Code session followed live; a real Claude hand-off with progress before the answer (`verify-bridge-monitor` 12/12); a real ordinary ChatGPT conversation using the connector route end to end.
+  - NOT VERIFIED: a real claude.ai conversation on the connector route (the owner adds the relay as a custom connector in Claude); the web channel on the real sites (off; owner's sign-in and decision).
+  - PENDING: the monitoring view in the Conversation Bridge screen (after the UI fixes land).
 - **Owner decisions pending (earlier list, partly done):**
   - Enable `remote.interactive.computer`, with tiers and approvals, for desktop control from ChatGPT.
   - Enable `computerUse.manage` and `screenCapture` locally.
