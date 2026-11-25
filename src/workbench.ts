@@ -11,6 +11,8 @@ import { DesktopHost } from './desktop-host.js';
 import { Vision } from './vision.js';
 import { WindowManager } from './window-manager.js';
 import { InputControl } from './input-control.js';
+import { hostDriver } from './host-driver.js';
+import type { ComputerDriver } from './computer-use.js';
 import { readStop } from './desktop-guard.js';
 import { Integrations } from './integrations.js';
 import { TaskOrchestrator } from './orchestrator.js';
@@ -49,6 +51,8 @@ export interface Workbenches {
   db: DatabaseSync;
   local: Workbench;
   remote?: Workbench;
+  /** The computer-use driver on the shared desktop host, for computer_task jobs (absent without a host: not Windows, or desktop control off). */
+  computerDriver?: ComputerDriver;
   close(): Promise<void>;
 }
 
@@ -71,7 +75,9 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const stopWatch = host ? setInterval(() => { if (host.telemetry().running && readStop(config.stateDir).stopped) host.stop(); }, 1_000) : undefined;
   stopWatch?.unref();
   const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision) : undefined;
-  const computer = wantsComputer ? new ComputerFacade(config, db, undefined, vision?.vision, host ? new WindowManager(host, config) : undefined, host ? new InputControl(host, config) : undefined) : undefined;
+  // The computer_* steps run on the same host as the desktop tools; the old per-call driver remains only where no host exists.
+  const computerDriver = host && wantsComputer ? hostDriver(host, config) : undefined;
+  const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined, host ? new InputControl(host, config) : undefined) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const localBench: Workbench = {
     origin: 'local', config, policy: local, git: gitReady, browser, computer, vision,
@@ -97,7 +103,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   attachOrchestrator(localBench, db);
   if (remoteBench) attachOrchestrator(remoteBench, db);
   return {
-    db, local: localBench, remote: remoteBench,
+    db, local: localBench, remote: remoteBench, computerDriver,
     close: async () => {
       // Desktop plans still running become interrupted; they can be continued after the restart.
       localBench.orchestrator?.close(); remoteBench?.orchestrator?.close();

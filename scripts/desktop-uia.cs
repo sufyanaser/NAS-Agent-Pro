@@ -164,6 +164,7 @@ public static class NasUia {
     bool done = true;
     switch (op) {
       case "read": break;
+      case "read_text": break; // the computer_act read_text step: the same as read, with the value first (see below)
       case "invoke": { var p = (InvokePattern)Need(e, InvokePattern.Pattern, "invoke"); done = Timed(() => p.Invoke(), timeoutMs); break; }
       case "toggle": {
         var p = (TogglePattern)Need(e, TogglePattern.Pattern, "toggle");
@@ -200,6 +201,13 @@ public static class NasUia {
         object p; string text = null;
         if (e.TryGetCurrentPattern(TextPattern.Pattern, out p)) text = ((TextPattern)p).DocumentRange.GetText(20000);
         if (text == null) text = ValueOf(e);
+        if (text == null) text = e.Current.Name;
+        result["text"] = text ?? "";
+      } else if (op == "read_text") {
+        // The order of the old per-call driver: value, then text, then name. A RichEdit document reports an empty value as "" where its
+        // text range still holds the closing paragraph mark.
+        object p; string text = ValueOf(e);
+        if (text == null && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) text = ((TextPattern)p).DocumentRange.GetText(20000);
         if (text == null) text = e.Current.Name;
         result["text"] = text ?? "";
       }

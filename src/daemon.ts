@@ -79,7 +79,7 @@ export class Daemon {
       if (!policy) throw new Error('Remote control is not configured');
       this.events.emit({ type: 'task.started', at: new Date().toISOString(), id: job.id, kind: job.kind, origin: job.origin ?? 'local', attempt: job.attempts });
       const result = await this.executor(job, policy, controller.signal, this.config,
-        { bridge: (job.origin === 'remote' ? this.benches.remote : this.benches.local)?.bridge });
+        { bridge: (job.origin === 'remote' ? this.benches.remote : this.benches.local)?.bridge, computer: this.benches.computerDriver });
       this.ledger.finish(job.id, 'succeeded', result, null);
     } catch (error) {
       if (this.ledger.get(job.id)?.cancelRequested || interruption === 'cancel') this.ledger.finish(job.id, 'cancelled', null, 'Cancelled');
