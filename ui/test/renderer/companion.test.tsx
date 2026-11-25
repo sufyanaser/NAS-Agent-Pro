@@ -158,6 +158,9 @@ describe('Companion: compact commands', () => {
     await run(input, '/tasks');
     expect(await screen.findByText('git_task 7ba3711d Running')).toBeInTheDocument();
     await run(input, '/cancel 7ba3');
+    expect(await screen.findByText('Cancel git_task 7ba3711d? Type /cancel 7ba3 yes to do it.')).toBeInTheDocument();
+    expect(r.requests.some((request) => request.method === 'tasks.cancel')).toBe(false);
+    await run(input, '/cancel 7ba3 yes');
     expect(await screen.findByText('Cancellation requested for git_task 7ba3711d.')).toBeInTheDocument();
     expect(r.requests).toContainEqual({ method: 'tasks.cancel', id: tasks[0]!.id });
   });
@@ -166,8 +169,11 @@ describe('Companion: compact commands', () => {
     const r = rig(ONLINE, DEFAULT_SETTINGS, { mode: 'expanded', edge: null }, handler);
     const input = await openPanel(r);
     await run(input, '/halt');
+    expect(await screen.findByText('This stops new tasks from starting. Type /halt yes to do it.')).toBeInTheDocument();
+    expect(r.controlled).toEqual([]);
+    await run(input, '/halt yes');
     expect(await screen.findByText(/Halt switch turned on/)).toBeInTheDocument();
-    await run(input, '/resume');
+    await run(input, '/resume yes');
     expect(await screen.findByText('Halt switch turned off.')).toBeInTheDocument();
     await run(input, '/open memory');
     expect(await screen.findByText('Opening memory.')).toBeInTheDocument();

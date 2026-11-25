@@ -4,7 +4,8 @@ import type { GitOperation, GitResult, SessionInfo } from '../../shared/api-work
 import { Badge } from '../components/Badge';
 import { useApp } from '../state/app-state';
 import { argsFromText } from './file-edit';
-import { ConfirmButton, Outcome, Untrusted } from './parts';
+import { ConfirmButton } from '../components/Confirm';
+import { Outcome, Untrusted } from './parts';
 
 /** A rollback the daemon refused because files changed outside the session: it touched nothing and listed them. */
 export const conflictsOf = (reply: ApiReply<unknown> | null): string[] => {
@@ -81,9 +82,9 @@ export function ChangesPanel({ info }: { info: SessionInfo }): ReactNode {
         <tbody>
           {[...info.recentChanges].reverse().map((change) => (
             <tr key={change.seq}>
-              <td className="ltr">{num(change.seq)}</td>
-              <td className="ltr">{change.op}{change.undone ? <> <Badge tone="idle">{t('ws.undone')}</Badge></> : null}</td>
-              <td className="ltr mono">{change.path}</td>
+              <td><bdi className="ltr">{num(change.seq)}</bdi></td>
+              <td><bdi className="ltr">{change.op}{change.undone ? <> <Badge tone="idle">{t('ws.undone')}</Badge></> : null}</bdi></td>
+              <td><bdi className="ltr mono">{change.path}</bdi></td>
               <td>{change.at ? <time dateTime={change.at}>{dateTime(change.at)}</time> : t('common.dash')}</td>
             </tr>
           ))}

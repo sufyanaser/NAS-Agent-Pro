@@ -22,7 +22,7 @@ export const voiceEn = {
   'voice.openSettings': 'Voice settings',
 
   'voice.title': 'Voice',
-  'voice.intro': 'Speech runs on this PC with what Windows already has. No audio is stored or sent anywhere. The microphone is used only after you press a speak button, for one command at a time, and a spoken command is only put in the command box: it never runs until you press Run.',
+  'voice.intro': 'Speech runs on this PC with what Windows already has; no audio is stored or sent, and a spoken command only goes into the command box.',
   'voice.checking': 'Checking what Windows has installed.',
   'voice.output': 'Speech output',
   'voice.input': 'Speech input',

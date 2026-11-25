@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ApiReply } from '../../shared/api';
 import { Badge } from '../components/Badge';
+import { ConfirmButton } from '../components/Confirm';
 import { Mascot } from '../components/Mascot';
 import { useApp } from '../state/app-state';
 import type { Tone } from '../state/mascot-state';
@@ -26,7 +27,7 @@ export function useFirstRunWizard(): void {
 
 function TextValue({ value }: { value: Text }): ReactNode {
   const { t } = useApp();
-  return 'text' in value ? <span className={value.ltr ? 'ltr mono' : undefined}>{value.text}</span> : <>{t(value.key, value.params)}</>;
+  return 'text' in value ? (value.ltr ? <bdi className="ltr mono">{value.text}</bdi> : <>{value.text}</>) : <>{t(value.key, value.params)}</>;
 }
 
 function Facts({ facts }: { facts: Fact[] }): ReactNode {
@@ -45,21 +46,14 @@ function Facts({ facts }: { facts: Fact[] }): ReactNode {
 
 function ResumeAction({ onDone }: { onDone: () => void }): ReactNode {
   const { bridge, t } = useApp();
-  const [confirming, setConfirming] = useState(false);
   const [reply, setReply] = useState<ApiReply<{ output: string }> | null>(null);
+  const [busy, setBusy] = useState(false);
   if (!bridge) return null;
+  const resume = (): void => { setBusy(true); void bridge.control('resume').then((answer) => { setReply(answer); setBusy(false); onDone(); }); };
   return (
     <div className="stack">
-      {confirming ? (
-        <div className="confirm" role="alertdialog" aria-label={t('wizard.resume')}>
-          <p>{t('wizard.resumeConfirm')}</p>
-          <div className="row">
-            <button type="button" className="btn" onClick={() => { void bridge.control('resume').then((answer) => { setReply(answer); setConfirming(false); onDone(); }); }}>{t('wizard.resumeYes')}</button>
-            <button type="button" className="btn" onClick={() => setConfirming(false)}>{t('wizard.keep')}</button>
-          </div>
-        </div>
-      ) : <div><button type="button" className="btn" onClick={() => setConfirming(true)}>{t('wizard.resume')}</button></div>}
-      {reply ? <p className={reply.ok ? 'page-intro' : 'notice'} role="status">{reply.ok ? t('wizard.resumeDone') : `${t('common.error')} ${reply.error}`}</p> : null}
+      <div><ConfirmButton label={t('wizard.resume')} question={t('wizard.resumeConfirm')} yes={t('wizard.resumeYes')} danger={false} className="btn" busy={busy} onConfirm={resume} /></div>
+      {reply ? <p className="notice" data-tone={reply.ok ? 'ok' : undefined} role={reply.ok ? 'status' : 'alert'}>{reply.ok ? t('wizard.resumeDone') : `${t('common.error')} ${reply.error}`}</p> : null}
     </div>
   );
 }
@@ -68,7 +62,7 @@ function StepBody({ view, actions }: { view: StepView; actions?: ReactNode }): R
   const { t } = useApp();
   return (
     <>
-      <p className="page-intro">{t(`wizard.about.${view.id}`)}</p>
+      <p className="muted">{t(`wizard.about.${view.id}`)}</p>
       <Facts facts={view.facts} />
       {view.detail ? (<><h3>{t('wizard.answer')}</h3><pre className="code ltr">{view.detail}</pre></>) : null}
       {view.fixes.length > 0 ? (
@@ -90,7 +84,7 @@ function StepBody({ view, actions }: { view: StepView; actions?: ReactNode }): R
   );
 }
 
-const TONE_TEXT: Record<Tone, 'wizard.tone.ok' | 'wizard.tone.warn' | 'wizard.tone.bad' | 'wizard.tone.idle'> = { ok: 'wizard.tone.ok', warn: 'wizard.tone.warn', bad: 'wizard.tone.bad', idle: 'wizard.tone.idle' };
+const TONE_TEXT: Record<Tone, 'wizard.tone.ok' | 'wizard.tone.warn' | 'wizard.tone.bad' | 'wizard.tone.idle'> = { ok: 'wizard.tone.ok', active: 'wizard.tone.idle', warn: 'wizard.tone.warn', bad: 'wizard.tone.bad', idle: 'wizard.tone.idle' };
 
 export function Wizard(): ReactNode {
   const { state, request, t, num, dir, settings, setSettings, dateTime } = useApp();

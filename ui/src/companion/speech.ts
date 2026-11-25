@@ -1,22 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Lang, MessageKey } from '../i18n';
 import type { MascotView } from '../state/mascot-state';
 
-// Spoken status uses the voices Windows already has, through the browser engine's speechSynthesis. Nothing is sent anywhere and no engine is added.
-// Voice input and the choice of voice and rate live in src/voice (provider registry); spoken status can use them through the say parameter.
+// Spoken status uses the voices Windows already has. There is one speech path: the voice registry in src/voice chooses the provider,
+// the voice and the rate (the companion passes its say function in); speak() below is only the fallback of the browser engine's
+// speechSynthesis. Nothing is sent anywhere and no engine is added. What is installed is reported by the voice registry (Settings, Voice).
 
-export interface SpeechSupport { available: boolean; voices: number; arabic: boolean }
-
-type Synth = Pick<SpeechSynthesis, 'getVoices' | 'speak' | 'cancel'> & Partial<Pick<SpeechSynthesis, 'addEventListener' | 'removeEventListener'>>;
+type Synth = Pick<SpeechSynthesis, 'getVoices' | 'speak' | 'cancel'>;
 type UtteranceCtor = new (text: string) => SpeechSynthesisUtterance;
 
 const synthOf = (): Synth | undefined => (typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : undefined);
-
-export function speechSupport(synth: Synth | undefined = synthOf()): SpeechSupport {
-  if (!synth) return { available: false, voices: 0, arabic: false };
-  const voices = synth.getVoices();
-  return { available: voices.length > 0, voices: voices.length, arabic: voices.some((voice) => voice.lang.toLowerCase().startsWith('ar')) };
-}
 
 /** The voice for a language: an exact language match first, then the same language family. Never a voice of another language. */
 export function pickVoice(voices: SpeechSynthesisVoice[], lang: Lang): SpeechSynthesisVoice | undefined {
@@ -37,19 +30,6 @@ export function speak(text: string, lang: Lang, synth: Synth | undefined = synth
   return true;
 }
 
-/** Voices load after the page starts; this follows them so the settings line and the speaker stay accurate. */
-export function useSpeechSupport(): SpeechSupport {
-  const [support, setSupport] = useState<SpeechSupport>(() => speechSupport());
-  useEffect(() => {
-    const synth = synthOf();
-    if (!synth?.addEventListener) return;
-    const refresh = (): void => setSupport(speechSupport(synth));
-    synth.addEventListener('voiceschanged', refresh);
-    return () => synth.removeEventListener?.('voiceschanged', refresh);
-  }, []);
-  return support;
-}
-
 /** Only these changes are worth interrupting someone for; routine work (idle, queued, running) stays silent. */
 export const SPOKEN: ReadonlySet<MessageKey> = new Set<MessageKey>(['hero.success', 'hero.failed', 'hero.halted', 'hero.relayDown', 'hero.offline', 'hero.recovered']);
 
@@ -62,4 +42,22 @@ export function useAnnouncements(view: MascotView, enabled: boolean, lang: Lang,
     if (!enabled || before === undefined || before === view.heading || !SPOKEN.has(view.heading)) return;
     say(`${t(view.heading)}. ${t(view.text)}`, lang);
   }, [view.heading, view.text, enabled, lang, t, say]);
+}
+
+/**
+ * Says "an approval is waiting" when the number of desktop requests waiting for the owner really goes up: never on first display,
+ * never when it goes down or stays, never when it is not known, never when spoken status is off.
+ */
+export function shouldAnnounceApprovals(before: number | null | undefined, now: number | null): boolean {
+  return before !== undefined && before !== null && now !== null && now > before;
+}
+
+export function useApprovalAnnouncement(count: number | null, enabled: boolean, lang: Lang, text: (n: number) => string, say: (text: string, lang: Lang) => unknown = speak): void {
+  const previous = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    const before = previous.current;
+    // Unknown (null) does not reset what was known: a missed poll followed by the same count is not an increase.
+    if (count !== null || before === undefined) previous.current = count;
+    if (enabled && shouldAnnounceApprovals(before, count) && count !== null) say(text(count), lang);
+  }, [count, enabled, lang, text, say]);
 }

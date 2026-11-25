@@ -15,6 +15,7 @@ import { Tasks } from '../screens/Tasks';
 import { Wizard, useFirstRunWizard } from '../setup/Wizard';
 import { Workspace } from '../workspace/Workspace';
 import { useApp } from '../state/app-state';
+import { ApprovalsProvider, useApprovals } from '../state/approvals';
 import { ROUTES, routeFromHash, type RouteSpec } from './routes';
 import type { ThemeChoice } from '../../shared/contracts';
 
@@ -48,16 +49,24 @@ function useHashRoute(): RouteSpec {
   return routeFromHash(hash);
 }
 
+/** The whole main window; the approvals poll is shared by the navigation badge and the screens. */
 export function AppShell(): ReactNode {
-  const { t, lang, dir, settings, setSettings } = useApp();
+  return <ApprovalsProvider><Shell /></ApprovalsProvider>;
+}
+
+function Shell(): ReactNode {
+  const { t, num, lang, dir, settings, setSettings } = useApp();
+  const approvals = useApprovals();
   const route = useHashRoute();
+  // The setup wizard is opened from Settings, so Settings stays the current item while it is open (and the indicator stays on it).
+  const navId = route.id === 'setup' ? 'settings' : route.id;
   useFirstRunWizard();
   const nav = useRef<HTMLElement>(null);
   const indicator = useRef<HTMLSpanElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  useNavIndicator(nav, indicator, route.id, lang);
+  useNavIndicator(nav, indicator, navId, lang);
   useRouteTransition(page, route.id, dir === 'rtl');
   useEffect(() => { document.title = `${t(route.title)} · ${t('app.name')}`; }, [route, t]);
 
@@ -74,13 +83,18 @@ export function AppShell(): ReactNode {
         </div>
         <nav className="nav" aria-label={t('a11y.nav')} ref={nav}>
           <span className="nav-indicator" ref={indicator} aria-hidden="true" />
-          {ROUTES.map((item) => (
-            <a key={item.id} className="nav-link" href={`#/${item.id}`} aria-current={item.id === route.id ? 'page' : undefined} title={t(item.title)}>
-              <Icon name={item.icon} />
-              <span className="nav-label">{t(item.title)}</span>
-              {item.built ? null : <span className="nav-soon">{t('nav.soon')}</span>}
-            </a>
-          ))}
+          {ROUTES.map((item) => {
+            const waiting = item.id === 'computer' && approvals !== null && approvals > 0 ? approvals : 0;
+            const name = waiting > 0 ? `${t(item.title)}, ${t('approvals.waiting', { n: num(waiting) })}` : t(item.title);
+            return (
+              <a key={item.id} className="nav-link" href={`#/${item.id}`} aria-current={item.id === navId ? 'page' : undefined} title={name}>
+                <Icon name={item.icon} />
+                <span className="nav-label">{t(item.title)}</span>
+                {waiting > 0 ? <><span className="nav-badge" aria-hidden="true">{num(waiting)}</span><span className="visually-hidden">{t('approvals.waiting', { n: num(waiting) })}</span></> : null}
+                {item.built ? null : <span className="nav-soon">{t('nav.soon')}</span>}
+              </a>
+            );
+          })}
         </nav>
         <div className="sidebar-foot"><StatusPill /></div>
       </aside>

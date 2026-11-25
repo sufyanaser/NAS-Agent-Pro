@@ -1,27 +1,26 @@
 import { useState, type ReactNode } from 'react';
 import type { NoteSummary, WorkItem, WorkStatus } from '../../shared/api';
-import { Badge } from '../components/Badge';
+import { StatusBadge } from '../components/Badge';
+import { Empty } from '../components/Empty';
 import { Segmented } from '../components/Segmented';
 import { useApp } from '../state/app-state';
-import type { Tone } from '../state/mascot-state';
 import { useDebounced, useRemote } from '../state/remote';
 
 type WorkFilter = 'all' | WorkStatus;
-const WORK_TONE: Record<string, Tone> = { open: 'ok', blocked: 'warn', done: 'idle' };
 
 function NoteDetail({ id, onClose }: { id: string; onClose: () => void }): ReactNode {
   const { request, t, num, dateTime } = useApp();
   const note = useRemote(`note:${id}`, () => request({ method: 'memory.get', id }), true);
   if (note.error) return <p className="notice" role="alert">{t('common.error')} {note.error}</p>;
   if (note.loading) return <p className="page-intro" role="status">{t('common.loading')}</p>;
-  if (!note.data) return <p className="page-intro">{t('memory.notesNoMatch')}</p>;
+  if (!note.data) return <Empty compact title={t('memory.notesNoMatch')} />;
   const value = note.data;
   return (
     <div className="stack">
-      <div className="detail-head"><h3>{value.title}</h3><button type="button" className="btn" onClick={onClose}>{t('memory.close')}</button></div>
+      <div className="detail-head"><h3 className="grow">{value.title}</h3><button type="button" className="btn" onClick={onClose}>{t('memory.close')}</button></div>
       <dl className="kv">
         <dt>{t('memory.updated')}</dt><dd><time dateTime={value.updatedAt}>{dateTime(value.updatedAt)}</time></dd>
-        {value.workspace ? <><dt>{t('memory.workspace')}</dt><dd className="ltr mono">{value.workspace}</dd></> : null}
+        {value.workspace ? <><dt>{t('memory.workspace')}</dt><dd><bdi className="ltr mono">{value.workspace}</bdi></dd></> : null}
         <dt>{t('memory.length', { n: num(value.length) })}</dt><dd>{value.tags.length > 0 ? <span className="chips">{value.tags.map((tag) => <span className="chip" key={tag}>{tag}</span>)}</span> : t('common.dash')}</dd>
       </dl>
       <p className="notice" role="note">{t('common.untrusted')}</p>
@@ -61,20 +60,22 @@ export function Memory(): ReactNode {
       <p className="page-intro">{t('memory.intro')}</p>
       <div className="split">
         <section className="card" aria-labelledby="mem-work">
-          <h2 id="mem-work">{t('memory.work')}</h2>
+          <div className="detail-head">
+            <h2 id="mem-work" className="grow">{t('memory.work')}</h2>
+            <button type="button" className="btn" onClick={work.reload} disabled={work.loading}>{t('common.refresh')}</button>
+          </div>
           <div className="toolbar">
             <Segmented<WorkFilter> legend={t('memory.workFilter')} value={workFilter} onChange={setWorkFilter}
               options={[{ value: 'all', label: t('memory.all') }, { value: 'open', label: t('memory.statusOpen') }, { value: 'blocked', label: t('memory.statusBlocked') }, { value: 'done', label: t('memory.statusDone') }]} />
-            <button type="button" className="btn" onClick={() => { work.reload(); notes.reload(); }}>{t('common.refresh')}</button>
           </div>
           {work.error ? <p className="notice" role="alert">{t('common.error')} {work.error}</p> : null}
-          {work.data !== undefined && items.length === 0 ? <p className="page-intro">{t('memory.workEmpty')}</p> : null}
+          {work.data !== undefined && items.length === 0 ? <Empty compact title={t('memory.workEmpty')} /> : null}
           {items.length > 0 ? (
             <ul className="plain-list">
               {items.map((item) => (
                 <li key={item.id}>
                   <span className="grow">{item.title}</span>
-                  <Badge tone={WORK_TONE[item.status] ?? 'idle'}>{item.status === 'open' ? t('memory.statusOpen') : item.status === 'blocked' ? t('memory.statusBlocked') : item.status === 'done' ? t('memory.statusDone') : item.status}</Badge>
+                  <StatusBadge status={item.status}>{item.status === 'open' ? t('memory.statusOpen') : item.status === 'blocked' ? t('memory.statusBlocked') : item.status === 'done' ? t('memory.statusDone') : item.status}</StatusBadge>
                   <span className="muted"><time dateTime={item.updatedAt}>{dateTime(item.updatedAt)}</time></span>
                 </li>
               ))}
@@ -83,13 +84,16 @@ export function Memory(): ReactNode {
         </section>
 
         <section className="card" aria-labelledby="mem-notes">
-          <h2 id="mem-notes">{t('memory.notes')}</h2>
+          <div className="detail-head">
+            <h2 id="mem-notes" className="grow">{t('memory.notes')}</h2>
+            <button type="button" className="btn" onClick={notes.reload} disabled={notes.loading}>{t('common.refresh')}</button>
+          </div>
           <div className="toolbar">
             <label className="visually-hidden" htmlFor="note-search">{t('memory.searchLabel')}</label>
             <input id="note-search" className="input wide" type="search" value={text} placeholder={t('memory.searchPlaceholder')} onChange={(event) => setText(event.target.value)} />
           </div>
           {notes.error ? <p className="notice" role="alert">{t('common.error')} {notes.error}</p> : null}
-          {notes.data !== undefined && notes.data.length === 0 ? <p className="page-intro">{t(query ? 'memory.notesNoMatch' : 'memory.notesEmpty')}</p> : null}
+          {notes.data !== undefined && notes.data.length === 0 ? <Empty compact title={t(query ? 'memory.notesNoMatch' : 'memory.notesEmpty')} /> : null}
           {notes.data && notes.data.length > 0 ? <ul className="plain-list notes">{notes.data.map((note) => <NoteRow key={note.id} note={note} onOpen={() => setOpen(note.id)} />)}</ul> : null}
           {open ? <NoteDetail id={open} onClose={() => setOpen(null)} /> : null}
         </section>

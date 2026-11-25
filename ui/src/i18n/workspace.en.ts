@@ -1,6 +1,6 @@
 // Agent workspace strings (English). Merged into en.ts with one line; workspace.ar.ts must have exactly the same keys and placeholders.
 export const workspaceEn = {
-  'ws.intro': 'Work in the daemon\'s own sessions on this PC, step by step: files, commands, checks, checkpoints and Git. Every action is a call to the daemon\'s local tools, so its permitted folders, path guard, change journal and audit decide and record it. This window never touches a file or starts a program by itself.',
+  'ws.intro': 'Work step by step in the daemon\'s own sessions on this PC; its permitted folders, path guard, journal and audit decide and record every action.',
   'ws.scope': 'Sessions opened from ChatGPT through the relay are not shown: the daemon keeps each connection\'s sessions separate, and this window is a PC connection.',
   'ws.sessions': 'Sessions',
   'ws.noSessions': 'No session yet',
@@ -164,4 +164,6 @@ export const workspaceEn = {
   'ws.gitOk': 'Git finished (exit {code})',
   'ws.gitFailed': 'Git failed (exit {code})',
   'ws.gitRefused': 'Not staged because they look like credential files: {paths}',
+  'ws.cancelRunConfirm': 'Stop this command run? The output so far is kept.',
+  'ws.cancelRunYes': 'Yes, stop it',
 } as const;

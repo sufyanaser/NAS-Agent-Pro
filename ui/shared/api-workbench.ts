@@ -3,6 +3,7 @@
 // existing tool of the daemon's local MCP endpoint, so the daemon's own execution policy, path guard, journal and audit apply unchanged.
 // Setup requests read the same endpoint, the daemon's own command line (remote-status, read-only) and the Windows task scheduler (read-only).
 import type { HubServer } from './api.js';
+import type { DesktopStatus, HubHealthReport } from './desktop-api.js';
 
 export type DesktopTier = 'observe' | 'interact' | 'manage';
 export const DESKTOP_TIERS: readonly DesktopTier[] = ['observe', 'interact', 'manage'];
@@ -50,13 +51,12 @@ export interface ConfigFlags {
   computerUse: { enabled: boolean; allowedApps: string[]; screenCapture: boolean; manage: boolean; apps: Record<string, DesktopTier> };
 }
 export interface RemoteStatus { deviceConnected: boolean; grants: number; origin: string | null }
-export interface HubHealthEntry { name: string; transport: string; reachable: boolean; toolCount: number | null; permittedAdvertised: number | null; missingTools: string[]; latencyMs: number | null; coldStart: boolean; lastError: string | null; checkedAt: string | null }
+/** The hub for the wizard: the health check (the same report and parser as the Computer screen's hub.health), or the plain server list. */
 export type HubReport =
-  | { kind: 'health'; servers: HubHealthEntry[]; checkedAt: string | null; cached: boolean }
+  | ({ kind: 'health' } & HubHealthReport)
   | { kind: 'list'; servers: HubServer[]; healthUnavailable: string | null };
-export type DesktopStatus =
-  | { available: true; hostRunning: boolean; elevated: boolean; starts: number; restarts: number; stop: { stopped: boolean; at: string | null; by: string | null; reason: string | null }; tiers: Record<string, string>; pendingApprovals: number; imageBudget: number | null }
-  | { available: false; reason: string };
+/** desktop_status for the wizard, parsed by the one parser in shared/desktop-api.ts; not available when this daemon has no such tool. */
+export type SetupDesktop = { available: true; status: DesktopStatus } | { available: false; reason: string };
 export interface TaskTrigger { kind: string; enabled: boolean; interval: string | null }
 export type ScheduledTask =
   | { found: true; name: string; state: string; enabled: boolean; runLevel: string; triggers: TaskTrigger[]; lastRunTime: string | null; lastTaskResult: number | null; nextRunTime: string | null; multipleInstances: string }
@@ -92,7 +92,7 @@ export interface WorkbenchResults {
   'ws.sessions': SessionList; 'ws.session': SessionInfo; 'ws.open': SessionRecord; 'ws.close': SessionRecord; 'ws.list': DirListing; 'ws.read': FileText; 'ws.search': SearchResult;
   'ws.write': DaemonAnswer; 'ws.edit': DaemonAnswer; 'ws.patch': DaemonAnswer; 'ws.delete': DaemonAnswer; 'ws.run': RunRecord; 'ws.verify': RunRecord; 'ws.runStatus': RunRecord;
   'ws.runCancel': { cancelled: boolean }; 'ws.checkpoint': DaemonAnswer; 'ws.rollback': DaemonAnswer; 'ws.git': GitResult;
-  'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': DesktopStatus; 'setup.task': ScheduledTask;
+  'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': SetupDesktop; 'setup.task': ScheduledTask;
 }
 export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
   'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task'] as const satisfies readonly (keyof WorkbenchResults)[];
@@ -211,25 +211,6 @@ export function parseRemoteStatus(output: string): RemoteStatus {
   try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('remote-status'); }
   if (!isObject(value) || typeof value.deviceConnected !== 'boolean') return fail('remote-status');
   return { deviceConnected: value.deviceConnected, grants: num(value.grants) ?? 0, origin: strOrNull(value.origin) };
-}
-
-export function parseHubHealth(value: unknown): HubReport {
-  if (!isObject(value)) return fail('mcp_hub_status');
-  const servers = asList(value.servers).flatMap((entry): HubHealthEntry[] => (isObject(entry) && typeof entry.name === 'string' ? [{
-    name: entry.name, transport: str(entry.transport) ?? 'unknown', reachable: entry.reachable === true, toolCount: num(entry.toolCount), permittedAdvertised: num(entry.permittedAdvertised),
-    missingTools: strings(entry.missingTools), latencyMs: num(entry.latencyMs), coldStart: entry.coldStart === true, lastError: strOrNull(entry.lastError), checkedAt: strOrNull(entry.checkedAt),
-  }] : []));
-  return { kind: 'health', servers, checkedAt: strOrNull(value.checkedAt), cached: value.cached === true };
-}
-
-export function parseDesktopStatus(value: unknown): DesktopStatus {
-  if (!isObject(value)) return fail('desktop_status');
-  const host = isObject(value.host) ? value.host : {};
-  const stop = isObject(value.stop) ? value.stop : {};
-  const tiers = isObject(value.tiers) ? Object.fromEntries(Object.entries(value.tiers).filter(([, tier]) => typeof tier === 'string')) as Record<string, string> : {};
-  return { available: true, hostRunning: host.running === true, elevated: host.elevated === true, starts: num(host.starts) ?? 0, restarts: num(host.restarts) ?? 0,
-    stop: { stopped: stop.stopped === true, at: strOrNull(stop.at), by: strOrNull(stop.by), reason: strOrNull(stop.reason) }, tiers,
-    pendingApprovals: asList(value.pendingApprovals).length, imageBudget: num(value.imageBudget) };
 }
 
 export function parseScheduledTask(output: string): ScheduledTask {

@@ -89,7 +89,7 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
     time: (iso) => formatTime(lang, iso),
     dateTime: (iso) => formatDateTime(lang, iso),
     bridge, firstRun,
-    request: (req) => (bridge ? bridge.request(req) : Promise.resolve({ ok: false as const, error: 'This window has no connection to the daemon.' })),
+    request: (req) => (bridge ? bridge.request(req) : Promise.resolve({ ok: false as const, error: translate(lang, 'common.noBridge') })),
   }), [state, feed, settings, setSettings, lang, dir, theme, bridge, firstRun]);
 
   return <Context.Provider value={value}>{children}</Context.Provider>;

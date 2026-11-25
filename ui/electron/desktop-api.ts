@@ -1,16 +1,17 @@
 import { join } from 'node:path';
 import {
-  type DesktopRequest, type DesktopResults, type ToolBlock, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopStatus, parseDesktopTask,
-  parseDesktopTasks, parseDisplays, parseHubHealth, parseIntegrations, parseWindowPicture, readableError, validateControl,
+  type DesktopRequest, type DesktopResults, type ToolBlock, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopTask,
+  parseDesktopTasks, parseDisplays, parseIntegrations, parseWindowPicture, readableError, validateControl,
 } from '../shared/desktop-api.js';
 import { controlSpec, type ControlSpec } from './control.js';
+import { readDesktopStatus, readHubHealth } from './daemon-reads.js';
 
 /** Calls one tool of the daemon's local MCP endpoint and returns its JSON answer (the first text block). */
 export type CallTool = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
 /** The same call, returning every content block (a picture comes as an image block next to its description). */
 export type CallBlocks = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<ToolBlock[]>;
 
-// Detection of installed programs and the hub health check start processes and servers; they get more time than a plain read.
+// Detection of installed programs starts processes; it gets more time than a plain read (the hub health check: electron/daemon-reads.ts).
 const SLOW_MS = 60_000;
 const CAPTURE_MS = 30_000;
 
@@ -20,7 +21,7 @@ export async function handleDesktopRequest(request: DesktopRequest, call: CallTo
     try { return await call(name, args, timeoutMs); } catch (error) { throw new Error(readableError(error instanceof Error ? error.message : String(error))); }
   };
   switch (request.method) {
-    case 'desktop.status': return parseDesktopStatus(await read('desktop_status'));
+    case 'desktop.status': return readDesktopStatus(call);
     case 'desktop.displays': return parseDisplays(await read('desktop_displays'));
     case 'desktop.apps': return parseApps(await read('desktop_apps'));
     case 'desktop.capture': {
@@ -31,7 +32,7 @@ export async function handleDesktopRequest(request: DesktopRequest, call: CallTo
     case 'desktop.tasks': return parseDesktopTasks(await read('desktop_task_status', {}));
     case 'desktop.task': return parseDesktopTask(await read('desktop_task_status', { taskId: request.id }));
     case 'desktop.integrations': return parseIntegrations(await read('desktop_integrations', request.refresh ? { refresh: true } : {}, SLOW_MS));
-    case 'hub.health': return parseHubHealth(await read('mcp_hub_status', request.refresh ? { refresh: true } : {}, SLOW_MS));
+    case 'hub.health': return readHubHealth(call, request.refresh === true);
     case 'bridge.status': return parseBridgeStatus(await read('bridge_status'));
     case 'bridge.conversations': return parseConversations(await read('bridge_conversations', { ...(request.query ? { query: request.query } : {}), ...(request.platform ? { platform: request.platform } : {}), limit: 100 }));
     case 'bridge.messages': return parseConversationMessages(await read('bridge_messages', { conversationId: request.id, limit: 200 }));

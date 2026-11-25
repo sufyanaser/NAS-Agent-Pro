@@ -77,17 +77,26 @@ describe('runCommand', () => {
     expect((await runCommand('/cancel 7ba3', e)).lines[0]).toContain('2 active tasks start with 7ba3');
     expect((await runCommand('/cancel 97f7', e)).lines[0]).toContain('No active task starts with 97f7'); // finished tasks cannot be cancelled
     expect(e.calls.some((call) => call.method === 'tasks.cancel')).toBe(false);
-    const done = await runCommand('/cancel 7ba37', e);
+    // A changing command asks first: without yes nothing is cancelled.
+    const asked = await runCommand('/cancel 7ba37', e);
+    expect(asked).toMatchObject({ tone: 'info', lines: ['Cancel git_task 7ba3711d? Type /cancel 7ba37 yes to do it.'] });
+    expect(e.calls.some((call) => call.method === 'tasks.cancel')).toBe(false);
+    const done = await runCommand('/cancel 7ba37 yes', e);
     expect(done).toMatchObject({ tone: 'ok', lines: ['Cancellation requested for git_task 7ba3711d.'] });
     expect(e.calls).toContainEqual({ method: 'tasks.cancel', id: A });
+    expect((await runCommand('/cancel yes 7ba37', e)).tone).toBe('ok'); // the word may come first too
   });
 
   it('halt and resume use the daemon\'s own switch and report success or the real error', async () => {
     const e = env();
-    expect((await runCommand('/halt', e)).lines[0]).toContain('Halt switch turned on');
-    expect((await runCommand('/resume', e)).lines[0]).toContain('turned off');
+    // Like /stop, /halt and /resume change something, so they ask first and run only with yes.
+    expect(await runCommand('/halt', e)).toEqual({ tone: 'info', lines: ['This stops new tasks from starting. Type /halt yes to do it.'] });
+    expect(await runCommand('/resume', e)).toEqual({ tone: 'info', lines: ['This lets tasks start again. Type /resume yes to do it.'] });
+    expect(e.controlled).toEqual([]);
+    expect((await runCommand('/halt yes', e)).lines[0]).toContain('Halt switch turned on');
+    expect((await runCommand('/resume YES', e)).lines[0]).toContain('turned off');
     expect(e.controlled).toEqual(['halt', 'resume']);
-    const broken = await runCommand('/halt', env({ control: async () => ({ ok: false, error: 'The daemon command line was not found.' }) }));
+    const broken = await runCommand('/halt yes', env({ control: async () => ({ ok: false, error: 'The daemon command line was not found.' }) }));
     expect(broken).toMatchObject({ tone: 'bad', lines: ['Could not do that: The daemon command line was not found.'] });
   });
 

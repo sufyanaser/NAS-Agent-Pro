@@ -19,6 +19,9 @@ export function VoiceSettings(): ReactNode {
   const current = ui.voice ?? DEFAULT_VOICE;
   const save = (patch: Partial<Settings>): void => setSettings({ ...ui, voice: { ...current, ...patch } });
   const registry = voice.registry;
+  const companion = ui.companion;
+  // What can be spoken here, from the same registry that speaks: no second way of counting voices.
+  const voiceCount = registry ? VOICE_LANGS.reduce((sum, lang) => sum + registry.voices(lang).length, 0) : 0;
 
   const test = async (lang: VoiceLang): Promise<void> => {
     const choice = registry?.pickVoice(lang, current.voice[lang]);
@@ -29,9 +32,11 @@ export function VoiceSettings(): ReactNode {
   return (
     <section className="card voice-settings" aria-labelledby="set-voice">
       <h2 id="set-voice">{t('voice.title')}</h2>
-      <p className="page-intro">{t('voice.intro')}</p>
+      <p className="muted">{t('voice.intro')}</p>
       {!registry ? <p className="muted" role="status">{t('voice.checking')}</p> : (
         <div className="stack">
+          <label className="switch-row"><input type="checkbox" checked={companion.speak} onChange={(event) => setSettings({ ...ui, companion: { ...companion, speak: event.target.checked } })} />{t('settings.companionSpeak')}</label>
+          <p className="muted">{voiceCount > 0 ? t('settings.voiceState', { n: num(voiceCount), arabic: t(registry.summary('ar').speak ? 'common.yes' : 'common.no') }) : t('settings.voiceNone')}</p>
           <h3>{t('voice.output')}</h3>
           {VOICE_LANGS.map((lang) => {
             const voices = registry.voices(lang);

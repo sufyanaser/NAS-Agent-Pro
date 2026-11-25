@@ -4,18 +4,18 @@ import type { wizardEn } from './wizard.en';
 // left-to-right inside the Arabic sentence. Digits stay Latin (formatNumber).
 export const wizardAr: Record<keyof typeof wizardEn, string> = {
   'nav.setup': 'الإعداد',
-  'wizard.intro': 'يتحقق هذا الإعداد خطوةً خطوة من جاهزية NAS Agent Pro على هذا الحاسوب. وهو يقرأ فقط: لا يغيّر أي إعداد ولا أي صلاحية. وحيث يلزم تغيير، يعرض لك الأمر أو الإعداد بدقة، والقرار لك.',
+  'wizard.intro': 'يتحقق هذا الإعداد خطوةً خطوة من جاهزية NAS Agent Pro على هذا الحاسوب؛ وهو يقرأ فقط، وحيث يلزم تغيير يعرض لك الأمر بدقة.',
   'wizard.stepsLabel': 'خطوات الإعداد',
   'wizard.keysHint': 'استخدم مفاتيح الأسهم للتنقل بين الخطوات، و Home و End للأولى والأخيرة.',
   'wizard.stepOf': 'الخطوة {n} من {total}',
-  'wizard.step.daemon': 'الخدمة الخلفية',
+  'wizard.step.daemon': 'الخدمة',
   'wizard.step.access': 'الوصول المحلي',
   'wizard.step.relay': 'المرحّل و ChatGPT',
   'wizard.step.hub': 'خوادم MCP',
   'wizard.step.computer': 'التحكم بالحاسوب',
   'wizard.step.service': 'التشغيل عند تسجيل الدخول',
   'wizard.step.finish': 'الإنهاء',
-  'wizard.about.daemon': 'الخدمة الخلفية هي البرنامج الذي ينفّذ العمل في الخلفية، وتتابعها هذه النافذة عبر موجز أحداثها المحلي.',
+  'wizard.about.daemon': 'الخدمة هي البرنامج الذي ينفّذ العمل في الخلفية، وتتابعها هذه النافذة عبر موجز أحداثها المحلي.',
   'wizard.about.access': 'مفتاحان خاصان على هذا الحاسوب يتيحان لهذه النافذة قراءة الخدمة: أحدهما لموجز الأحداث والآخر لنقطة الأدوات المحلية، ويبقى كلاهما داخل العملية الرئيسية للتطبيق.',
   'wizard.about.relay': 'المرحّل هو الجسر العام الذي يتيح لـ ChatGPT الوصول إلى هذا الحاسوب. تُبيّن صفحة حالته ما إذا كان نفق الحاسوب متصلًا، ويُبيّن سطر أوامر الخدمة عدد اتصالات ChatGPT المعتمدة.',
   'wizard.about.hub': 'خوادم MCP برامج أدوات إضافية تستضيفها الخدمة للاستخدام المحلي، مثل Desktop Commander و Playwright.',
@@ -140,4 +140,6 @@ export const wizardAr: Record<keyof typeof wizardEn, string> = {
   'wizard.lastCompleted': 'اكتمل الإعداد آخر مرة في \u2068{at}\u2069.',
   'wizard.neverCompleted': 'لم يكتمل الإعداد بعد.',
   'wizard.runAgain': 'شغّل الإعداد مجددًا',
+  'wizard.notReported': 'لم تُبلغ عنه الخدمة',
+  'wizard.fact.elevated': 'مضيف سطح المكتب بصلاحيات مرتفعة',
 };

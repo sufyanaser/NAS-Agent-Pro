@@ -29,8 +29,14 @@ export const ROUTES: RouteSpec[] = [
 /** The setup wizard: opened on the first run and from Settings, not listed in the navigation. */
 export const SETUP_ROUTE: RouteSpec = { id: 'setup', icon: 'settings', title: 'nav.setup', built: true };
 
+/** A screen may carry one plain parameter after its name (#/tasks?status=failed): the Overview links to a filtered task list this way. */
+export function hashParam(hash: string, name: string): string | null {
+  const query = hash.split('?')[1];
+  return query ? new URLSearchParams(query).get(name) : null;
+}
+
 export function routeFromHash(hash: string): RouteSpec {
-  const id = hash.replace(/^#\/?/, '');
+  const id = hash.replace(/^#\/?/, '').split('?')[0];
   if (id === 'setup') return SETUP_ROUTE;
   return ROUTES.find((route) => route.id === id) ?? ROUTES[0]!;
 }

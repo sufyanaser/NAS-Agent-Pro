@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type IconName = 'overview' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings' | 'sun' | 'moon' | 'system' | 'globe';
+export type IconName = 'overview' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings' | 'sun' | 'moon' | 'system' | 'globe' | 'dock' | 'close';
 
 const SHAPES: Record<IconName, ReactNode> = {
   overview: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />,
@@ -17,6 +17,8 @@ const SHAPES: Record<IconName, ReactNode> = {
   moon: <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" />,
   system: <path d="M3 5h18v11H3zM8 20h8M12 16v4" />,
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></>,
+  dock: <><path d="M20 4v16" /><path d="M4 12h11M11 8l4 4-4 4" /></>,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
 };
 
 /** Decorative: every icon sits next to a text label or inside a control that has an accessible name. */

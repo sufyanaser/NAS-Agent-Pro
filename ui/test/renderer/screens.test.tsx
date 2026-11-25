@@ -84,21 +84,29 @@ describe('Tasks screen', () => {
   it('opens a task and shows its error, its result and the untrusted notice for text from outside', async () => {
     const f = fake(handler);
     await open(f, '#/tasks');
-    fireEvent.click(await screen.findByRole('button', { name: /browser_task/ }));
+    // Kinds are named in words (the identifier stays in the detail).
+    fireEvent.click(await screen.findByRole('button', { name: /Browser task/ }));
     expect(await screen.findByText('timeout', { selector: 'pre' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Task details' })).toHaveFocus();
+    expect(screen.getByText('browser_task')).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('produced outside the daemon');
     expect(f.requests).toContainEqual({ method: 'tasks.detail', id: B });
-    fireEvent.click(screen.getByRole('button', { name: /verify_file/ }));
+    fireEvent.click(screen.getByRole('button', { name: /File check/ }));
     expect(await screen.findByText(/"verified": true/)).toBeInTheDocument();
   });
 
   it('cancelling needs a confirmation, calls cancel_task only after it, and reports what the daemon answered', async () => {
     const f = fake(handler);
     await open(f, '#/tasks');
-    fireEvent.click(await screen.findByRole('button', { name: /git_task/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Git operation/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel task' }));
     expect(f.requests.some((request) => request.method === 'tasks.cancel')).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByRole('button', { name: 'Keep as it is' })).toHaveFocus(); // the safe answer has the focus
+    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel task' })).toHaveFocus(); // and the focus comes back
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel task' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep as it is' }));
     expect(f.requests.some((request) => request.method === 'tasks.cancel')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel task' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, cancel it' }));
@@ -108,7 +116,7 @@ describe('Tasks screen', () => {
 
   it('finished tasks have no cancel button', async () => {
     await open(fake(handler), '#/tasks');
-    fireEvent.click(await screen.findByRole('button', { name: /verify_file/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /File check/ }));
     await screen.findByText(/"verified": true/);
     expect(screen.queryByRole('button', { name: 'Cancel task' })).not.toBeInTheDocument();
   });

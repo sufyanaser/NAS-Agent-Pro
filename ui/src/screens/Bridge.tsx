@@ -1,19 +1,22 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { BridgePlatform, BridgeStatus, Conversation } from '../../shared/desktop-api';
-import type { JobStatus } from '../../shared/contracts';
-import { Badge, TASK_TONE } from '../components/Badge';
+import { Badge, StatusBadge } from '../components/Badge';
+import { Empty } from '../components/Empty';
 import { Segmented } from '../components/Segmented';
 import type { MessageKey } from '../i18n';
 import { useApp } from '../state/app-state';
+import { bridgeStatusName, humanError } from '../state/labels';
 import { useDebounced, useRemote } from '../state/remote';
 import { stripAnsi } from '../state/text';
+import { useDetailFocus } from '../state/visibility';
+import { useTaskEventKey } from '../state/task-events';
 
 type PlatformFilter = 'all' | BridgePlatform;
-const DIRECTIONS = new Set(['sent', 'received', 'extracted']);
+const DIRECTIONS = new Set(['sent', 'received', 'extracted', 'observed']);
 
 function Channels({ status }: { status: BridgeStatus }): ReactNode {
   const { t, num } = useApp();
-  const onOff = (value: boolean): ReactNode => <Badge tone={value ? 'ok' : 'idle'}>{t(value ? 'bridge.on' : 'bridge.off')}</Badge>;
+  const onOff = (value: boolean): ReactNode => <span className={value ? undefined : 'muted'}>{t(value ? 'bridge.on' : 'bridge.off')}</span>;
   return (
     <section className="card" aria-labelledby="channels-title">
       <h2 id="channels-title">{t('bridge.channels')}</h2>
@@ -24,12 +27,12 @@ function Channels({ status }: { status: BridgeStatus }): ReactNode {
           <tbody>
             <tr>
               <th scope="row">{t('bridge.claudeCode')}</th><td>{onOff(status.claudeCode.enabled)}</td>
-              <td>{t(status.claudeCode.installed ? 'bridge.installed' : 'bridge.notInstalled')}</td><td className="ltr muted" lang="en">{status.claudeCode.mode}</td>
+              <td>{t(status.claudeCode.installed ? 'bridge.installed' : 'bridge.notInstalled')}</td><td className="muted" lang="en"><bdi className="ltr">{status.claudeCode.mode}</bdi></td>
             </tr>
             {status.web.map((channel) => (
               <tr key={channel.platform}>
                 <th scope="row">{t(channel.platform === 'chatgpt' ? 'bridge.webChatgpt' : 'bridge.webClaude')}</th><td>{onOff(channel.enabled)}</td>
-                <td>{t(channel.profileExists ? 'bridge.profile' : 'bridge.noProfile')}</td><td className="ltr muted" lang="en">{channel.note}</td>
+                <td>{t(channel.profileExists ? 'bridge.profile' : 'bridge.noProfile')}</td><td className="muted" lang="en"><bdi className="ltr">{channel.note}</bdi></td>
               </tr>
             ))}
           </tbody>
@@ -55,17 +58,17 @@ function ConversationDetail({ id }: { id: string }): ReactNode {
     <div className="stack">
       <div className="detail-head"><h3>{conversation.title ?? t('bridge.untitled')}</h3><Badge tone="idle"><span className="ltr">{conversation.platform} · {conversation.channel}</span></Badge></div>
       <dl className="kv">
-        <dt>{t('bridge.externalId')}</dt><dd className="ltr mono">{conversation.externalId}</dd>
-        {conversation.url ? <><dt>{t('bridge.address')}</dt><dd className="ltr mono">{conversation.url}</dd></> : null}
+        <dt>{t('bridge.externalId')}</dt><dd><bdi className="ltr mono">{conversation.externalId}</bdi></dd>
+        {conversation.url ? <><dt>{t('bridge.address')}</dt><dd><bdi className="ltr mono">{conversation.url}</bdi></dd></> : null}
         {conversation.project ? <><dt>{t('bridge.project')}</dt><dd>{conversation.project}</dd></> : null}
-        {conversation.workspace ? <><dt>{t('bridge.workspace')}</dt><dd className="ltr mono">{conversation.workspace}</dd></> : null}
-        {conversation.status ? <><dt>{t('bridge.status')}</dt><dd className="ltr">{conversation.status}</dd></> : null}
+        {conversation.workspace ? <><dt>{t('bridge.workspace')}</dt><dd><bdi className="ltr mono">{conversation.workspace}</bdi></dd></> : null}
+        {conversation.status ? <><dt>{t('bridge.status')}</dt><dd>{bridgeStatusName(t, conversation.status)}</dd></> : null}
         <dt>{t('bridge.created')}</dt><dd><time dateTime={conversation.createdAt}>{dateTime(conversation.createdAt)}</time></dd>
         <dt>{t('bridge.lastSeen')}</dt><dd>{conversation.lastSeenAt ? <time dateTime={conversation.lastSeenAt}>{dateTime(conversation.lastSeenAt)}</time> : t('bridge.never')}</dd>
       </dl>
       <h4>{t('bridge.messages')}</h4>
       <p className="notice" role="note">{t('common.untrusted')}</p>
-      {messages.length === 0 ? <p className="page-intro">{t('bridge.messagesEmpty')}</p> : (
+      {messages.length === 0 ? <Empty compact title={t('bridge.messagesEmpty')} /> : (
         <>
           <p className="muted">{t('bridge.messagesLimit', { n: num(messages.length) })}</p>
           <ol className="plain-list" aria-label={t('bridge.messages')}>
@@ -95,10 +98,13 @@ function Conversations(): ReactNode {
   const [selected, setSelected] = useState<string | null>(null);
   const list = useRemote(`bridge-conversations:${platform}:${query}`, () => request({ method: 'bridge.conversations', ...(query ? { query } : {}), ...(platform !== 'all' ? { platform } : {}) }), true, true);
   const rows: Conversation[] = list.data ?? [];
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  useDetailFocus(detailHeading, selected);
   return (
     <div className="split">
       <section className="card" aria-labelledby="conversations-title">
         <div className="detail-head"><h2 id="conversations-title" className="grow">{t('bridge.conversations')}</h2><button type="button" className="btn" onClick={list.reload} disabled={list.loading}>{t('common.refresh')}</button></div>
+        <p className="muted">{t('bridge.scope')}</p>
         <div className="toolbar">
           <Segmented<PlatformFilter> legend={t('bridge.platformFilter')} value={platform} onChange={setPlatform}
             options={[{ value: 'all', label: t('bridge.all') }, { value: 'chatgpt', label: 'ChatGPT' }, { value: 'claude', label: 'Claude' }]} />
@@ -107,7 +113,7 @@ function Conversations(): ReactNode {
         </div>
         {list.error ? <p className="notice" role="alert">{t('common.error')} {list.error}</p> : null}
         {list.data === undefined && !list.error ? <p className="page-intro" role="status">{t('common.loading')}</p> : null}
-        {list.data !== undefined && rows.length === 0 ? <p className="page-intro">{t(query || platform !== 'all' ? 'bridge.noMatch' : 'bridge.empty')}</p> : null}
+        {list.data !== undefined && rows.length === 0 ? <Empty compact title={t(query || platform !== 'all' ? 'bridge.noMatch' : 'bridge.empty')} /> : null}
         {rows.length > 0 ? (
           <div className="table-wrap">
             <table className="table">
@@ -117,7 +123,7 @@ function Conversations(): ReactNode {
                 {rows.map((row) => (
                   <tr key={row.id} data-selected={selected === row.id}>
                     <th scope="row"><button type="button" className="row-button" dir="auto" aria-pressed={selected === row.id} onClick={() => setSelected(row.id)}>{row.title ?? t('bridge.untitled')}</button>{row.project ? <div className="muted">{row.project}</div> : null}</th>
-                    <td className="ltr">{row.platform} · {row.channel}</td>
+                    <td><bdi className="ltr">{row.platform} · {row.channel}</bdi></td>
                     <td>{num(row.messageCount)}</td>
                     <td><time dateTime={row.updatedAt}>{dateTime(row.updatedAt)}</time></td>
                   </tr>
@@ -127,26 +133,26 @@ function Conversations(): ReactNode {
           </div>
         ) : null}
       </section>
-      <section className="card" aria-labelledby="conversation-title" aria-live="polite">
-        <h2 id="conversation-title">{t('bridge.detail')}</h2>
-        {selected ? <ConversationDetail id={selected} /> : <p className="page-intro">{t('bridge.pick')}</p>}
+      <section className="card" aria-labelledby="conversation-title">
+        <h2 id="conversation-title" ref={detailHeading} tabIndex={-1}>{t('bridge.detail')}</h2>
+        {selected ? <ConversationDetail key={selected} id={selected} /> : <p className="muted">{t('bridge.pick')}</p>}
       </section>
     </div>
   );
 }
 
 function Handoffs(): ReactNode {
-  const { feed, request, t, dateTime } = useApp();
-  // Refetched after every task event, like the Tasks screen, so a hand-off that starts or ends shows without a manual refresh.
-  const lastTaskSeq = useMemo(() => [...feed].reverse().find(({ event }) => event.type.startsWith('task.'))?.seq ?? 0, [feed]);
-  const tasks = useRemote(`bridge-tasks:${lastTaskSeq}`, () => request({ method: 'tasks.list' }), true, true);
+  const { request, t, dateTime } = useApp();
+  // Refetched when task events settle, like the Tasks screen, so a hand-off that starts or ends shows without a manual refresh.
+  const taskKey = useTaskEventKey();
+  const tasks = useRemote(`bridge-tasks:${taskKey}`, () => request({ method: 'tasks.list' }), true, true);
   const bridgeTasks = (tasks.data ?? []).filter((task) => task.kind === 'bridge_task');
   return (
     <section className="card" aria-labelledby="handoffs-title">
       <div className="detail-head"><h2 id="handoffs-title" className="grow">{t('bridge.handoffs')}</h2><a className="btn" href="#/tasks">{t('bridge.openTasks')}</a></div>
-      <p className="notice" role="note">{t('bridge.handoffsText')}</p>
+      <p className="muted">{t('bridge.handoffsText')}</p>
       {tasks.error ? <p className="notice" role="alert">{t('common.error')} {tasks.error}</p> : null}
-      {tasks.data !== undefined && bridgeTasks.length === 0 ? <p className="page-intro">{t('bridge.handoffsEmpty')}</p> : null}
+      {tasks.data !== undefined && bridgeTasks.length === 0 ? <Empty compact title={t('bridge.handoffsEmpty')} /> : null}
       {bridgeTasks.length > 0 ? (
         <div className="table-wrap">
           <table className="table">
@@ -155,11 +161,11 @@ function Handoffs(): ReactNode {
             <tbody>
               {bridgeTasks.map((task) => (
                 <tr key={task.id}>
-                  <th scope="row" className="ltr mono">{task.id.slice(0, 8)}</th>
-                  <td><Badge tone={TASK_TONE[task.status as JobStatus]}>{t(`status.${task.status}`)}</Badge></td>
+                  <th scope="row"><bdi className="ltr mono">{task.id.slice(0, 8)}</bdi></th>
+                  <td><StatusBadge status={task.status}>{t(`status.${task.status}`)}</StatusBadge></td>
                   <td>{t(task.origin === 'local' ? 'origin.local' : 'origin.remote')}</td>
                   <td><time dateTime={task.updatedAt}>{dateTime(task.updatedAt)}</time></td>
-                  <td className="ltr" lang="en">{task.error ? stripAnsi(task.error).slice(0, 200) : t('common.dash')}</td>
+                  <td>{task.error ? <bdi className="ltr" lang="en">{humanError(t, stripAnsi(task.error).slice(0, 200))}</bdi> : t('common.dash')}</td>
                 </tr>
               ))}
             </tbody>
@@ -179,7 +185,6 @@ export function Bridge(): ReactNode {
   return (
     <>
       <p className="page-intro">{t('bridge.intro')}</p>
-      <p className="muted">{t('bridge.scope')}</p>
       <div className="stack">
         {status.error ? <p className="notice" role="alert">{t('common.error')} {status.error}</p> : null}
         {status.data ? <Channels status={status.data} /> : !status.error ? <p className="page-intro" role="status">{t('common.loading')}</p> : null}

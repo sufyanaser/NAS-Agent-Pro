@@ -1,9 +1,9 @@
 import type { ApiReply } from '../shared/api.js';
-import { parseHubServers } from '../shared/api.js';
 import {
-  type GitOperation, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseDesktopStatus, parseFileText, parseGit, parseHubHealth, parseListing, parseLocalCapabilities,
+  type GitOperation, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseFileText, parseGit, parseListing, parseLocalCapabilities,
   parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
 } from '../shared/api-workbench.js';
+import { readDesktopStatus, readHubHealth, readHubServers } from './daemon-reads.js';
 import type { SetupProbes } from './setup-probes.js';
 
 type CallTool = (name: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -174,17 +174,17 @@ export async function handleWorkbenchApi(request: WorkbenchRequest, call: CallTo
       }
       case 'setup.hub': {
         if (request.health) {
-          try { return { ok: true, value: parseHubHealth(await call('mcp_hub_status', {})) }; }
+          try { return { ok: true, value: { kind: 'health', ...(await readHubHealth(call)) } }; }
           catch (error) {
             const message = daemonMessage(error);
             if (!toolMissing(message)) throw error;
-            return { ok: true, value: { kind: 'list', servers: parseHubServers(await call('hub_list_servers', {})), healthUnavailable: message } };
+            return { ok: true, value: { kind: 'list', servers: await readHubServers(call), healthUnavailable: message } };
           }
         }
-        return { ok: true, value: { kind: 'list', servers: parseHubServers(await call('hub_list_servers', {})), healthUnavailable: null } };
+        return { ok: true, value: { kind: 'list', servers: await readHubServers(call), healthUnavailable: null } };
       }
       case 'setup.desktop': {
-        try { return { ok: true, value: parseDesktopStatus(await call('desktop_status', {})) }; }
+        try { return { ok: true, value: { available: true, status: await readDesktopStatus(call) } }; }
         catch (error) {
           const message = daemonMessage(error);
           if (toolMissing(message)) return { ok: true, value: { available: false, reason: message } };

@@ -1,6 +1,6 @@
 // Computer control screen and the companion's /stop and /approvals (stage 2b). Merged into en.ts with one line.
 export const computerEn = {
-  'computer.intro': 'What the daemon may do on this PC\'s desktop, read from its own desktop tools. Starting, typing and closing are left to the agents; this screen watches, stops and decides approvals.',
+  'computer.intro': 'What the daemon may do on this PC\'s desktop: watch it, stop it and decide approvals here.',
   'computer.sections': 'Computer control section',
   'computer.sectionSafety': 'Stop and approvals',
   'computer.sectionApps': 'Applications and displays',
@@ -27,7 +27,7 @@ export const computerEn = {
   'computer.resumeYes': 'Yes, resume',
   'computer.keep': 'Keep as it is',
   'computer.ownerNote': 'These are your commands on this PC. They run the daemon\'s own command line, never an agent tool.',
-  'computer.actionDone': 'The daemon\'s command line answered. The state below is read again from the daemon.',
+  'computer.actionDone': 'Done. The state shown is read again.',
   'computer.actionFailed': 'The command did not succeed: {reason}',
 
   'computer.approvals': 'Waiting for your approval',
@@ -60,7 +60,7 @@ export const computerEn = {
   'computer.restarts': 'Restarts',
   'computer.lastStartup': 'Last start',
   'computer.lastError': 'Last error',
-  'computer.imageBudget': 'Picture budget',
+  'computer.imageBudget': 'Largest picture for ChatGPT',
   'computer.chars': '{n} characters',
   'computer.ms': '{n} ms',
   'computer.latency': 'Latency per action',
@@ -71,8 +71,6 @@ export const computerEn = {
   'computer.colP50': 'Median',
   'computer.colP95': '95th percentile',
   'computer.colMax': 'Longest',
-  'computer.audit': 'Audit trail',
-  'computer.auditText': 'The daemon records every desktop call, refusal, approval, stop and resume, but no daemon tool reads that record back, so this window cannot show it. Each desktop task step below lists the record ids it produced.',
 
   'computer.tiers': 'Tiers on this PC',
   'computer.tier.observe': 'observe',
@@ -116,7 +114,7 @@ export const computerEn = {
   'computer.pictureClose': 'Close the picture',
   'computer.titleUntrusted': 'Window titles come from the applications and are shown as plain text.',
 
-  'computer.tasksIntro': 'Desktop tasks started from this PC, newest first (the daemon keeps the last 20). Tasks that ChatGPT started through the relay are kept in a separate scope and are not shown here.',
+  'computer.tasksIntro': 'Desktop tasks started from this PC (the daemon keeps the last 20); those ChatGPT started are kept separately.',
   'computer.tasksEmpty': 'No desktop task was started from this PC.',
   'computer.taskPick': 'Select a task to see its steps, expectations and evidence.',
   'computer.taskDetail': 'Task report',
@@ -132,9 +130,8 @@ export const computerEn = {
   'computer.failed': 'not met',
   'computer.evidence': 'Evidence',
   'computer.evidenceItem': '{reason}: capture {id}',
-  'computer.auditIds': 'Audit records: {ids}',
+  'computer.auditIds': 'Audit records {ids} (the daemon keeps every desktop call, approval, stop and resume; no tool reads them back yet).',
   'computer.stepResult': 'Result',
-  'computer.reportNote': 'Opening a report reads it from the daemon; a picture the task holds for its caller is handed to this window instead and is not shown here.',
   'dtask.status.running': 'Running',
   'dtask.status.waiting_approval': 'Waiting for approval',
   'dtask.status.succeeded': 'Succeeded',
@@ -145,7 +142,7 @@ export const computerEn = {
   'dtask.status.pending': 'Not run yet',
   'dtask.status.skipped': 'Skipped',
 
-  'computer.routesIntro': 'For each target application, how the daemon could control it, in the required order (native API, MCP, UI Automation, visual), and what a real test proved.',
+  'computer.routesIntro': 'How the daemon could control each application, in order of preference, and what a real test proved.',
   'computer.redetect': 'Detect again',
   'computer.checkedAt': 'Checked {time}',
   'computer.routePick': 'Select an application to see each route, whether it is available here and what was tested.',
@@ -203,4 +200,9 @@ export const computerEn = {
   'cmd.approvalsUnavailable': 'The daemon did not report pending approvals.',
   'cmd.approvalsLine': '{action} {detail} · {origin} · {id}',
   'cmd.approvalsHint': 'Approve or deny them on the Computer control screen (/open computer).',
+  'computer.kb': 'about {n} KB',
+  'computer.offline': 'The daemon is not reachable. Everything on this screen needs it except the emergency stop.',
+  'computer.stopUnreachable': 'The daemon is not reachable, so the current state of the stop cannot be read. Stop and resume still work: they are your command line on this PC, which writes the stop file the daemon reads.',
+  'computer.stopUnknown': 'The daemon did not answer, so the current state of the stop is not known. Stop and resume still work through your command line on this PC.',
+  'computer.routeDetail': 'Routes of the application',
 } as const;

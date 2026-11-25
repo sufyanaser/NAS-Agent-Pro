@@ -22,4 +22,3 @@
   font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; tab-size: 2; unicode-bidi: plaintext;
 }
 .skills-editor:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-select.input { min-width: 180px; }

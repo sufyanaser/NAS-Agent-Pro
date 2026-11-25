@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Mascot } from '../components/Mascot';
+import { Empty } from '../components/Empty';
 import { Segmented } from '../components/Segmented';
 import { useApp } from '../state/app-state';
 import { describeEvent, type FeedGroup } from '../state/activity-format';
@@ -29,11 +29,7 @@ export function Activity(): ReactNode {
       </div>
       <section className="card" aria-label={t('nav.activity')}>
         {rows.length === 0 ? (
-          <div className="empty">
-            <Mascot pose="mascot" enter="none" loop="float" />
-            <h2>{t('activity.empty')}</h2>
-            <p>{state.link === 'online' ? t('activity.emptyText') : t('activity.notConnected')}</p>
-          </div>
+          <Empty level={2} title={t('activity.empty')} text={state.link === 'online' ? t('activity.emptyText') : t('activity.notConnected')} />
         ) : (
           <ol className="feed" aria-live="off">
             {rows.map(({ entry, described }) => (

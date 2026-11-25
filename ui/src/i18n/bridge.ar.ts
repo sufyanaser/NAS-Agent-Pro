@@ -2,7 +2,7 @@ import type { bridgeEn } from './bridge.en';
 
 // شاشة جسر المحادثات (المرحلة 2b). تُدمج في ar.ts بسطر واحد.
 export const bridgeAr: Record<keyof typeof bridgeEn, string> = {
-  'bridge.intro': 'المحادثات التي يعرفها الجسر وما سجّله فيها. هذه الشاشة للقراءة فقط: الإرسال والتسليم والاكتشاف والاستخراج يتولاها ChatGPT عبر أدوات الجسر.',
+  'bridge.intro': 'المحادثات التي يعرفها الجسر والرسائل التي سجّلها؛ هذه الشاشة للقراءة فقط.',
   'bridge.scope': 'لا تظهر إلا المحادثات المستخدمة من هذا الحاسوب. المحادثات التي استخدمها ChatGPT عبر المرحِّل محفوظة في نطاق منفصل.',
   'bridge.channels': 'القنوات',
   'bridge.colChannel': 'القناة',
@@ -54,11 +54,21 @@ export const bridgeAr: Record<keyof typeof bridgeEn, string> = {
   'bridge.direction.sent': 'مُرسلة',
   'bridge.direction.received': 'واردة',
   'bridge.direction.extracted': 'مقروءة من الصفحة',
+  'bridge.direction.observed': 'رُصدت',
   'bridge.handoffs': 'عمليات التسليم',
-  'bridge.handoffsText': 'تحتفظ الخدمة بحالة كل عملية تسليم (في الطابور، قيد الإرسال، مكتملة، انتهت المهلة، تحتاج إلى شخص، فشلت)، لكن لا توجد أداة في الخدمة تقرؤها. ما يمكن عرضه هو مهمة الجسر التي تحمل كل إرسال أو اكتشاف أو استخراج: حالتها أدناه، وإجابتها في شاشة المهام.',
-  'bridge.handoffsEmpty': 'لا توجد مهمة جسر بين آخر 100 مهمة في الخدمة.',
+  'bridge.handoffsText': 'كل إرسال أو اكتشاف أو استخراج يُنفَّذ مهمةَ جسر: هذه مهام الجسر بين آخر 100 مهمة لدى الخدمة، وإجاباتها في شاشة المهام.',
+  'bridge.handoffsEmpty': 'لا توجد مهمة جسر بين آخر 100 مهمة لدى الخدمة.',
   'bridge.colTask': 'المهمة',
   'bridge.colStatus': 'الحالة',
   'bridge.colError': 'الخطأ',
   'bridge.openTasks': 'افتح المهام',
+  'bridge.needsHuman': 'يحتاج إلى شخص',
+  'bridge.state.queued': 'في الطابور',
+  'bridge.state.sending': 'قيد الإرسال',
+  'bridge.state.completed': 'مكتملة',
+  'bridge.state.timeout': 'انتهت المهلة',
+  'bridge.state.needs_human': 'تحتاج إلى شخص',
+  'bridge.state.failed': 'فشلت',
+  'bridge.state.active': 'نشطة',
+  'bridge.state.archived': 'مؤرشفة',
 };

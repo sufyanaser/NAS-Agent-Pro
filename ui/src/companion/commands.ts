@@ -30,9 +30,15 @@ const line = (task: TaskSummary, env: CommandEnv): string =>
 
 function fail(env: CommandEnv, reason: string): CommandResult { return { tone: 'bad', lines: [env.t('cmd.failed', { reason })] }; }
 
+const CONFIRM_WORDS = new Set(['yes', 'confirm']);
+/** The rule for every command that changes something (/cancel, /halt, /resume, /stop): it runs only with the word yes. */
+export const confirmed = (args: string[]): boolean => args.some((word) => CONFIRM_WORDS.has(word.toLowerCase()));
+const withoutYes = (args: string[]): string[] => args.filter((word) => !CONFIRM_WORDS.has(word.toLowerCase()));
+
 /**
  * Runs one compact command. There is no language model behind this: a word that is not a command is answered as such. Every command maps to
  * something the daemon already offers (its tools, or its own halt and resume commands); nothing here can do more than the Tasks screen or the CLI.
+ * A command that changes something asks first and runs only when it is typed again with yes, like the confirmations of the main window.
  */
 export async function runCommand(input: string, env: CommandEnv): Promise<CommandResult> {
   const parsed = parseCommand(input);
@@ -75,7 +81,7 @@ export async function runCommand(input: string, env: CommandEnv): Promise<Comman
     }
 
     case 'cancel': {
-      const prefix = (args[0] ?? '').toLowerCase();
+      const prefix = (withoutYes(args)[0] ?? '').toLowerCase();
       if (prefix.length < MIN_ID_CHARS) return { tone: 'bad', lines: [env.t('cmd.cancelUsage')] };
       if (!online) return { tone: 'bad', lines: [env.t('cmd.notConnected')] };
       const reply = await env.request({ method: 'tasks.list' });
@@ -84,12 +90,14 @@ export async function runCommand(input: string, env: CommandEnv): Promise<Comman
       if (matches.length === 0) return { tone: 'bad', lines: [env.t('cmd.cancelNone', { id: prefix })] };
       if (matches.length > 1) return { tone: 'bad', lines: [env.t('cmd.cancelMany', { n: env.num(matches.length), id: prefix })] };
       const task = matches[0]!;
+      if (!confirmed(args)) return { tone: 'info', lines: [env.t('cmd.cancelAsk', { kind: task.kind, id: task.id.slice(0, 8), prefix })] };
       const result = await env.request({ method: 'tasks.cancel', id: task.id });
       if (!result.ok) return fail(env, result.error);
       return result.value.cancelled ? { tone: 'ok', lines: [env.t('cmd.cancelDone', { kind: task.kind, id: task.id.slice(0, 8) })] } : { tone: 'bad', lines: [env.t('cmd.cancelRefused')] };
     }
 
     case 'halt': case 'resume': {
+      if (!confirmed(args)) return { tone: 'info', lines: [env.t(name === 'halt' ? 'cmd.haltAsk' : 'cmd.resumeAsk')] };
       const result = await env.control(name);
       if (!result.ok) return fail(env, result.error);
       return { tone: 'ok', lines: [env.t(name === 'halt' ? 'cmd.haltDone' : 'cmd.resumeDone')] };
@@ -103,8 +111,6 @@ export async function runCommand(input: string, env: CommandEnv): Promise<Comman
   }
 }
 
-const CONFIRM_WORDS = new Set(['yes', 'confirm']);
-
 /**
  * /stop asks first; /stop yes [reason] throws the desktop emergency stop through the daemon's command line (cli.js desktop-stop), the
  * owner's own command, never an MCP tool. It works while the daemon is unreachable too: the stop is a file the daemon reads. The answer
@@ -112,6 +118,7 @@ const CONFIRM_WORDS = new Set(['yes', 'confirm']);
  */
 async function stopDesktop(args: string[], env: CommandEnv): Promise<CommandResult> {
   if (!CONFIRM_WORDS.has(args[0]?.toLowerCase() ?? '')) return { tone: 'info', lines: [env.t('cmd.stopAsk')] };
+  // The reason is everything after yes (so a reason may itself contain the word).
   const reason = args.slice(1).join(' ').trim();
   if (reason.length > MAX_STOP_REASON) return { tone: 'bad', lines: [env.t('cmd.stopUsage', { n: env.num(MAX_STOP_REASON) })] };
   const result = await env.control(reason ? { method: 'desktop-stop', reason } : { method: 'desktop-stop' });

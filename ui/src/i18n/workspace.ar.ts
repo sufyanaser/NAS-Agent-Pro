@@ -3,7 +3,7 @@ import type { workspaceEn } from './workspace.en';
 // Arabic agent workspace strings. Paths, names and codes inside a sentence are wrapped in Unicode isolates (U+2068 ... U+2069) so they
 // stay left-to-right. Product and tool names (Git, ChatGPT) are kept as they are.
 export const workspaceAr: Record<keyof typeof workspaceEn, string> = {
-  'ws.intro': 'اعمل خطوةً خطوة في جلسات الخدمة نفسها على هذا الحاسوب: الملفات والأوامر والفحوص ونقاط الاستعادة و Git. كل إجراء هنا استدعاءٌ لأدوات الخدمة المحلية، فتقرّره وتسجّله مجلداتُها المسموح بها وحارسُ المسارات وسجلُّ التغييرات والتدقيق. لا تلمس هذه النافذة أي ملف ولا تشغّل أي برنامج من تلقاء نفسها.',
+  'ws.intro': 'اعمل خطوةً خطوة في جلسات الخدمة نفسها على هذا الحاسوب؛ مجلداتها المسموح بها وحارس المسارات والسجل والتدقيق تقرّر كل إجراء وتسجّله.',
   'ws.scope': 'الجلسات التي فُتحت من ChatGPT عبر المرحّل لا تظهر هنا: تفصل الخدمة جلسات كل اتصال عن غيره، وهذه النافذة اتصالٌ من الحاسوب نفسه.',
   'ws.sessions': 'الجلسات',
   'ws.noSessions': 'لا توجد جلسة بعد',
@@ -167,4 +167,6 @@ export const workspaceAr: Record<keyof typeof workspaceEn, string> = {
   'ws.gitOk': 'انتهى Git (خروج \u2068{code}\u2069)',
   'ws.gitFailed': 'فشل Git (خروج \u2068{code}\u2069)',
   'ws.gitRefused': 'لم تُجهَّز لأنها تبدو ملفات بيانات اعتماد: \u2068{paths}\u2069',
+  'ws.cancelRunConfirm': 'إيقاف تشغيل هذا الأمر؟ يُحتفظ بالمخرجات حتى الآن.',
+  'ws.cancelRunYes': 'نعم، أوقفه',
 };

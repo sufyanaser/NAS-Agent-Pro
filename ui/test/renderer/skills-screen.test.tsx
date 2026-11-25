@@ -77,7 +77,9 @@ describe('Skills screen', () => {
     await open(f);
     expect(await screen.findByRole('heading', { name: 'The Skills Manager is off' })).toBeInTheDocument();
     expect(screen.getByText(/"roots": \[\]/)).toBeInTheDocument();
-    expect(screen.getByText(/never changes the config/)).toBeInTheDocument();
+    // One explanation (the daemon's own, written for this PC), not ours and the daemon's one after the other.
+    expect(screen.getByText('The Skills Manager is off. Add a "skills" section.')).toBeInTheDocument();
+    expect(screen.queryByText(/never changes the config/)).toBeNull();
     const main = screen.getByRole('main');
     expect(within(main).queryAllByRole('button')).toHaveLength(0);
     expect(within(main).queryAllByRole('textbox')).toHaveLength(0);

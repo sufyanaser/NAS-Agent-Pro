@@ -1,6 +1,6 @@
 // The setup wizard's checks as pure functions of what the daemon, its command line and the task scheduler really answered.
 // Nothing here changes anything: a step that finds a problem describes it and gives the owner the exact command or setting to change.
-import type { ConfigFlags, DesktopStatus, HubReport, LocalCapabilities, RemoteStatus, ScheduledTask } from '../../shared/api-workbench';
+import type { ConfigFlags, HubReport, LocalCapabilities, RemoteStatus, ScheduledTask, SetupDesktop } from '../../shared/api-workbench';
 import type { DaemonState } from '../../shared/contracts';
 import type { MessageKey } from '../i18n';
 import type { Enter, Loop, Pose, Tone } from '../state/mascot-state';
@@ -13,7 +13,7 @@ export interface WizardData {
   config: Loaded<ConfigFlags>;
   remote: Loaded<RemoteStatus> | null; // null: not asked, because the relay is not configured or the command line is not built
   hub: Loaded<HubReport>;
-  desktop: Loaded<DesktopStatus>;
+  desktop: Loaded<SetupDesktop>;
   task: Loaded<ScheduledTask>;
 }
 
@@ -32,6 +32,8 @@ const key = (name: MessageKey, params?: Record<string, string | number>): Text =
 const yesNo = (value: boolean): Text => key(value ? 'common.yes' : 'common.no');
 const list = (items: string[]): Text => (items.length > 0 ? raw(items.join(', ')) : key('overview.none'));
 const quote = (path: string): string => `"${path}"`;
+/** A field the daemon did not report is said to be not reported; it is never filled in with a value that looks fine. */
+const NOT_REPORTED: Text = { key: 'wizard.notReported' };
 
 /** The daemon's own command line, as the owner would type it in the project folder. */
 export function cli(flags: ConfigFlags | undefined, state: DaemonState, args: string): string {
@@ -142,16 +144,15 @@ function hubStep(data: WizardData): StepView {
 function computerStep(data: WizardData): StepView {
   const local = value(data.local);
   const flags = value(data.config);
-  const desktop = value(data.desktop);
+  const setup = value(data.desktop);
+  const desktop = setup?.available ? setup.status : undefined;
   const { state } = data;
   if (data.local.status === 'loading' || data.desktop.status === 'loading' || data.config.status === 'loading') return { id: 'computer', tone: 'idle', checking: true, verdict: 'wizard.checking', facts: [], fixes: [] };
   const apps = local?.computerUse ?? state.capabilities?.computerUse ?? [];
   const facts: Fact[] = [];
   const fixes: Fix[] = [];
-  if (desktop?.available) {
-    const tiers = Object.entries(desktop.tiers);
-    facts.push({ label: 'wizard.fact.apps', value: tiers.length > 0 ? raw(tiers.map(([app, tier]) => `${app} (${tier})`).join(', ')) : list(apps) });
-  } else facts.push({ label: 'wizard.fact.apps', value: list(apps) });
+  if (desktop && desktop.tiers.length > 0) facts.push({ label: 'wizard.fact.apps', value: raw(desktop.tiers.map(({ app, tier }) => `${app} (${tier ?? '-'})`).join(', ')) });
+  else facts.push({ label: 'wizard.fact.apps', value: list(apps) });
   if (flags) {
     facts.push({ label: 'wizard.fact.screenCapture', value: yesNo(flags.computerUse.screenCapture) });
     facts.push({ label: 'wizard.fact.manage', value: yesNo(flags.computerUse.manage) });
@@ -162,13 +163,18 @@ function computerStep(data: WizardData): StepView {
   }
   if (apps.length === 0) return { id: 'computer', tone: 'idle', checking: false, verdict: 'wizard.computer.off', facts, fixes };
   let tone: Tone = 'ok'; let verdict: MessageKey = 'wizard.computer.ok';
-  if (desktop?.available) {
-    facts.push({ label: 'wizard.fact.host', value: key(desktop.hostRunning ? 'wizard.hostRunning' : 'wizard.hostIdle', { starts: desktop.starts, restarts: desktop.restarts }) });
-    facts.push({ label: 'wizard.fact.stop', value: desktop.stop.stopped ? key('wizard.stopOn', { by: desktop.stop.by ?? '', at: desktop.stop.at ?? '' }) : key('common.no'), tone: desktop.stop.stopped ? 'bad' : 'ok' });
-    facts.push({ label: 'wizard.fact.approvals', value: raw(String(desktop.pendingApprovals)), tone: desktop.pendingApprovals > 0 ? 'warn' : 'ok' });
-    if (desktop.elevated) { tone = 'warn'; verdict = 'wizard.computer.elevated'; }
-    if (desktop.pendingApprovals > 0) { tone = 'warn'; verdict = 'wizard.computer.approvals'; fixes.unshift({ text: 'wizard.fix.approvals', command: cli(flags, state, 'desktop-approvals') }); }
-    if (desktop.stop.stopped) { tone = 'bad'; verdict = 'wizard.computer.stopped'; fixes.unshift({ text: 'wizard.fix.desktopResume', command: cli(flags, state, 'desktop-resume') }); }
+  if (desktop) {
+    const { host, stop, pendingApprovals } = desktop;
+    const waiting = pendingApprovals?.length ?? null;
+    facts.push({ label: 'wizard.fact.host', value: key(host.running ? 'wizard.hostRunning' : 'wizard.hostIdle', { starts: host.starts, restarts: host.restarts }) });
+    facts.push(stop === null ? { label: 'wizard.fact.stop', value: NOT_REPORTED, tone: 'idle' }
+      : { label: 'wizard.fact.stop', value: stop.stopped ? key('wizard.stopOn', { by: stop.by ?? '', at: stop.at ?? '' }) : key('common.no'), tone: stop.stopped ? 'bad' : 'ok' });
+    facts.push(waiting === null ? { label: 'wizard.fact.approvals', value: NOT_REPORTED, tone: 'idle' }
+      : { label: 'wizard.fact.approvals', value: raw(String(waiting)), tone: waiting > 0 ? 'warn' : 'ok' });
+    facts.push({ label: 'wizard.fact.elevated', value: host.elevated === null ? NOT_REPORTED : yesNo(host.elevated), tone: host.elevated ? 'warn' : 'idle' });
+    if (host.elevated === true) { tone = 'warn'; verdict = 'wizard.computer.elevated'; }
+    if (waiting !== null && waiting > 0) { tone = 'warn'; verdict = 'wizard.computer.approvals'; fixes.unshift({ text: 'wizard.fix.approvals', command: cli(flags, state, 'desktop-approvals') }); }
+    if (stop?.stopped) { tone = 'bad'; verdict = 'wizard.computer.stopped'; fixes.unshift({ text: 'wizard.fix.desktopResume', command: cli(flags, state, 'desktop-resume') }); }
   } else if (data.desktop.status === 'ok' && !data.desktop.value.available) {
     tone = 'warn'; verdict = 'wizard.computer.noStatus';
   } else if (data.desktop.status === 'error') {

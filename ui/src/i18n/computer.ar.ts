@@ -2,7 +2,7 @@ import type { computerEn } from './computer.en';
 
 // شاشة التحكم بالحاسوب وأمرا المرافق /stop و/approvals (المرحلة 2b). تُدمج في ar.ts بسطر واحد.
 export const computerAr: Record<keyof typeof computerEn, string> = {
-  'computer.intro': 'ما يُسمح للخدمة بفعله على سطح مكتب هذا الحاسوب، مقروءًا من أدواتها الخاصة بسطح المكتب. التشغيل والكتابة والإغلاق متروكة للوكلاء؛ هذه الشاشة تراقب وتوقف وتقرّر الموافقات.',
+  'computer.intro': 'ما يجوز للخدمة فعله على سطح مكتب هذا الحاسوب: راقبه وأوقفه وقرّر الموافقات من هنا.',
   'computer.sections': 'قسم التحكم بالحاسوب',
   'computer.sectionSafety': 'الإيقاف والموافقات',
   'computer.sectionApps': 'التطبيقات والشاشات',
@@ -29,7 +29,7 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'computer.resumeYes': 'نعم، استأنف',
   'computer.keep': 'أبقِه كما هو',
   'computer.ownerNote': 'هذه أوامرك أنت على هذا الحاسوب. تُنفَّذ عبر سطر أوامر الخدمة نفسها، ولا تمر أبدًا بأداة من أدوات الوكلاء.',
-  'computer.actionDone': 'أجاب سطر أوامر الخدمة. الحالة أدناه مقروءة من الخدمة من جديد.',
+  'computer.actionDone': 'تم. الحالة المعروضة مقروءة من جديد.',
   'computer.actionFailed': 'لم ينجح الأمر: {reason}',
 
   'computer.approvals': 'بانتظار موافقتك',
@@ -62,7 +62,7 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'computer.restarts': 'مرات إعادة التشغيل',
   'computer.lastStartup': 'مدة آخر تشغيل',
   'computer.lastError': 'آخر خطأ',
-  'computer.imageBudget': 'حد حجم الصورة',
+  'computer.imageBudget': 'أكبر صورة تُرسل إلى ChatGPT',
   'computer.chars': '{n} حرفًا',
   'computer.ms': '{n} ملّي ثانية',
   'computer.latency': 'زمن الاستجابة لكل إجراء',
@@ -73,8 +73,6 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'computer.colP50': 'الوسيط',
   'computer.colP95': 'المئين 95',
   'computer.colMax': 'الأطول',
-  'computer.audit': 'سجل التدقيق',
-  'computer.auditText': 'تسجّل الخدمة كل طلب لسطح المكتب وكل رفض وموافقة وإيقاف واستئناف، لكن لا توجد أداة في الخدمة تقرأ هذا السجل، لذلك لا تستطيع هذه النافذة عرضه. كل خطوة من خطوات مهام سطح المكتب أدناه تذكر أرقام السجلات التي أنتجتها.',
 
   'computer.tiers': 'المستويات على هذا الحاسوب',
   'computer.tier.observe': 'مراقبة',
@@ -118,7 +116,7 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'computer.pictureClose': 'أغلق الصورة',
   'computer.titleUntrusted': 'عناوين النوافذ صادرة عن التطبيقات وتُعرض نصًا عاديًا.',
 
-  'computer.tasksIntro': 'مهام سطح المكتب التي بدأت من هذا الحاسوب، الأحدث أولًا (تحتفظ الخدمة بآخر 20). المهام التي بدأها ChatGPT عبر المرحِّل محفوظة في نطاق منفصل ولا تظهر هنا.',
+  'computer.tasksIntro': 'مهام سطح المكتب التي بدأت من هذا الحاسوب (تحتفظ الخدمة بآخر 20)؛ ما بدأه ChatGPT محفوظ على حدة.',
   'computer.tasksEmpty': 'لم تبدأ أي مهمة لسطح المكتب من هذا الحاسوب.',
   'computer.taskPick': 'اختر مهمة لترى خطواتها وتوقعاتها وأدلتها.',
   'computer.taskDetail': 'تقرير المهمة',
@@ -134,9 +132,8 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'computer.failed': 'لم يتحقق',
   'computer.evidence': 'الأدلة',
   'computer.evidenceItem': '{reason}: اللقطة {id}',
-  'computer.auditIds': 'سجلات التدقيق: {ids}',
+  'computer.auditIds': 'سجلات التدقيق {ids} (تحتفظ الخدمة بكل طلب لسطح المكتب وكل موافقة وإيقاف واستئناف؛ لا توجد بعد أداة تقرؤها).',
   'computer.stepResult': 'النتيجة',
-  'computer.reportNote': 'فتح التقرير يقرؤه من الخدمة؛ وإن كانت المهمة تحتفظ بصورة لمن طلبها، تُسلَّم إلى هذه النافذة بدلًا منه ولا تُعرض هنا.',
   'dtask.status.running': 'قيد التنفيذ',
   'dtask.status.waiting_approval': 'بانتظار الموافقة',
   'dtask.status.succeeded': 'نجحت',
@@ -147,7 +144,7 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'dtask.status.pending': 'لم تُنفَّذ بعد',
   'dtask.status.skipped': 'تُجووزت',
 
-  'computer.routesIntro': 'لكل تطبيق مستهدف: كيف يمكن للخدمة التحكم به، بالترتيب المطلوب (واجهة برمجة أصلية، MCP، أتمتة الواجهة، الرؤية)، وما أثبته اختبار حقيقي.',
+  'computer.routesIntro': 'كيف يمكن للخدمة التحكم بكل تطبيق، بترتيب الأفضلية، وما أثبته اختبار حقيقي.',
   'computer.redetect': 'اكتشف من جديد',
   'computer.checkedAt': 'فُحص في {time}',
   'computer.routePick': 'اختر تطبيقًا لترى كل مسار، وهل هو متوفر هنا، وما الذي اختُبر.',
@@ -205,4 +202,9 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'cmd.approvalsUnavailable': 'لم تُبلغ الخدمة عن الموافقات المعلّقة.',
   'cmd.approvalsLine': '{action} {detail} · من {origin} · {id}',
   'cmd.approvalsHint': 'وافق عليها أو ارفضها من شاشة التحكم بالحاسوب (/open computer).',
+  'computer.kb': 'نحو {n} كيلوبايت',
+  'computer.offline': 'تعذّر الوصول إلى الخدمة. كل ما في هذه الشاشة يحتاج إليها عدا الإيقاف الطارئ.',
+  'computer.stopUnreachable': 'تعذّر الوصول إلى الخدمة، لذلك لا يمكن قراءة حالة الإيقاف الآن. الإيقاف والاستئناف يعملان رغم ذلك: إنهما سطر أوامرك على هذا الحاسوب، ويكتبان ملف الإيقاف الذي تقرؤه الخدمة.',
+  'computer.stopUnknown': 'لم تُجب الخدمة، لذلك حالة الإيقاف الآن غير معروفة. الإيقاف والاستئناف يعملان رغم ذلك عبر سطر أوامرك على هذا الحاسوب.',
+  'computer.routeDetail': 'مسارات التطبيق',
 };

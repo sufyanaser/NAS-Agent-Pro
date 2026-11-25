@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asList, parseDesktopStatus, parseFileText, parseListing, parseLocalCapabilities, parseRemoteStatus, parseRun, parseScheduledTask, parseSessionInfo, parseSessionList, psDate,
+  asList, parseFileText, parseListing, parseLocalCapabilities, parseRemoteStatus, parseRun, parseScheduledTask, parseSessionInfo, parseSessionList, psDate,
 } from '../../shared/api-workbench';
+import { parseDesktopStatus } from '../../shared/desktop-api';
 import { ar } from '../../src/i18n/ar';
 import { en } from '../../src/i18n/en';
 import { wizardAr } from '../../src/i18n/wizard.ar';
@@ -54,13 +55,15 @@ describe('PowerShell JSON quirks', () => {
 });
 
 describe('daemon answer parsers', () => {
-  it('desktop_status: the real answer of the running daemon', () => {
-    expect(parseDesktopStatus(REAL_DESKTOP_STATUS)).toEqual({
-      available: true, hostRunning: true, elevated: false, starts: 1, restarts: 0, stop: { stopped: false, at: null, by: null, reason: null },
-      tiers: { 'notepad.exe': 'manage', 'figma.exe': 'manage', 'photoshop.exe': 'manage' }, pendingApprovals: 0, imageBudget: 600000,
-    });
+  it('desktop_status: the real answer of the running daemon, through the one parser the Computer screen uses too', () => {
+    const status = parseDesktopStatus(REAL_DESKTOP_STATUS);
+    expect(status.host).toMatchObject({ running: true, elevated: false, starts: 1, restarts: 0 });
+    expect(status.stop).toEqual({ stopped: false, at: null, by: null, reason: null });
+    expect(status.tiers).toEqual([{ app: 'notepad.exe', tier: 'manage' }, { app: 'figma.exe', tier: 'manage' }, { app: 'photoshop.exe', tier: 'manage' }]);
+    expect(status.pendingApprovals).toEqual([]);
+    expect(status.imageBudget).toBe(600000);
     // pendingApprovals as PowerShell might hand back one approval: a lone object counts as one.
-    expect(parseDesktopStatus({ ...REAL_DESKTOP_STATUS, pendingApprovals: { id: R } }).available && parseDesktopStatus({ ...REAL_DESKTOP_STATUS, pendingApprovals: { id: R } })).toMatchObject({ pendingApprovals: 1 });
+    expect(parseDesktopStatus({ ...REAL_DESKTOP_STATUS, pendingApprovals: { id: R, createdAt: '2026-11-25T00:00:00.000Z' } }).pendingApprovals).toHaveLength(1);
   });
 
   it('session_info: list and detail, with the database\'s snake_case run rows', () => {

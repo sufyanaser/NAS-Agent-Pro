@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import type { HubServer, HubTool } from '../../shared/api';
 import { Badge } from '../components/Badge';
-import { Mascot } from '../components/Mascot';
+import { Empty } from '../components/Empty';
 import { useApp } from '../state/app-state';
+import { transportName } from '../state/labels';
 import { useRemote } from '../state/remote';
 
 /** The first line of a tool description is its summary; the rest is usage detail that does not belong in a list. */
@@ -28,20 +29,20 @@ function ServerCard({ server, onConnectedChange }: { server: HubServer; onConnec
   return (
     <section className="card" aria-labelledby={`server-${server.name}`}>
       <div className="detail-head">
-        <h2 id={`server-${server.name}`} className="ltr">{server.name}</h2>
+        <h2 id={`server-${server.name}`} className="grow"><bdi className="ltr">{server.name}</bdi></h2>
         <Badge tone={server.connected ? 'ok' : 'idle'}>{t(server.connected ? 'mcp.connected' : 'mcp.idle')}</Badge>
       </div>
       <dl className="kv">
-        <dt>{t('mcp.transport')}</dt><dd className="ltr">{server.transport}</dd>
+        <dt>{t('mcp.transport')}</dt><dd>{transportName(t, server.transport)}</dd>
         {server.connected ? null : <><dt>{t('mcp.state')}</dt><dd>{t('mcp.idleHint')}</dd></>}
       </dl>
       <h3>{t('mcp.allowed', { n: num(server.allowedTools.length) })}</h3>
-      {server.allowedTools.length === 0 ? <p className="page-intro">{t('mcp.noTools')}</p> : (
+      {server.allowedTools.length === 0 ? <Empty compact title={t('mcp.noTools')} /> : (
         <div className="chips">{server.allowedTools.map((tool) => <span className="chip ltr mono" key={tool}>{tool}</span>)}</div>
       )}
       <div className="row stack-top">
         <button type="button" className="btn" onClick={load} disabled={loaded.status === 'loading'}>{t('mcp.load')}</button>
-        <span className="page-intro">{loaded.status === 'loading' ? t('mcp.loading') : t('mcp.loadHint')}</span>
+        <span className="muted">{loaded.status === 'loading' ? t('mcp.loading') : t('mcp.loadHint')}</span>
       </div>
       {loaded.status === 'error' ? <p className="notice" role="alert">{t('common.error')} {loaded.error}</p> : null}
       {loaded.status === 'ready' ? (
@@ -63,7 +64,7 @@ export function Mcp(): ReactNode {
       <p className="page-intro">{t('mcp.intro')}</p>
       {servers.error ? <p className="notice" role="alert">{t('common.error')} {servers.error}</p> : null}
       {servers.data === undefined && !servers.error ? <p className="page-intro" role="status">{t('common.loading')}</p> : null}
-      {servers.data?.length === 0 ? (<section className="card empty"><Mascot pose="mascot" enter="none" loop="float" /><h2>{t('mcp.empty')}</h2><p>{t('mcp.emptyText')}</p></section>) : null}
+      {servers.data?.length === 0 ? <section className="card"><Empty level={2} title={t('mcp.empty')} text={t('mcp.emptyText')} /></section> : null}
       <div className="card-grid">
         {servers.data?.map((server) => <ServerCard key={server.name} server={server} onConnectedChange={servers.reload} />)}
       </div>

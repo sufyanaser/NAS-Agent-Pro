@@ -1,20 +1,18 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { ApiReply } from '../../shared/api';
 import type { RunRecord, SessionInfo } from '../../shared/api-workbench';
-import { Badge } from '../components/Badge';
+import { Badge, StatusBadge } from '../components/Badge';
+import { ConfirmButton } from '../components/Confirm';
 import { useApp } from '../state/app-state';
-import type { Tone } from '../state/mascot-state';
 import { argsFromText } from './file-edit';
 import { Untrusted } from './parts';
-
-export const RUN_TONE: Record<string, Tone> = { running: 'warn', succeeded: 'ok', failed: 'bad', timeout: 'bad', cancelled: 'idle', interrupted: 'warn' };
 const RUN_WAIT_SECONDS = 10; // the first answer of run_command and verify
 const POLL_WAIT_SECONDS = 5; // each later run_status waits this long for the run to end
 
 export function RunStatusBadge({ status }: { status: string }): ReactNode {
   const { t } = useApp();
   const known = ['running', 'succeeded', 'failed', 'timeout', 'cancelled', 'interrupted'].includes(status);
-  return <Badge tone={RUN_TONE[status] ?? 'idle'}>{known ? t(`ws.run.${status as 'running'}`) : status}</Badge>;
+  return <StatusBadge status={status}>{known ? t(`ws.run.${status as 'running'}`) : status}</StatusBadge>;
 }
 
 /** One command run: its stored status and output, followed through run_status while it is still running. */
@@ -58,15 +56,15 @@ export function RunView({ runId, initial, onFinished }: { runId: string; initial
         {run.status === 'running' ? <span className="muted" role="status">{t('ws.following')}</span> : null}
       </div>
       <dl className="kv">
-        <dt>{t('ws.runId')}</dt><dd className="ltr mono">{run.id}</dd>
-        <dt>{t('ws.exitCode')}</dt><dd className="ltr">{run.exitCode ?? t('common.dash')}</dd>
+        <dt>{t('ws.runId')}</dt><dd><bdi className="ltr mono">{run.id}</bdi></dd>
+        <dt>{t('ws.exitCode')}</dt><dd><bdi className="ltr">{run.exitCode ?? t('common.dash')}</bdi></dd>
         {run.startedAt ? <><dt>{t('ws.started')}</dt><dd><time dateTime={run.startedAt}>{dateTime(run.startedAt)}</time></dd></> : null}
         {run.finishedAt ? <><dt>{t('ws.finished')}</dt><dd><time dateTime={run.finishedAt}>{dateTime(run.finishedAt)}</time></dd></> : null}
       </dl>
       {run.status === 'running' ? (
         <div className="row">
-          <button type="button" className="btn btn-danger" onClick={() => { void request({ method: 'ws.runCancel', runId }).then(setCancel); }}>{t('ws.cancelRun')}</button>
-          {cancel ? <span role="status">{cancel.ok ? t(cancel.value.cancelled ? 'ws.cancelSent' : 'ws.cancelNot') : `${t('ws.refused')} ${cancel.error}`}</span> : null}
+          <ConfirmButton label={t('ws.cancelRun')} question={t('ws.cancelRunConfirm')} yes={t('ws.cancelRunYes')} onConfirm={() => { void request({ method: 'ws.runCancel', runId }).then(setCancel); }} />
+          {cancel ? (cancel.ok ? <span className="muted" role="status">{t(cancel.value.cancelled ? 'ws.cancelSent' : 'ws.cancelNot')}</span> : <span className="notice" role="alert">{`${t('ws.refused')} ${cancel.error}`}</span>) : null}
         </div>
       ) : null}
       {run.output ? <Untrusted text={run.output} label={t('ws.output')} /> : <p className="muted">{t('ws.noOutput')}</p>}
@@ -107,7 +105,7 @@ export function RunsPanel({ sessionId, info, commands, open, onChanged }: { sess
       <section aria-labelledby="ws-verified" className="stack">
         <h4 id="ws-verified">{t('ws.verification')}</h4>
         <div className="row">
-          <Badge tone={info.verified ? 'ok' : last ? 'warn' : 'idle'}>{t(info.verified ? 'ws.verifiedYes' : last ? (last.passed ? 'ws.verifiedStale' : 'ws.verifiedFailed') : 'ws.verifiedNever')}</Badge>
+          <Badge tone={info.verified ? 'ok' : last ? (last.passed ? 'warn' : 'bad') : 'idle'}>{t(info.verified ? 'ws.verifiedYes' : last ? (last.passed ? 'ws.verifiedStale' : 'ws.verifiedFailed') : 'ws.verifiedNever')}</Badge>
           {last ? <span className="muted">{t('ws.verifiedAt', { at: dateTime(last.at), checks: last.detail })}</span> : null}
         </div>
       </section>

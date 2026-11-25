@@ -20,7 +20,7 @@ describe('dictionaries', () => {
       expect(ar[key].length, key).toBeGreaterThan(0);
     }
     const arabic = /[؀-ۿ]/;
-    const exempt = new Set(['app.name', 'language.en', 'nav.mcp', 'overview.hubServers', 'event.task.finished', 'common.dash', 'cmd.tasksLine']);
+    const exempt = new Set(['app.name', 'language.en', 'nav.mcp', 'overview.hubServers', 'event.task.finished', 'common.dash', 'cmd.tasksLine', 'companion.commandPlaceholder']); // the placeholder is the command itself, typed left-to-right
     for (const key of Object.keys(ar) as (keyof typeof ar)[]) if (!exempt.has(key)) expect(arabic.test(ar[key]), key).toBe(true);
   });
 });

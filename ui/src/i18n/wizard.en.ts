@@ -1,7 +1,7 @@
 // Setup wizard strings (English). Merged into en.ts with one line; wizard.ar.ts must have exactly the same keys and placeholders.
 export const wizardEn = {
   'nav.setup': 'Setup',
-  'wizard.intro': 'This setup checks, step by step, whether NAS Agent Pro is ready on this PC. It only reads: it changes no setting and no permission. Where something needs a change, it shows you the exact command or setting, and you decide.',
+  'wizard.intro': 'This setup checks, step by step, whether NAS Agent Pro is ready on this PC; it only reads, and where a change is needed it shows you the exact command.',
   'wizard.stepsLabel': 'Setup steps',
   'wizard.keysHint': 'Use the arrow keys to move between steps, Home and End for the first and last.',
   'wizard.stepOf': 'Step {n} of {total}',
@@ -137,4 +137,6 @@ export const wizardEn = {
   'wizard.lastCompleted': 'Setup was last completed on {at}.',
   'wizard.neverCompleted': 'Setup has not been completed yet.',
   'wizard.runAgain': 'Run setup again',
+  'wizard.notReported': 'not reported',
+  'wizard.fact.elevated': 'Desktop host elevated',
 } as const;

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { ApiReply } from '../../shared/api';
 import { useApp } from '../state/app-state';
 import { stripAnsi } from '../state/text';
@@ -18,21 +18,6 @@ export function Outcome({ reply, title }: { reply: ApiReply<unknown> | null; tit
   );
 }
 
-/** A button that asks before doing something that cannot simply be repeated or that removes work. */
-export function ConfirmButton({ label, question, yes, onConfirm, busy, danger = true }: { label: string; question: string; yes: string; onConfirm: () => void; busy?: boolean; danger?: boolean }): ReactNode {
-  const { t } = useApp();
-  const [asking, setAsking] = useState(false);
-  if (!asking) return <button type="button" className={danger ? 'btn btn-danger' : 'btn'} disabled={busy} onClick={() => setAsking(true)}>{label}</button>;
-  return (
-    <div className="confirm" role="alertdialog" aria-label={label}>
-      <p>{question}</p>
-      <div className="row">
-        <button type="button" className="btn btn-danger" disabled={busy} onClick={() => { setAsking(false); onConfirm(); }}>{yes}</button>
-        <button type="button" className="btn" onClick={() => setAsking(false)}>{t('ws.keep')}</button>
-      </div>
-    </div>
-  );
-}
 
 /** Text that came from files, programs or Git: plain text, terminal colours removed, with the notice that nothing in it is acted on. */
 export function Untrusted({ text, label }: { text: string; label: string }): ReactNode {

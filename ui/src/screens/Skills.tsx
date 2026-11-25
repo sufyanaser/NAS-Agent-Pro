@@ -1,34 +1,23 @@
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import type { SkillDetail, SkillItem, SkillsOverview, SkillToolRequirement } from '../../shared/skills-api';
-import { Badge } from '../components/Badge';
+import { Badge, StatusBadge } from '../components/Badge';
+import { Confirm } from '../components/Confirm';
+import { Empty } from '../components/Empty';
 import { Segmented } from '../components/Segmented';
 import { useApp } from '../state/app-state';
-import type { Tone } from '../state/mascot-state';
 import { useRemote } from '../state/remote';
+import { useDetailFocus } from '../state/visibility';
 import {
   addCategory, addProject, draftStore, editorReducer, filterSkills, isAbsolutePath, isDirty, saveSha, toLf, withLineEnding, type StateFilter,
 } from './skills-logic';
 import './skills.css';
 
-const REQ_TONE: Record<SkillToolRequirement['status'], Tone> = { available: 'ok', equivalent: 'warn', unavailable: 'bad' };
-
-/** An inline confirmation: focus moves to its first button so a keyboard user lands on the choice, Escape picks the safe answer. */
-function Confirm({ label, text, children, onEscape }: { label: string; text: string; children: ReactNode; onEscape: () => void }): ReactNode {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { box.current?.querySelector('button')?.focus(); }, []);
-  return (
-    <div className="confirm" role="alertdialog" aria-label={label} ref={box} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onEscape(); } }}>
-      <p>{text}</p>
-      <div className="row">{children}</div>
-    </div>
-  );
-}
 
 function StateBadge({ skill }: { skill: SkillItem }): ReactNode {
   const { t } = useApp();
-  if (!skill.valid) return <Badge tone="bad">{t('skills.stateInvalid')}</Badge>;
-  if (skill.disabledOnDisk) return <Badge tone="idle">{t('skills.stateDisabledOnDisk')}</Badge>;
-  return skill.enabled ? <Badge tone="ok">{t('skills.stateEnabled')}</Badge> : <Badge tone="idle">{t('skills.stateDisabled')}</Badge>;
+  if (!skill.valid) return <StatusBadge status="invalid">{t('skills.stateInvalid')}</StatusBadge>;
+  if (skill.disabledOnDisk) return <StatusBadge status="disabled">{t('skills.stateDisabledOnDisk')}</StatusBadge>;
+  return skill.enabled ? <StatusBadge status="enabled">{t('skills.stateEnabled')}</StatusBadge> : <StatusBadge status="disabled">{t('skills.stateDisabled')}</StatusBadge>;
 }
 
 function OffState({ overview }: { overview: Extract<SkillsOverview, { enabled: false }> }): ReactNode {
@@ -36,10 +25,8 @@ function OffState({ overview }: { overview: Extract<SkillsOverview, { enabled: f
   return (
     <section className="card stack" aria-labelledby="skills-off">
       <h2 id="skills-off">{t('skills.offTitle')}</h2>
-      <p>{t('skills.offText')}</p>
-      <h3>{t('skills.offDaemon')}</h3>
-      <p>{overview.reason} {overview.howToEnable}</p>
-      {overview.example ? (<><h4>{t('skills.offExample')}</h4><pre className="code ltr" dir="ltr">{overview.example}</pre></>) : null}
+      <p>{overview.reason || overview.howToEnable ? <bdi lang="en">{[overview.reason, overview.howToEnable].filter(Boolean).join(' ')}</bdi> : t('skills.offText')}</p>
+      {overview.example ? (<><p className="muted">{t('skills.offExample')}</p><pre className="code ltr" dir="ltr">{overview.example}</pre></>) : null}
     </section>
   );
 }
@@ -52,14 +39,14 @@ function Roots({ overview }: { overview: Extract<SkillsOverview, { enabled: true
       <ul className="skills-roots">
         {overview.roots.map((root) => (
           <li key={root.label} className="skills-root">
-            <span className="row"><strong>{root.label}</strong><Badge tone={root.writable ? 'ok' : 'idle'}>{t(root.writable ? 'skills.rootWritable' : 'skills.rootReadOnly')}</Badge>
+            <span className="row"><strong>{root.label}</strong><Badge tone="idle">{t(root.writable ? 'skills.rootWritable' : 'skills.rootReadOnly')}</Badge>
               {root.importTarget ? <Badge tone="idle">{t('skills.rootImport')}</Badge> : null}</span>
             <span className="ltr mono muted skills-path">{root.path}</span>
             <span className="muted">{root.exists ? t('skills.rootCount', { n: num(root.skills) }) : t('skills.rootMissing', { reason: root.problem ?? t('common.dash') })}</span>
           </li>
         ))}
       </ul>
-      {overview.truncated ? <p className="notice" role="note">{t('skills.truncated')}</p> : null}
+      {overview.truncated ? <p className="notice" data-tone="warn" role="note">{t('skills.truncated')}</p> : null}
       {overview.problems.length > 0 ? (
         <details className="skills-problems">
           <summary>{t('skills.problems', { n: num(overview.problems.length) })}</summary>
@@ -96,8 +83,8 @@ function ImportPanel({ importDir, onImported, onClose }: { importDir: string; on
 
   return (
     <section className="card stack" aria-labelledby="skills-import">
-      <div className="detail-head"><h2 id="skills-import">{t('skills.import')}</h2><button type="button" className="btn" onClick={onClose}>{t('skills.importClose')}</button></div>
-      <p className="page-intro">{t('skills.importIntro', { dir: importDir })}</p>
+      <div className="detail-head"><h2 id="skills-import" className="grow">{t('skills.import')}</h2><button type="button" className="btn" onClick={onClose}>{t('skills.importClose')}</button></div>
+      <p className="muted">{t('skills.importIntro', { dir: importDir })}</p>
       <form className="stack" onSubmit={(event) => { event.preventDefault(); if (valid && !busy) run(false); }}>
         <label htmlFor={ids.source}>{t('skills.importSource')}</label>
         <input id={ids.source} className="input ltr" dir="ltr" value={source} onChange={(event) => { setSource(event.target.value); setScripts(null); }} spellCheck={false} aria-invalid={source !== '' && !valid} aria-describedby={`${ids.source}-hint`} />
@@ -108,20 +95,18 @@ function ImportPanel({ importDir, onImported, onClose }: { importDir: string; on
         <div className="row"><button type="submit" className="btn" disabled={!valid || busy}>{busy ? t('skills.importing') : t('skills.importRun')}</button></div>
       </form>
       {scripts ? (
-        <Confirm label={t('skills.import')} text={t('skills.importScripts')} onEscape={() => setScripts(null)}>
-          {scripts.length > 0 ? <ul className="chips">{scripts.slice(0, 30).map((file) => <li key={file} className="chip ltr mono">{file}</li>)}</ul> : null}
-          <button type="button" className="btn btn-danger" onClick={() => run(true)} disabled={busy}>{t('skills.importScriptsYes')}</button>
-          <button type="button" className="btn" onClick={() => setScripts(null)} disabled={busy}>{t('skills.importScriptsNo')}</button>
+        <Confirm label={t('skills.import')} text={t('skills.importScripts')} yes={t('skills.importScriptsYes')} no={t('skills.importScriptsNo')} busy={busy} onYes={() => run(true)} onNo={() => setScripts(null)}>
+          {scripts.length > 0 ? <ul className="chips bare-list">{scripts.slice(0, 30).map((file) => <li key={file} className="chip ltr mono">{file}</li>)}</ul> : null}
         </Confirm>
       ) : null}
-      {outcome ? <p className={outcome.tone === 'bad' ? 'notice' : 'muted'} role={outcome.tone === 'bad' ? 'alert' : 'status'}>{outcome.text}</p> : null}
+      {outcome ? <p className="notice" data-tone={outcome.tone === 'ok' ? 'ok' : undefined} role={outcome.tone === 'bad' ? 'alert' : 'status'}>{outcome.text}</p> : null}
     </section>
   );
 }
 
 function Requirements({ items }: { items: SkillToolRequirement[] }): ReactNode {
   const { t } = useApp();
-  if (items.length === 0) return <p className="muted">{t('skills.toolsNone')}</p>;
+  if (items.length === 0) return <Empty compact title={t('skills.toolsNone')} />;
   return (
     <div className="table-wrap">
       <table className="table">
@@ -130,8 +115,8 @@ function Requirements({ items }: { items: SkillToolRequirement[] }): ReactNode {
         <tbody>
           {items.map((item) => (
             <tr key={item.declared}>
-              <th scope="row" className="ltr mono">{item.declared}</th>
-              <td><Badge tone={REQ_TONE[item.status]}>{t(item.status === 'available' ? 'skills.reqAvailable' : item.status === 'equivalent' ? 'skills.reqEquivalent' : 'skills.reqUnavailable')}</Badge></td>
+              <th scope="row"><bdi className="ltr mono">{item.declared}</bdi></th>
+              <td><StatusBadge status={item.status}>{t(item.status === 'available' ? 'skills.reqAvailable' : item.status === 'equivalent' ? 'skills.reqEquivalent' : 'skills.reqUnavailable')}</StatusBadge></td>
               <td><span className="ltr mono">{item.provides.join(', ') || t('common.dash')}</span>{item.note ? <span className="muted"> · {item.note}</span> : null}</td>
             </tr>
           ))}
@@ -146,7 +131,7 @@ function FileViewer({ id, path, onClose }: { id: string; path: string; onClose: 
   const file = useRemote(`skill-file:${id}:${path}`, () => request({ method: 'skills.get', id, file: path }), true);
   return (
     <div className="stack">
-      <div className="detail-head"><h4 className="ltr mono">{path}</h4><button type="button" className="btn" onClick={onClose}>{t('skills.fileClose')}</button></div>
+      <div className="detail-head"><h4 className="grow"><bdi className="ltr mono">{path}</bdi></h4><button type="button" className="btn" onClick={onClose}>{t('skills.fileClose')}</button></div>
       {file.error ? <p className="notice" role="alert">{t('common.error')} {file.error}</p> : null}
       {file.loading && !file.data ? <p className="page-intro" role="status">{t('common.loading')}</p> : null}
       {file.data?.file ? <pre className="code" dir="auto">{file.data.file.content}</pre> : null}
@@ -203,7 +188,7 @@ function Editor({ detail, onSaved, onDirty }: { detail: SkillDetail; onSaved: ()
     <div className="stack">
       <div className="detail-head">
         <h4><label htmlFor={textareaId}>{t('skills.editorLabel')}</label></h4>
-        {dirty ? <Badge tone="warn">{t('skills.unsaved')}</Badge> : null}
+        {dirty ? <StatusBadge status="blocked">{t('skills.unsaved')}</StatusBadge> : null}
       </div>
       {editor.restored ? <p className="muted" role="status">{t('skills.draftRestored')}</p> : null}
       <textarea id={textareaId} className="input skills-editor" dir="auto" spellCheck={false} value={editor.draft} disabled={editor.status === 'saving'}
@@ -216,20 +201,19 @@ function Editor({ detail, onSaved, onDirty }: { detail: SkillDetail; onSaved: ()
         <button type="button" className="btn" onClick={() => (dirty ? setAsking('revert') : undefined)} disabled={!dirty || editor.status === 'saving'}>{t('skills.revert')}</button>
         <button type="button" className="btn" onClick={() => (dirty ? setAsking('close') : dispatch({ type: 'close' }))} disabled={editor.status === 'saving'}>{t('skills.closeEditor')}</button>
       </div>
-      {editor.status === 'saved' ? <p className="muted" role="status">{t('skills.saved')}</p> : null}
+      {editor.status === 'saved' ? <p className="notice" data-tone="ok" role="status">{t('skills.saved')}</p> : null}
       {editor.status === 'failed' && editor.error ? <p className="notice" role="alert">{t('skills.saveFailed', { error: editor.error })}</p> : null}
       {editor.status === 'conflict' ? (
-        <Confirm label={t('skills.conflict')} text={t('skills.conflict')} onEscape={() => dispatch({ type: 'dismiss' })}>
-          <button type="button" className="btn" onClick={() => dispatch({ type: 'dismiss' })}>{t('skills.conflictKeep')}</button>
-          <button type="button" className="btn" onClick={reloadFromDisk}>{t('skills.conflictReload')}</button>
-          {editor.currentSha256 ? <button type="button" className="btn btn-danger" onClick={() => save(true)}>{t('skills.conflictOverwrite')}</button> : null}
-        </Confirm>
+        <Confirm label={t('skills.conflict')} text={t('skills.conflict')} onNo={() => dispatch({ type: 'dismiss' })} actions={(
+          <>
+            <button type="button" className="btn" data-safe onClick={() => dispatch({ type: 'dismiss' })}>{t('skills.conflictKeep')}</button>
+            <button type="button" className="btn" onClick={reloadFromDisk}>{t('skills.conflictReload')}</button>
+            {editor.currentSha256 ? <button type="button" className="btn btn-danger" onClick={() => save(true)}>{t('skills.conflictOverwrite')}</button> : null}
+          </>
+        )} />
       ) : null}
       {asking ? (
-        <Confirm label={t('skills.discardConfirm')} text={t('skills.discardConfirm')} onEscape={() => setAsking(null)}>
-          <button type="button" className="btn" onClick={() => setAsking(null)}>{t('skills.discardNo')}</button>
-          <button type="button" className="btn btn-danger" onClick={discard}>{t('skills.discardYes')}</button>
-        </Confirm>
+        <Confirm label={t('skills.discardConfirm')} text={t('skills.discardConfirm')} yes={t('skills.discardYes')} no={t('skills.discardNo')} onYes={discard} onNo={() => setAsking(null)} />
       ) : null}
     </div>
   );
@@ -282,12 +266,12 @@ function SkillPane({ id, candidates, onChanged, onDirty }: { id: string; candida
       {!skill.valid ? <p className="notice" role="alert">{t('skills.invalidNote', { reason: skill.problem ?? t('common.dash') })}</p> : null}
       {!skill.writable ? <p className="muted">{t('skills.readOnlyNote')}</p> : null}
       <dl className="kv">
-        <dt>{t('skills.folder')}</dt><dd className="ltr mono skills-path">{skill.path}</dd>
+        <dt>{t('skills.folder')}</dt><dd className="skills-path"><bdi className="ltr mono">{skill.path}</bdi></dd>
         <dt>{t('skills.root')}</dt><dd>{skill.root}</dd>
-        <dt>{t('skills.version')}</dt><dd className="ltr">{skill.version ?? t('common.dash')}</dd>
+        <dt>{t('skills.version')}</dt><dd><bdi className="ltr">{skill.version ?? t('common.dash')}</bdi></dd>
         <dt>{t('skills.frontCategory')}</dt><dd dir="auto">{skill.category ?? t('common.dash')}</dd>
         <dt>{t('skills.tags')}</dt><dd>{skill.tags.length > 0 ? <span className="chips">{skill.tags.map((tag) => <span className="chip" dir="auto" key={tag}>{tag}</span>)}</span> : t('common.dash')}</dd>
-        <dt>{t('skills.manifestFile')}</dt><dd className="ltr mono">{skill.manifest}</dd>
+        <dt>{t('skills.manifestFile')}</dt><dd><bdi className="ltr mono">{skill.manifest}</bdi></dd>
         <dt>{t('skills.modified')}</dt><dd>{skill.modifiedAt ? <time dateTime={skill.modifiedAt}>{dateTime(skill.modifiedAt)}</time> : t('common.dash')}</dd>
         <dt>{t('skills.size')}</dt><dd>{t('skills.bytes', { n: num(skill.size) })}</dd>
       </dl>
@@ -308,7 +292,7 @@ function SkillPane({ id, candidates, onChanged, onDirty }: { id: string; candida
           ) : <div><button type="button" className="btn" onClick={() => setEnabled(true, 'flag')} disabled={busy}>{t('skills.enable')}</button></div>}
         </div>
       ) : null}
-      {message ? <p className={message.tone === 'bad' ? 'notice' : 'muted'} role={message.tone === 'bad' ? 'alert' : 'status'}>{message.text}</p> : null}
+      {message ? <p className="notice" data-tone={message.tone === 'ok' ? 'ok' : undefined} role={message.tone === 'bad' ? 'alert' : 'status'}>{message.text}</p> : null}
 
       <h4>{t('skills.requirements')}</h4>
       <p className="muted">{t('skills.requirementsIntro')}</p>
@@ -323,7 +307,7 @@ function SkillPane({ id, candidates, onChanged, onDirty }: { id: string; candida
             <button type="button" className="btn-ghost skills-chip-remove" aria-label={t('skills.categoryRemove', { name: item })} disabled={busy} onClick={() => setCategories(skill.categories.filter((entry) => entry !== item))}>×</button>
           </li>))}
         </ul>
-      ) : <p className="muted">{t('skills.categoriesNone')}</p>}
+      ) : <Empty compact title={t('skills.categoriesNone')} />}
       <form className="row" onSubmit={(event) => { event.preventDefault(); if (nextCategories && !busy) setCategories(nextCategories, () => setCategory('')); }}>
         <label className="visually-hidden" htmlFor={ids.category}>{t('skills.categoryNew')}</label>
         <input id={ids.category} className="input" dir="auto" maxLength={40} value={category} placeholder={t('skills.categoryNew')} onChange={(event) => setCategory(event.target.value)}
@@ -340,7 +324,7 @@ function SkillPane({ id, candidates, onChanged, onDirty }: { id: string; candida
             <button type="button" className="btn" aria-label={t('skills.projectRemove', { path })} disabled={busy} onClick={() => setProjects(skill.projects.filter((entry) => entry !== path))}>×</button>
           </li>))}
         </ul>
-      ) : <p className="muted">{t('skills.projectsNone')}</p>}
+      ) : <Empty compact title={t('skills.projectsNone')} />}
       <form className="row" onSubmit={(event) => { event.preventDefault(); if (nextProjects && !busy) setProjects(nextProjects, () => setProject('')); }}>
         <label className="visually-hidden" htmlFor={ids.project}>{t('skills.projectNew')}</label>
         <input id={ids.project} className="input wide ltr" dir="ltr" list={ids.projects} value={project} placeholder={t('skills.projectNew')} spellCheck={false} onChange={(event) => setProject(event.target.value)}
@@ -357,7 +341,7 @@ function SkillPane({ id, candidates, onChanged, onDirty }: { id: string; candida
             {file.text ? <button type="button" className="row-button ltr mono" aria-label={t('skills.fileView', { path: file.path })} aria-pressed={viewing === file.path} onClick={() => setViewing(file.path)}>{file.path}</button>
               : <span className="ltr mono">{file.path}</span>}
             <span className="muted">{t('skills.bytes', { n: num(file.size) })}</span>
-            {file.script ? <Badge tone="warn">{t('skills.fileScript')}</Badge> : null}
+            {file.script ? <StatusBadge status="script">{t('skills.fileScript')}</StatusBadge> : null}
             {!file.text ? <Badge tone="idle">{t('skills.fileBinary')}</Badge> : null}
           </li>
         ))}
@@ -386,6 +370,8 @@ export function Skills(): ReactNode {
   const onDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
   const searchId = useId();
   const categoryId = useId();
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  useDetailFocus(detailHeading, selected);
 
   const overview = list.data;
   const skills = useMemo(() => (overview?.enabled ? overview.skills : []), [overview]);
@@ -394,7 +380,7 @@ export function Skills(): ReactNode {
   if (!online) return <section className="card"><p className="notice" role="note">{t('common.notConnected')}</p></section>;
   if (list.error && !overview) return <section className="card"><p className="notice" role="alert">{t('common.error')} {list.error}</p></section>;
   if (!overview) return <section className="card"><p className="page-intro" role="status">{t('common.loading')}</p></section>;
-  if (!overview.enabled) return <><p className="page-intro">{t('skills.intro')}</p><OffState overview={overview} /></>;
+  if (!overview.enabled) return <OffState overview={overview} />;
 
   const choose = (id: string): void => {
     if (id === selected) return;
@@ -428,21 +414,19 @@ export function Skills(): ReactNode {
       {importing && overview.importDir ? <ImportPanel importDir={overview.importDir} onImported={list.reload} onClose={() => setImporting(false)} /> : null}
 
       {pending ? (
-        <Confirm label={t('skills.discardConfirm')} text={t('skills.discardConfirm')} onEscape={() => setPending(null)}>
-          <button type="button" className="btn" onClick={() => setPending(null)}>{t('skills.discardNo')}</button>
-          <button type="button" className="btn btn-danger" onClick={() => { if (selected) draftStore.clear(selected); dirty.current = false; setSelected(pending); setPending(null); }}>{t('skills.discardYes')}</button>
-        </Confirm>
+        <Confirm label={t('skills.discardConfirm')} text={t('skills.discardConfirm')} yes={t('skills.discardYes')} no={t('skills.discardNo')} onNo={() => setPending(null)}
+          onYes={() => { if (selected) draftStore.clear(selected); dirty.current = false; setSelected(pending); setPending(null); }} />
       ) : null}
 
       <div className="split">
         <section className="card" aria-labelledby="skills-list-title">
           <h2 id="skills-list-title">{t('skills.list')}</h2>
           {skills.length === 0 ? (
-            <div className="empty"><h2>{t('skills.empty')}</h2><p>{t('skills.emptyText')}</p></div>
+            <Empty compact title={t('skills.empty')} text={t('skills.emptyText')} />
           ) : (
             <>
-              <p className="page-intro">{t('skills.count', { shown: num(shown.length), total: num(skills.length) })}</p>
-              {shown.length === 0 ? <p className="page-intro">{t('skills.noMatch')}</p> : (
+              <p className="muted">{t('skills.count', { shown: num(shown.length), total: num(skills.length) })}</p>
+              {shown.length === 0 ? <Empty compact title={t('skills.noMatch')} /> : (
                 <div className="table-wrap">
                   <table className="table skills-table">
                     <caption className="visually-hidden">{t('skills.list')}</caption>
@@ -468,10 +452,10 @@ export function Skills(): ReactNode {
         </section>
 
         <section className="card" aria-labelledby="skills-detail-title">
-          <h2 id="skills-detail-title">{t('skills.detail')}</h2>
+          <h2 id="skills-detail-title" ref={detailHeading} tabIndex={-1}>{t('skills.detail')}</h2>
           {selected && skills.some((skill) => skill.id === selected)
             ? <SkillPane key={selected} id={selected} candidates={overview.projectCandidates} onChanged={list.reload} onDirty={onDirty} />
-            : <p className="page-intro">{t('skills.pick')}</p>}
+            : <p className="muted">{t('skills.pick')}</p>}
         </section>
       </div>
     </>

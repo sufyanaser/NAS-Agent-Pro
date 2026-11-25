@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { SPOKEN, pickVoice, speak, speechSupport, useAnnouncements } from '../../src/companion/speech';
+import { SPOKEN, pickVoice, shouldAnnounceApprovals, speak, useAnnouncements, useApprovalAnnouncement } from '../../src/companion/speech';
 import type { MessageKey } from '../../src/i18n';
 import { translate } from '../../src/i18n';
 import type { MascotView } from '../../src/state/mascot-state';
@@ -18,13 +18,6 @@ class FakeUtterance { voice: SpeechSynthesisVoice | null = null; lang = ''; cons
 
 describe('voices', () => {
   const voices = [voice('en-GB', 'Hazel'), voice('en-US', 'Zira'), voice('ar-SA', 'Naayf'), voice('fr-FR', 'Hortense')];
-
-  it('reports what is really installed', () => {
-    expect(speechSupport(fakeSynth(voices))).toEqual({ available: true, voices: 4, arabic: true });
-    expect(speechSupport(fakeSynth([voice('en-US')]))).toEqual({ available: true, voices: 1, arabic: false });
-    expect(speechSupport(fakeSynth([]))).toEqual({ available: false, voices: 0, arabic: false });
-    expect(speechSupport(undefined)).toEqual({ available: false, voices: 0, arabic: false });
-  });
 
   it('picks the exact language first, then the family, and never a voice of another language', () => {
     expect(pickVoice(voices, 'en')?.name).toBe('Zira');
@@ -83,5 +76,31 @@ describe('useAnnouncements', () => {
     (globalThis as Record<string, unknown>).SpeechSynthesisUtterance = FakeUtterance;
     renderHook(() => useAnnouncements(view('hero.failed', 'hero.failedText'), true, 'en', t));
     expect(synth.spoken).toHaveLength(0);
+  });
+});
+
+describe('approval waiting announcement', () => {
+  it('speaks only on a real increase of the waiting count', () => {
+    expect(shouldAnnounceApprovals(undefined, 1)).toBe(false); // first display
+    expect(shouldAnnounceApprovals(0, 1)).toBe(true);
+    expect(shouldAnnounceApprovals(1, 2)).toBe(true);
+    expect(shouldAnnounceApprovals(2, 2)).toBe(false);
+    expect(shouldAnnounceApprovals(2, 1)).toBe(false);
+    expect(shouldAnnounceApprovals(null, 1)).toBe(false); // not known before
+    expect(shouldAnnounceApprovals(1, null)).toBe(false);
+  });
+
+  it('a missed poll in between is not an increase, and nothing is said with spoken status off', () => {
+    const said: string[] = [];
+    const say = (text: string): void => { said.push(text); };
+    const text = (n: number): string => `waiting ${n}`;
+    const hook = renderHook(({ count, on }: { count: number | null; on: boolean }) => useApprovalAnnouncement(count, on, 'en', text, say), { initialProps: { count: 0 as number | null, on: true } });
+    hook.rerender({ count: 1, on: true });
+    expect(said).toEqual(['waiting 1']);
+    hook.rerender({ count: null, on: true });
+    hook.rerender({ count: 1, on: true });
+    expect(said).toEqual(['waiting 1']);
+    hook.rerender({ count: 3, on: false });
+    expect(said).toEqual(['waiting 1']);
   });
 });

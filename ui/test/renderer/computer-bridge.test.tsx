@@ -44,15 +44,15 @@ const bridgeTask = (id: string, status: TaskSummary['status'], kind = 'bridge_ta
 
 interface Fake { requests: ApiRequest[]; controls: ControlRequest[]; bridge: NasBridge; stopped: { value: boolean } }
 
-function fake(handler: (request: ApiRequest, stopped: boolean) => ApiReply<unknown>, lang: 'en' | 'ar' = 'en'): Fake {
+function fake(handler: (request: ApiRequest, stopped: boolean) => ApiReply<unknown>, lang: 'en' | 'ar' = 'en', state: DaemonState = ONLINE): Fake {
   const requests: ApiRequest[] = []; const controls: ControlRequest[] = []; const stopped = { value: false };
   const bridge: NasBridge = {
-    getSnapshot: async () => ({ state: ONLINE, feed: [], settings: { ...DEFAULT_SETTINGS, language: lang }, systemLanguage: 'en-US' }),
+    getSnapshot: async () => ({ state, feed: [], settings: { ...DEFAULT_SETTINGS, language: lang }, systemLanguage: 'en-US' }),
     onState: () => () => undefined, onEvent: () => () => undefined, onSettings: () => () => undefined, setSettings: async (next) => next, openApp: () => undefined,
     control: async (command) => {
       controls.push(command);
-      if (typeof command !== 'string' && command.method === 'desktop-stop') stopped.value = true;
-      if (typeof command !== 'string' && command.method === 'desktop-resume') stopped.value = false;
+      if (typeof command !== 'string' && command.method === 'desktop-stop') { stopped.value = true; return { ok: true, value: { output: '{"stopped":true,"at":"2026-11-25T03:00:00.000Z","by":"owner (CLI)","reason":"from the test"}' } }; }
+      if (typeof command !== 'string' && command.method === 'desktop-resume') { stopped.value = false; return { ok: true, value: { output: '{"stopped":false}' } }; }
       return { ok: true, value: { output: '{}' } };
     },
     companion: { getLayout: async () => ({ mode: 'compact' as const, edge: null }), onLayout: () => () => undefined, moveBy: () => undefined, drop: async () => ({ mode: 'compact' as const, edge: null }), setMode: async () => ({ mode: 'compact' as const, edge: null }), dock: async () => ({ mode: 'docked' as const, edge: 'right' as const }) },
@@ -85,7 +85,7 @@ async function open(f: Fake, hash: string): Promise<void> {
 beforeEach(() => { window.location.hash = ''; });
 
 describe('Computer control screen', () => {
-  it('shows the stop state, the host and the pending approvals from desktop_status, and says the audit trail has no tool', async () => {
+  it('shows the stop state, the host and the pending approvals from desktop_status, with no placeholder card for the audit trail', async () => {
     const f = fake(desktop);
     await open(f, '#/computer');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Computer control');
@@ -94,21 +94,24 @@ describe('Computer control screen', () => {
     const approvals = screen.getByRole('table', { name: 'Waiting for your approval' });
     expect(within(approvals).getByText('launch')).toBeInTheDocument();
     expect(within(approvals).getByText('7ba3711d')).toBeInTheDocument();
-    expect(screen.getByText(/no daemon tool reads that record back/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Audit trail' })).toBeNull();
+    expect(screen.getByText('about 439 KB')).toBeInTheDocument(); // the picture limit as a size, not 600,000 characters
     expect(f.requests[0]).toEqual({ method: 'desktop.status' });
     expect(f.controls).toEqual([]);
   });
 
-  it('the emergency stop asks first, keeps everything on "keep", then runs the CLI stop with the reason', async () => {
+  it('the emergency stop is one click and one confirmation, keeps everything on "keep", then runs the CLI stop with the reason', async () => {
     const f = fake(desktop);
     await open(f, '#/computer');
-    fireEvent.change(await screen.findByLabelText(/Reason \(optional/), { target: { value: 'wrong window' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Emergency stop' }));
+    const stop = await screen.findByRole('button', { name: 'Emergency stop' });
+    fireEvent.click(stop);
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getByRole('button', { name: 'Keep as it is' })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep as it is' }));
     expect(f.controls).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Emergency stop' })).toHaveFocus(); // the focus is back where it was
     fireEvent.click(screen.getByRole('button', { name: 'Emergency stop' }));
+    fireEvent.change(within(screen.getByRole('alertdialog')).getByLabelText(/Reason \(optional/), { target: { value: 'wrong window' } });
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Yes, stop now' }));
     await waitFor(() => expect(f.controls).toEqual([{ method: 'desktop-stop', reason: 'wrong window' }]));
     expect(await screen.findByText('Emergency stop is on')).toBeInTheDocument();
@@ -155,9 +158,10 @@ describe('Computer control screen', () => {
     const f = fake(desktop);
     await open(f, '#/computer');
     fireEvent.click(screen.getByRole('radio', { name: 'Desktop tasks' }));
-    expect(await screen.findByText(/Tasks that ChatGPT started through the relay are kept in a separate scope/)).toBeInTheDocument();
+    expect(await screen.findByText(/those ChatGPT started are kept separately/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Type in Notepad' }));
-    expect(await screen.findByText('Audit records: 31, 32')).toBeInTheDocument();
+    expect(await screen.findByText(/^Audit records 31, 32 \(the daemon keeps every desktop call/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Task report' })).toHaveFocus(); // the detail heading takes the focus on selection
     expect(screen.getByText('failure: capture abcdef123456')).toBeInTheDocument();
     expect(screen.getByText('not met')).toBeInTheDocument();
     expect(screen.getByText('{"done":true}')).toBeInTheDocument();
@@ -207,6 +211,52 @@ describe('Computer control screen', () => {
   });
 });
 
+describe('emergency stop without the daemon, and a failed poll', () => {
+  it('while the daemon is unreachable the stop and resume are still offered, said plainly, and run the CLI', async () => {
+    const f = fake(desktop, 'en', { link: 'offline', counts: {}, relay: 'unknown', detail: 'connect ECONNREFUSED' });
+    await open(f, '#/computer');
+    expect(screen.getByText(/Everything on this screen needs it except the emergency stop/)).toBeInTheDocument();
+    expect(screen.getByText(/the current state of the stop cannot be read/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Resume desktop control' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Emergency stop' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Yes, stop now' }));
+    await waitFor(() => expect(f.controls).toEqual([{ method: 'desktop-stop' }]));
+    // The state the command line printed is shown, since the daemon cannot be asked.
+    expect(await screen.findByText('Emergency stop is on')).toBeInTheDocument();
+    expect(f.requests).toEqual([]); // nothing was asked of the daemon
+  });
+
+  it('one failed status poll keeps the stop card and the last state, with the failure above it', async () => {
+    let fail = false;
+    const f = fake((request, stopped) => (request.method === 'desktop.status' && fail ? { ok: false, error: 'timed out' } : desktop(request, stopped)));
+    await open(f, '#/computer');
+    expect(await screen.findByText('Desktop control allowed')).toBeInTheDocument();
+    fail = true;
+    // A decision reads the status again (as the 5 s poll does); that read fails.
+    fireEvent.click(within(screen.getByRole('table', { name: 'Waiting for your approval' })).getByRole('button', { name: 'Deny' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, deny' }));
+    expect(await screen.findByText(/timed out/)).toBeInTheDocument();
+    expect(screen.getByText('Desktop control allowed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Emergency stop' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Waiting for your approval' })).toBeInTheDocument();
+  });
+});
+
+describe('waiting approvals outside the Computer screen', () => {
+  it('a badge on the Computer item, a line on the Overview, polled only when the daemon reports computer use', async () => {
+    const caps = { name: 'nas-agent', version: '0.3.0', taskKinds: [], engines: [], commands: [], hubServers: [], computerUse: ['notepad.exe'], interactiveFeatures: [], attemptsPerTask: 3 };
+    const f = fake(desktop, 'en', { ...ONLINE, capabilities: caps } as DaemonState);
+    await open(f, '#/overview');
+    const link = await screen.findByRole('link', { name: /Computer control.*Waiting for approval: 1/ });
+    expect(link.querySelector('.nav-badge')).toHaveTextContent('1');
+    expect(screen.getByText(/Desktop requests waiting for your approval: 1/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Computer control' })).toHaveAttribute('href', '#/computer');
+    // Without computer use the window does not ask.
+    const quiet = fake(desktop);
+    expect(quiet.requests).toEqual([]);
+  });
+});
+
 describe('Conversation bridge screen', () => {
   const conversation = { id: CONV, platform: 'claude', channel: 'claude-code', externalId: 'e3c1a1aa-0000-4000-8000-000000000000', url: null, title: 'Review the plan', project: 'nas', workspace: 'G:\\PROJECTS\\x',
     status: 'active', messageCount: 2, createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z', lastSeenAt: null };
@@ -231,7 +281,11 @@ describe('Conversation bridge screen', () => {
     expect(f.requests).toContainEqual({ method: 'bridge.messages', id: CONV });
     const handoffs = screen.getByRole('table', { name: 'Hand-offs' });
     expect(within(handoffs).getAllByRole('row')).toHaveLength(2); // header + the one bridge_task
-    expect(within(handoffs).getByText(/needs_human/)).toBeInTheDocument();
+    expect(within(handoffs).getByText('Needs a person: sign-in page')).toBeInTheDocument(); // needs_human said in words
+    expect(screen.getByRole('heading', { name: 'Conversation' })).toHaveFocus();
+    // "Enabled" is a status word, not a pill that looks like a switch.
+    const channels = screen.getByRole('table', { name: 'Channels' });
+    expect(within(channels).getByText('On').closest('.pill')).toBeNull();
     expect(screen.queryByRole('button', { name: /send|hand off|discover|extract/i })).toBeNull();
   });
 

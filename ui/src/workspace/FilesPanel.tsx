@@ -4,7 +4,8 @@ import type { FileText, SearchResult } from '../../shared/api-workbench';
 import { useApp } from '../state/app-state';
 import { useRemote } from '../state/remote';
 import { contentFor, crumbs, joinPath, parentOf, wholeFileShape } from './file-edit';
-import { ConfirmButton, Outcome, Untrusted } from './parts';
+import { ConfirmButton } from '../components/Confirm';
+import { Outcome, Untrusted } from './parts';
 
 const PAGE = 400;
 
@@ -24,7 +25,7 @@ function FileView({ sessionId, path, startLine, onChanged, onClosed }: { session
 
   const done = (answer: ApiReply<unknown>, reload = true): void => { setReply(answer); setBusy(false); if (answer.ok) { setMode('view'); onChanged(); if (reload) setTick((n) => n + 1); } };
 
-  if (deleted) return <div className="stack"><p className="page-intro" role="status">{t('ws.deleted', { path })}</p><Outcome reply={reply} /><div><button type="button" className="btn" onClick={onClosed}>{t('ws.closeFile')}</button></div></div>;
+  if (deleted) return <div className="stack"><p className="notice" data-tone="ok" role="status">{t('ws.deleted', { path })}</p><Outcome reply={reply} /><div><button type="button" className="btn" onClick={onClosed}>{t('ws.closeFile')}</button></div></div>;
   if (file.error) return <div className="stack"><p className="notice" role="alert"><strong>{t('ws.refused')}</strong> <span className="ltr">{file.error}</span></p><Outcome reply={reply} /><div><button type="button" className="btn" onClick={onClosed}>{t('ws.closeFile')}</button></div></div>;
   if (!file.data) return <p className="page-intro" role="status">{t('common.loading')}</p>;
   const value: FileText = file.data;
@@ -55,8 +56,8 @@ function FileView({ sessionId, path, startLine, onChanged, onClosed }: { session
       <dl className="kv">
         <dt>{t('ws.lines')}</dt><dd>{t('ws.linesOf', { from: num(value.startLine), to: num(value.endLine), total: num(value.lineCount) })}</dd>
         <dt>{t('ws.size')}</dt><dd>{t('ws.bytes', { n: num(value.bytes) })}</dd>
-        <dt>{t('ws.lineEnding')}</dt><dd className="ltr">{value.lineEnding.toUpperCase()}</dd>
-        <dt>SHA-256</dt><dd className="ltr mono">{value.sha256}</dd>
+        <dt>{t('ws.lineEnding')}</dt><dd><bdi className="ltr">{value.lineEnding.toUpperCase()}</bdi></dd>
+        <dt>SHA-256</dt><dd><bdi className="ltr mono">{value.sha256}</bdi></dd>
       </dl>
       {value.truncated ? <p className="notice" role="note">{t('ws.truncated')}</p> : null}
       <div className="row">

@@ -1,7 +1,8 @@
 import {
-  type ApiReply, type ApiRequest, type ApiResults, UUID, WORK_STATUSES, parseHubServers, parseHubTools, parseNote, parseNotes, parseTaskDetail, parseTasks, parseWorkItems,
+  type ApiReply, type ApiRequest, type ApiResults, UUID, WORK_STATUSES, parseHubTools, parseNote, parseNotes, parseTaskDetail, parseTasks, parseWorkItems,
 } from '../shared/api.js';
 import { validateDesktopRequest, type DesktopRequest } from '../shared/desktop-api.js';
+import { readHubServers } from './daemon-reads.js';
 import { handleDesktopRequest, type CallBlocks } from './desktop-api.js';
 import { handleWorkbenchApi, isWorkbenchRequest, validateWorkbenchRequest } from './workbench-api.js';
 import type { WorkbenchRequest } from '../shared/api-workbench.js';
@@ -51,7 +52,7 @@ export async function handleApi(value: unknown, call: CallTool, blocks?: CallBlo
         const answer = await call('cancel_task', { id: request.id });
         return { ok: true, value: { cancelled: (answer as { cancelled?: unknown } | null)?.cancelled === true } };
       }
-      case 'hub.servers': return { ok: true, value: parseHubServers(await call('hub_list_servers', {})) };
+      case 'hub.servers': return { ok: true, value: await readHubServers(call) };
       case 'hub.tools': return { ok: true, value: parseHubTools(await call('hub_list_tools', { server: request.server })) };
       case 'memory.search': return { ok: true, value: parseNotes(await call('memory_search', request.query ? { query: request.query } : {})) };
       case 'memory.get': return { ok: true, value: parseNote(await call('memory_get', { id: request.id })) };

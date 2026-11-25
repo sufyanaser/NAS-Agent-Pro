@@ -1,6 +1,6 @@
 // Strings of the Skills Manager screen, merged into en.ts with one spread. Arabic: skills.ar.ts (same keys, checked by the dictionary test).
 export const skillsEn = {
-  'skills.intro': 'Skills are folders with a SKILL.md that agents such as Claude Code load. This screen reads them from the folders listed in the daemon config and changes files only in folders marked writable.',
+  'skills.intro': 'Skill folders (one SKILL.md each) that agents such as Claude Code load, read from the folders in the daemon config.',
   'skills.offTitle': 'The Skills Manager is off',
   'skills.offText': 'The daemon config has no "skills" section. To turn this on, add a section like the one below to the daemon config file (data\\config.json) and restart the daemon. This window never changes the config.',
   'skills.offDaemon': 'What the daemon says',

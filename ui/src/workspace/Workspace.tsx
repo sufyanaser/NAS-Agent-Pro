@@ -1,15 +1,16 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { ApiReply } from '../../shared/api';
 import type { SessionRecord } from '../../shared/api-workbench';
-import { Badge } from '../components/Badge';
-import { Mascot } from '../components/Mascot';
+import { StatusBadge } from '../components/Badge';
+import { ConfirmButton } from '../components/Confirm';
+import { Empty } from '../components/Empty';
 import { Segmented } from '../components/Segmented';
 import { useApp } from '../state/app-state';
 import { useRemote } from '../state/remote';
 import { workspaceRoots } from './file-edit';
 import { FilesPanel } from './FilesPanel';
 import { ChangesPanel, CheckpointsPanel, GitPanel } from './HistoryPanels';
-import { ConfirmButton, Outcome } from './parts';
+import { Outcome } from './parts';
 import { RunsPanel } from './RunsPanel';
 import '../design/workbench.css';
 
@@ -76,13 +77,13 @@ function SessionView({ sessionId, commands, git, onListChanged }: { sessionId: s
   return (
     <section className="card ws-session" aria-labelledby="ws-session-title">
       <div className="detail-head">
-        <h2 id="ws-session-title" className="ltr mono">{session.workspace}</h2>
-        <Badge tone={open ? 'ok' : 'idle'}>{t(open ? 'ws.statusOpen' : 'ws.statusClosed')}</Badge>
-        <Badge tone={value.verified ? 'ok' : 'idle'}>{t(value.verified ? 'ws.verifiedYes' : 'ws.verifiedNo')}</Badge>
+        <h2 id="ws-session-title"><bdi className="ltr mono">{session.workspace}</bdi></h2>
+        <StatusBadge status={session.status}>{t(open ? 'ws.statusOpen' : 'ws.statusClosed')}</StatusBadge>
+        <StatusBadge status={value.verified ? 'verified' : 'idle'}>{t(value.verified ? 'ws.verifiedYes' : 'ws.verifiedNo')}</StatusBadge>
       </div>
       <dl className="kv">
         {session.label ? <><dt>{t('ws.label')}</dt><dd>{session.label}</dd></> : null}
-        <dt>{t('ws.sessionId')}</dt><dd className="ltr mono">{session.id}</dd>
+        <dt>{t('ws.sessionId')}</dt><dd><bdi className="ltr mono">{session.id}</bdi></dd>
         <dt>{t('ws.changeCount')}</dt><dd>{num(value.changeCount)}</dd>
         <dt>{t('ws.created')}</dt><dd><time dateTime={session.createdAt}>{dateTime(session.createdAt)}</time></dd>
         <dt>{t('ws.updated')}</dt><dd><time dateTime={session.updatedAt}>{dateTime(session.updatedAt)}</time></dd>
@@ -126,20 +127,20 @@ export function Workspace(): ReactNode {
   return (
     <>
       <p className="page-intro">{t('ws.intro')}</p>
-      <p className="muted">{t('ws.scope')}</p>
       <div className="split">
         <section className="card" aria-labelledby="ws-sessions">
-          <div className="detail-head"><h2 id="ws-sessions">{t('ws.sessions')}</h2><button type="button" className="btn" onClick={() => setTick((n) => n + 1)}>{t('common.refresh')}</button></div>
+          <div className="detail-head"><h2 id="ws-sessions" className="grow">{t('ws.sessions')}</h2><button type="button" className="btn" onClick={() => setTick((n) => n + 1)}>{t('common.refresh')}</button></div>
+          <p className="muted">{t('ws.scope')}</p>
           {list.error ? <p className="notice" role="alert"><strong>{t('ws.refused')}</strong> <span className="ltr">{list.error}</span></p> : null}
           {list.data && sessions.length === 0 ? (
-            <div className="empty"><Mascot pose="mascot" enter="none" loop="float" /><h3>{t('ws.noSessions')}</h3><p>{t('ws.noSessionsText')}</p></div>
+            <Empty compact title={t('ws.noSessions')} text={t('ws.noSessionsText')} />
           ) : null}
           {sessions.length > 0 ? (
             <ul className="plain-list">
               {sessions.map((session) => (
                 <li key={session.id} data-selected={session.id === chosen}>
-                  <button type="button" className="row-button ltr mono grow" aria-current={session.id === chosen ? 'true' : undefined} onClick={() => setSelected(session.id)}>{session.label ?? session.workspace}</button>
-                  <Badge tone={session.status === 'open' ? 'ok' : 'idle'}>{t(session.status === 'open' ? 'ws.statusOpen' : 'ws.statusClosed')}</Badge>
+                  <button type="button" className="row-button ltr mono grow" aria-pressed={session.id === chosen} onClick={() => setSelected(session.id)}>{session.label ?? session.workspace}</button>
+                  <StatusBadge status={session.status}>{t(session.status === 'open' ? 'ws.statusOpen' : 'ws.statusClosed')}</StatusBadge>
                   <span className="muted"><time dateTime={session.updatedAt}>{dateTime(session.updatedAt)}</time></span>
                 </li>
               ))}

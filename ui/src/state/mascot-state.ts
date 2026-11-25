@@ -5,7 +5,8 @@ import type { MessageKey } from '../i18n';
 export type Pose = 'mascot' | 'thinking' | 'working' | 'success' | 'attention';
 export type Enter = 'arrive' | 'celebrate' | 'none';
 export type Loop = 'float' | 'breathe' | 'working' | 'none';
-export type Tone = 'ok' | 'warn' | 'bad' | 'idle';
+/** ok: healthy or finished; active: in progress; warn: needs the owner; bad: failed or danger; idle: nothing to do. */
+export type Tone = 'ok' | 'active' | 'warn' | 'bad' | 'idle';
 
 export interface MascotView { pose: Pose; enter: Enter; loop: Loop; heading: MessageKey; text: MessageKey; tone: Tone }
 
@@ -28,14 +29,14 @@ export function deriveMascot(state: DaemonState, feed: FeedEntry[], nowMs: numbe
 
   if ((state.counts.running ?? 0) > 0) {
     return activeKinds(feed).has('agent_task')
-      ? { pose: 'thinking', enter: 'arrive', loop: 'breathe', heading: 'hero.thinking', text: 'hero.thinkingText', tone: 'ok' }
-      : { pose: 'working', enter: 'arrive', loop: 'working', heading: 'hero.working', text: 'hero.workingText', tone: 'ok' };
+      ? { pose: 'thinking', enter: 'arrive', loop: 'breathe', heading: 'hero.thinking', text: 'hero.thinkingText', tone: 'active' }
+      : { pose: 'working', enter: 'arrive', loop: 'working', heading: 'hero.working', text: 'hero.workingText', tone: 'active' };
   }
 
   const last = [...feed].reverse().find(({ event }) => event.type === 'task.finished' || event.type === 'task.requeued');
   if (last && nowMs - Date.parse(last.event.at) < RECENT_MS) {
     const event = last.event;
-    if (event.type === 'task.requeued') return { pose: 'working', enter: 'arrive', loop: 'working', heading: 'hero.recovered', text: 'hero.recoveredText', tone: 'ok' };
+    if (event.type === 'task.requeued') return { pose: 'working', enter: 'arrive', loop: 'working', heading: 'hero.recovered', text: 'hero.recoveredText', tone: 'active' };
     if (event.type === 'task.finished') {
       if (event.status === 'succeeded') return { pose: 'success', enter: 'celebrate', loop: 'none', heading: 'hero.success', text: 'hero.successText', tone: 'ok' };
       if (event.status === 'failed') return { pose: 'attention', enter: 'arrive', loop: 'none', heading: 'hero.failed', text: 'hero.failedText', tone: 'bad' };

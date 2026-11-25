@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import gsap from 'gsap';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiReply, ApiRequest } from '../../shared/api';
-import { parseDesktopStatus, parseLocalCapabilities, parseRemoteStatus, parseScheduledTask, type ConfigFlags } from '../../shared/api-workbench';
+import { parseLocalCapabilities, parseRemoteStatus, parseScheduledTask, type ConfigFlags, type SetupDesktop } from '../../shared/api-workbench';
+import { parseDesktopStatus } from '../../shared/desktop-api';
 import { DEFAULT_SETTINGS, type DaemonState, type NasBridge, type UiSettings } from '../../shared/contracts';
 import { playStepTransition } from '../../src/setup/motion';
 import { evaluateSteps, mascotFor, stepKey, taskResultText, watchdogOf, type WizardData } from '../../src/setup/steps';
@@ -18,11 +19,12 @@ const FLAGS: ConfigFlags = {
   computerUse: { enabled: true, allowedApps: ['notepad.exe', 'figma.exe', 'photoshop.exe'], screenCapture: true, manage: true, apps: {} },
 };
 const ok = <T,>(value: T) => ({ status: 'ok' as const, value });
+const desktopOf = (raw: unknown): SetupDesktop => ({ available: true, status: parseDesktopStatus(raw) });
 
 /** The answers this PC really gave on 2026-11-25. */
 const real = (over: Partial<WizardData> = {}): WizardData => ({
   state: ONLINE, local: ok(parseLocalCapabilities(REAL_CAPABILITIES, 9)), config: ok(FLAGS), remote: ok(parseRemoteStatus(REAL_REMOTE_STATUS)),
-  hub: ok({ kind: 'list', servers: REAL_HUB_SERVERS, healthUnavailable: null }), desktop: ok(parseDesktopStatus(REAL_DESKTOP_STATUS)), task: ok(parseScheduledTask(REAL_TASK_OUTPUT)), ...over,
+  hub: ok({ kind: 'list', servers: REAL_HUB_SERVERS, healthUnavailable: null }), desktop: ok(desktopOf(REAL_DESKTOP_STATUS)), task: ok(parseScheduledTask(REAL_TASK_OUTPUT)), ...over,
 });
 
 describe('wizard steps from real answers', () => {
@@ -67,21 +69,35 @@ describe('wizard steps from real answers', () => {
   });
 
   it('hub health: a server that does not answer, and one missing permitted tools', () => {
-    const steps = evaluateSteps(real({ hub: ok({ kind: 'health', checkedAt: null, cached: false, servers: [
-      { name: 'dc', transport: 'stdio', reachable: true, toolCount: 26, permittedAdvertised: 11, missingTools: ['read_file'], latencyMs: 800, coldStart: true, lastError: null, checkedAt: null },
-      { name: 'playwright', transport: 'stdio', reachable: false, toolCount: null, permittedAdvertised: null, missingTools: [], latencyMs: 15000, coldStart: true, lastError: 'No answer within 15 s', checkedAt: null },
+    const steps = evaluateSteps(real({ hub: ok({ kind: 'health', checkedAt: null, cached: false, cacheSeconds: null, notes: [], servers: [
+      { name: 'dc', transport: 'stdio', reachable: true, toolCount: 26, permittedAdvertised: 11, missingTools: ['read_file'], latencyMs: 800, coldStart: true, lastError: null, checkedAt: null, lastHealthyAt: null },
+      { name: 'playwright', transport: 'stdio', reachable: false, toolCount: null, permittedAdvertised: null, missingTools: [], latencyMs: 15000, coldStart: true, lastError: 'No answer within 15 s', checkedAt: null, lastHealthyAt: null },
     ] }) }));
     expect(steps.hub).toMatchObject({ tone: 'bad', verdict: 'wizard.hub.down' });
     expect(steps.hub.facts.map((fact) => fact.tone)).toEqual(['warn', 'bad']);
   });
 
   it('computer: the emergency stop and waiting approvals come with the owner\'s commands; off when nothing is permitted', () => {
-    const stopped = evaluateSteps(real({ desktop: ok(parseDesktopStatus({ ...REAL_DESKTOP_STATUS, stop: { stopped: true, at: '2026-11-25T02:00:00.000Z', by: 'owner (CLI)' }, pendingApprovals: [{ id: 'x' }] })) }));
+    const stopped = evaluateSteps(real({ desktop: ok(desktopOf({ ...REAL_DESKTOP_STATUS, stop: { stopped: true, at: '2026-11-25T02:00:00.000Z', by: 'owner (CLI)' }, pendingApprovals: [{ id: '7ba3711d-3fdc-48e4-955e-afd9d06e10a5', createdAt: '2026-11-25T02:00:00.000Z' }] })) }));
     expect(stopped.computer).toMatchObject({ tone: 'bad', verdict: 'wizard.computer.stopped' });
     expect(stopped.computer.fixes[0]!.command).toContain('desktop-resume');
     expect(stopped.computer.fixes[1]!.command).toContain('desktop-approvals');
     const off = evaluateSteps(real({ local: ok(parseLocalCapabilities({ ...REAL_CAPABILITIES, computerUse: [] }, 5)), desktop: ok({ available: false, reason: 'Tool desktop_status not found' }) }));
     expect(off.computer).toMatchObject({ tone: 'idle', verdict: 'wizard.computer.off' });
+  });
+
+  it('computer: a field the daemon did not report is said to be not reported, never shown as fine', () => {
+    // A daemon without the desktop configuration reports no stop and no approvals (null), and no elevation.
+    const bare = evaluateSteps(real({ desktop: ok(desktopOf({ host: { running: false, starts: 0, restarts: 0, actions: {} } })) }));
+    const fact = (label: string) => bare.computer.facts.find((entry) => entry.label === label);
+    expect(fact('wizard.fact.stop')).toEqual({ label: 'wizard.fact.stop', value: { key: 'wizard.notReported' }, tone: 'idle' });
+    expect(fact('wizard.fact.approvals')).toEqual({ label: 'wizard.fact.approvals', value: { key: 'wizard.notReported' }, tone: 'idle' });
+    expect(fact('wizard.fact.elevated')).toEqual({ label: 'wizard.fact.elevated', value: { key: 'wizard.notReported' }, tone: 'idle' });
+    expect(bare.computer.verdict).toBe('wizard.computer.ok');
+    // The real answer of this PC: the stop is reported off and no approval waits.
+    const real0 = evaluateSteps(real()).computer.facts;
+    expect(real0.find((entry) => entry.label === 'wizard.fact.stop')).toMatchObject({ value: { key: 'common.no' }, tone: 'ok' });
+    expect(real0.find((entry) => entry.label === 'wizard.fact.elevated')).toMatchObject({ value: { key: 'common.no' } });
   });
 
   it('service: missing, disabled and without the watchdog, each with its command', () => {
@@ -151,7 +167,7 @@ function bridgeFor(handler: (request: ApiRequest) => ApiReply<unknown>, options:
 const realHandler = (over: Partial<Record<string, unknown>> = {}) => (request: ApiRequest): ApiReply<unknown> => {
   const answers: Record<string, unknown> = {
     'setup.local': parseLocalCapabilities(REAL_CAPABILITIES, 9), 'setup.config': FLAGS, 'setup.remote': parseRemoteStatus(REAL_REMOTE_STATUS),
-    'setup.hub': { kind: 'list', servers: REAL_HUB_SERVERS, healthUnavailable: null }, 'setup.desktop': parseDesktopStatus(REAL_DESKTOP_STATUS), 'setup.task': parseScheduledTask(REAL_TASK_OUTPUT), ...over,
+    'setup.hub': { kind: 'list', servers: REAL_HUB_SERVERS, healthUnavailable: null }, 'setup.desktop': desktopOf(REAL_DESKTOP_STATUS), 'setup.task': parseScheduledTask(REAL_TASK_OUTPUT), ...over,
   };
   return request.method in answers ? { ok: true, value: answers[request.method] } : { ok: false, error: 'unexpected' };
 };
@@ -232,8 +248,12 @@ describe('setup wizard screen', () => {
   it('in Arabic the page is right-to-left and paths stay left-to-right', async () => {
     await mount(bridgeFor(realHandler(), { lang: 'ar' }), '#/setup');
     expect(document.documentElement.dir).toBe('rtl');
-    expect(await screen.findByRole('heading', { level: 2, name: 'الخدمة الخلفية' })).toBeInTheDocument();
-    expect(screen.getByText('G:\\nas\\data\\config.json')).toHaveClass('ltr');
+    expect(await screen.findByRole('heading', { level: 2, name: 'الخدمة' })).toBeInTheDocument();
+    // The value keeps the column's direction; the path inside it stays left-to-right.
+    const path = screen.getByText('G:\\nas\\data\\config.json');
+    expect(path).toHaveClass('ltr');
+    expect(path.tagName).toBe('BDI');
+    expect(path.closest('dd')).not.toHaveClass('ltr');
   });
 
   it('Settings re-opens it', async () => {

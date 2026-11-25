@@ -61,15 +61,49 @@ describe('application shell', () => {
   it('shows real daemon data on the overview and nothing invented', async () => {
     await mount(harness(ONLINE));
     expect(screen.getByRole('status')).toHaveTextContent('Daemon online');
-    expect(within(screen.getByRole('region', { name: 'Daemon' })).getByText('Daemon online')).toBeInTheDocument();
+    // Said once (the sidebar); the hero says the relay and the halt switch in one line instead of a row of small cards.
+    expect(screen.getAllByText('Daemon online')).toHaveLength(1);
+    expect(screen.getByText('Relay connected · Accepting tasks')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Relay' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Queue' })).toBeNull();
     const card = screen.getByRole('region', { name: 'Tasks' });
     expect(within(card).getByText('211')).toBeInTheDocument();
+    // Each count opens the Tasks screen with that filter.
+    expect(within(card).getByRole('link', { name: /^Failed: 65/ })).toHaveAttribute('href', '#/tasks?status=failed');
+    expect(within(card).getByRole('link', { name: /^Running: 0/ })).toHaveAttribute('href', '#/tasks?status=active');
     expect(within(card).getByText('65')).toBeInTheDocument();
     expect(within(card).getByText('31')).toBeInTheDocument();
     expect(within(card).getAllByText('0')).toHaveLength(2); // queued and running are really 0
     expect(screen.getByText('nas-agent 0.3.0')).toBeInTheDocument();
     expect(screen.getByText('playwright')).toBeInTheDocument();
     expect(screen.getByText('127.0.0.1:4395')).toBeInTheDocument();
+  });
+
+  it('the halt switch is on the Overview, asks first, and runs the daemon\'s own halt command', async () => {
+    const h = harness(ONLINE);
+    const controls: unknown[] = [];
+    h.bridge.control = async (method) => { controls.push(method); return { ok: true as const, value: { output: '' } }; };
+    await mount(h);
+    fireEvent.click(screen.getByRole('button', { name: 'Halt new tasks' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Turn the halt switch on?');
+    expect(controls).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, halt' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(controls).toEqual(['halt']);
+    await act(async () => { h.push({ ...ONLINE, halted: true }); });
+    expect(screen.getByRole('button', { name: 'Resume tasks' })).toBeInTheDocument();
+  });
+
+  it('opening the Tasks screen from an Overview count applies that filter', async () => {
+    await mount(harness(ONLINE, DEFAULT_SETTINGS, [], 'en-US', (async (request: { method: string }) => (request.method === 'tasks.list' ? { ok: true as const, value: [] } : { ok: false as const, error: 'x' })) as NasBridge['request']), '#/tasks?status=failed');
+    expect(screen.getByRole('radio', { name: 'Failed' })).toBeChecked();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tasks');
+  });
+
+  it('while the setup wizard is open, Settings is the current navigation item', async () => {
+    await mount(harness(ONLINE));
+    await act(async () => { window.location.hash = '#/setup'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: /Settings/ })).toHaveAttribute('aria-current', 'page');
   });
 
   it('shows dashes, not zeros, when the daemon is not reachable, and explains why', async () => {
@@ -109,7 +143,7 @@ describe('application shell', () => {
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent('Halt switch turned on');
-    expect(items[1]).toHaveTextContent('verify_file started (this PC, attempt 1)');
+    expect(items[1]).toHaveTextContent('File check started (this PC, attempt 1)');
     expect(items[1]).toHaveTextContent('abcdef12');
     fireEvent.click(screen.getByRole('radio', { name: 'Tasks' }));
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
