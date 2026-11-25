@@ -5,6 +5,7 @@ import { Segmented } from '../components/Segmented';
 import { pillOf } from '../components/StatusPill';
 import { SetupCard } from '../setup/Wizard';
 import { useApp } from '../state/app-state';
+import { VoiceSettings } from '../voice/VoiceSettings';
 
 export function Settings(): ReactNode {
   const { settings, setSettings, state, t } = useApp();
@@ -42,11 +43,11 @@ export function Settings(): ReactNode {
           <label className="switch-row"><input type="checkbox" checked={companion.tray} onChange={(event) => setCompanion({ tray: event.target.checked })} />{t('settings.companionTray')}</label>
           <label className="switch-row"><input type="checkbox" checked={companion.speak} onChange={(event) => setCompanion({ speak: event.target.checked })} />{t('settings.companionSpeak')}</label>
           <p className="page-intro">{voice.available ? t('settings.voiceState', { n: voice.voices, arabic: t(voice.arabic ? 'common.yes' : 'common.no') }) : t('settings.voiceNone')}</p>
-          <p className="page-intro">{t('settings.voiceInput')}</p>
           <div><button type="button" className="btn" onClick={resetPosition}>{t('settings.companionReset')}</button></div>
         </div>
       </section>
       <SetupCard />
+      <VoiceSettings />
       <section className="card" aria-labelledby="set-connection">
         <h2 id="set-connection">{t('settings.connection')}</h2>
         <p className="page-intro">{t('settings.connectionHint')}</p>

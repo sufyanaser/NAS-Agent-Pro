@@ -1,6 +1,7 @@
 // Sandboxed preload: it can only require "electron", so the channel names are repeated here (a test checks they match shared/contracts.ts).
 import { contextBridge, ipcRenderer } from 'electron';
 import type { CompanionLayout, DaemonState, FeedEntry, NasBridge, UiSettings } from '../shared/contracts.js';
+import type { VoiceEvent } from '../shared/voice.js';
 
 const bridge: NasBridge = {
   getSnapshot: () => ipcRenderer.invoke('nas:snapshot'),
@@ -34,6 +35,15 @@ const bridge: NasBridge = {
     drop: () => ipcRenderer.invoke('nas:drop'),
     setMode: (mode) => ipcRenderer.invoke('nas:set-mode', mode),
     dock: () => ipcRenderer.invoke('nas:dock'),
+  },
+  // Voice: fixed requests checked again in the main process (shared/voice.ts parseVoiceRequest); events go only to the window that listens.
+  voice: {
+    request: (request) => ipcRenderer.invoke('nas:voice', request),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, event: VoiceEvent): void => listener(event);
+      ipcRenderer.on('nas:voice-event', handler);
+      return () => { ipcRenderer.off('nas:voice-event', handler); };
+    },
   },
 };
 

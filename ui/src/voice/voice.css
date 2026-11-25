@@ -1,0 +1,15 @@
+/* Voice controls. Uses the existing design tokens only. */
+.voice-ptt { display: flex; flex-direction: column; gap: var(--space-2); }
+.voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.voice-button { display: inline-flex; align-items: center; gap: var(--space-2); }
+.voice-button[data-active="true"] { border-color: var(--color-danger); color: var(--color-danger); background: var(--color-danger-soft); }
+.voice-note, .voice-outcome { margin: 0; font-size: var(--text-sm, 0.875rem); color: var(--color-text-muted); }
+.voice-link { min-height: 0; padding: 0 var(--space-1, 4px); text-decoration: underline; }
+.voice-listening { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text); font-size: var(--text-sm, 0.875rem); }
+.voice-partial { color: var(--color-text-muted); unicode-bidi: isolate; }
+.voice-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--color-danger); animation: voice-pulse 1.2s ease-in-out infinite; }
+@keyframes voice-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
+@media (prefers-reduced-motion: reduce) { .voice-dot { animation: none; } }
+.voice-settings select.input { min-width: 0; max-width: 100%; }
+.voice-settings input[type="range"] { accent-color: var(--color-accent); width: min(260px, 100%); }
+.voice-provider { display: flex; flex-direction: column; gap: var(--space-1, 4px); }

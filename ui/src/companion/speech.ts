@@ -3,7 +3,7 @@ import type { Lang, MessageKey } from '../i18n';
 import type { MascotView } from '../state/mascot-state';
 
 // Spoken status uses the voices Windows already has, through the browser engine's speechSynthesis. Nothing is sent anywhere and no engine is added.
-// Voice INPUT is deliberately absent: the roadmap leaves the choice of speech engines (especially for Arabic) to the owner.
+// Voice input and the choice of voice and rate live in src/voice (provider registry); spoken status can use them through the say parameter.
 
 export interface SpeechSupport { available: boolean; voices: number; arabic: boolean }
 
@@ -54,12 +54,12 @@ export function useSpeechSupport(): SpeechSupport {
 export const SPOKEN: ReadonlySet<MessageKey> = new Set<MessageKey>(['hero.success', 'hero.failed', 'hero.halted', 'hero.relayDown', 'hero.offline', 'hero.recovered']);
 
 /** Speaks the character's status when it changes to one of the important ones. Never on first display, never when switched off. */
-export function useAnnouncements(view: MascotView, enabled: boolean, lang: Lang, t: (key: MessageKey) => string): void {
+export function useAnnouncements(view: MascotView, enabled: boolean, lang: Lang, t: (key: MessageKey) => string, say: (text: string, lang: Lang) => unknown = speak): void {
   const previous = useRef<MessageKey | undefined>(undefined);
   useEffect(() => {
     const before = previous.current;
     previous.current = view.heading;
     if (!enabled || before === undefined || before === view.heading || !SPOKEN.has(view.heading)) return;
-    speak(`${t(view.heading)}. ${t(view.text)}`, lang);
-  }, [view.heading, view.text, enabled, lang, t]);
+    say(`${t(view.heading)}. ${t(view.text)}`, lang);
+  }, [view.heading, view.text, enabled, lang, t, say]);
 }

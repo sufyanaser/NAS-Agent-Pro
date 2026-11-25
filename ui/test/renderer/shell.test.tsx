@@ -176,9 +176,10 @@ describe('companion settings', () => {
     expect(h.saved.at(-1)?.companion).toEqual({ enabled: false, speak: true, tray: true, docked: null });
   });
 
-  it('says honestly that voice input is not built, and what voice output has to work with', async () => {
+  it('has a Voice section, no longer says voice input is not built, and says what voice output has to work with', async () => {
     await mount(harness(ONLINE), '#/settings');
-    expect(screen.getByText(/Voice input is not built/)).toBeInTheDocument();
+    expect(screen.queryByText(/Voice input is not built/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Voice' })).toBeInTheDocument();
     expect(screen.getByText(/No Windows voice is available|Windows voices installed/)).toBeInTheDocument();
   });
 });

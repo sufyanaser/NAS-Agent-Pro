@@ -2,8 +2,10 @@ import { bridgeEn } from './bridge.en';
 import { computerEn } from './computer.en';
 import { wizardEn } from './wizard.en';
 import { workspaceEn } from './workspace.en';
+import { voiceEn } from './voice.en';
 
 export const en = {
+  ...voiceEn,
   'app.name': 'NAS Agent Pro',
   'app.tagline': 'Execution platform for ChatGPT',
   'a11y.skip': 'Skip to content',
