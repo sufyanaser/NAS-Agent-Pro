@@ -1,11 +1,15 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { Config } from './types.js';
 import { assertNotSensitive, assertSafePathShape } from './path-guard.js';
 
 function within(path: string, root: string): boolean {
-  const rel = relative(root, path);
+  const rel = process.platform === 'win32' ? relative(root.toLowerCase(), path.toLowerCase()) : relative(root, path);
   return rel === '' || (rel !== '..' && !rel.startsWith('..\\') && !rel.startsWith('../') && !isAbsolute(rel));
+}
+
+function samePath(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 /**
@@ -29,9 +33,45 @@ export class ExecutionPolicy {
   }
 
   private protect(path: string): void {
-    if (within(path, this.protectedState) || path === this.protectedConfig || this.protectedExtra.some((entry) => within(path, entry))) {
+    if (within(path, this.protectedState) || (this.protectedConfig !== undefined && samePath(path, this.protectedConfig)) || this.protectedExtra.some((entry) => within(path, entry))) {
       throw new Error('Agent state and configuration are protected');
     }
+  }
+
+  /**
+   * Resolves a path that may not exist yet, inspecting `lstatSync` along missing tails and existing ancestors so a dangling
+   * symlink (whose `realpathSync` throws ENOENT) cannot point outside `writeRoots` or into protected/sensitive paths.
+   */
+  private resolveUncreatedWrite(normalized: string, depth = 0): string {
+    if (depth > 16) throw new Error('Too many levels of symbolic links');
+    try { return realpathSync.native(normalized); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    const tail: string[] = [];
+    let current = normalized;
+    let stat: ReturnType<typeof lstatSync>;
+    for (;;) {
+      try { stat = lstatSync(current); break; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const parent = dirname(current);
+        if (parent === current) throw new Error('Path has no existing ancestor');
+        tail.unshift(basename(current));
+        current = parent;
+      }
+    }
+    if (stat.isSymbolicLink()) {
+      try { return resolve(realpathSync.native(current), ...tail); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const linkTarget = resolve(dirname(current), readlinkSync(current));
+        const resolvedTarget = this.resolveUncreatedWrite(linkTarget, depth + 1);
+        this.protect(resolvedTarget);
+        if (!this.writes.some((root) => within(resolvedTarget, root))) throw new Error('Write path is outside permitted roots');
+        this.screen(resolvedTarget);
+        return tail.length === 0 ? resolvedTarget : this.resolveUncreatedWrite(resolve(resolvedTarget, ...tail), depth + 1);
+      }
+    }
+    return resolve(realpathSync.native(current), ...tail);
   }
 
   /** Credentials and private folders. Runs after the root check so that a path outside the roots keeps its own message. */
@@ -90,7 +130,7 @@ export class ExecutionPolicy {
     try { resolved = realpathSync.native(normalized); existed = true; }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      resolved = resolve(realpathSync.native(dirname(normalized)), basename(normalized));
+      resolved = this.resolveUncreatedWrite(normalized);
     }
     this.protect(resolved);
     if (!this.writes.some((root) => within(resolved, root))) throw new Error('Write path is outside permitted roots');
@@ -122,16 +162,7 @@ export class ExecutionPolicy {
     if (!isAbsolute(path)) throw new Error('Path must be absolute');
     assertSafePathShape(path);
     const normalized = resolve(path);
-    let resolved: string;
-    try { resolved = realpathSync.native(normalized); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      // The deepest existing ancestor decides: a new folder tree is judged by where it would really land.
-      let ancestor = dirname(normalized);
-      const tail: string[] = [basename(normalized)];
-      while (!existsSync(ancestor)) { tail.unshift(basename(ancestor)); const next = dirname(ancestor); if (next === ancestor) throw new Error('Path has no existing ancestor'); ancestor = next; }
-      resolved = resolve(realpathSync.native(ancestor), ...tail);
-    }
+    const resolved = this.resolveUncreatedWrite(normalized);
     this.protect(resolved);
     if (!this.writes.some((root) => within(resolved, root))) throw new Error('Write path is outside permitted roots');
     this.screen(resolved);

@@ -219,13 +219,16 @@ export class SkillsService {
 
   roots(): SkillRoot[] {
     const state = this.stateDirReal();
+    const cfgReal = this.config.configPath ? (existsSync(this.config.configPath) ? realpathSync.native(this.config.configPath) : resolve(this.config.configPath)) : undefined;
+    const protectedExtra = (this.config.protectedPaths ?? []).map((entry) => (existsSync(entry) ? realpathSync.native(entry) : resolve(entry)));
     return this.requireOn().roots.map((root) => {
       try {
         const real = realpathSync.native(root.path);
         if (!statSync(real).isDirectory()) return { ...root, exists: false, problem: 'not a folder' };
         // The configured path may itself be a junction (C:\Users\me\.claude\skills often is); where it really lands is checked again.
         if (isWithin(real, state) || isWithin(state, real)) return { ...root, exists: false, problem: 'resolves into the state directory; refused' };
-        if (this.config.configPath && isWithin(resolve(this.config.configPath), real)) return { ...root, exists: false, problem: 'contains the config file; refused' };
+        if (cfgReal && isWithin(cfgReal, real)) return { ...root, exists: false, problem: 'contains the config file; refused' };
+        if (protectedExtra.some((entry) => isWithin(real, entry) || isWithin(entry, real))) return { ...root, exists: false, problem: 'overlaps a protected path; refused' };
         const reason = sensitiveReason(real);
         if (reason) return { ...root, exists: false, problem: `refused: ${reason}` };
         return { ...root, real, exists: true };
@@ -268,6 +271,7 @@ export class SkillsService {
       try {
         const real = realpathSync.native(path);
         if (!isWithin(real, rootReal) || keyOf(real) === keyOf(rootReal)) { problems.push({ path, reason: 'link or junction pointing outside the skills root; not followed' }); return undefined; }
+        if (sensitiveReason(path) || sensitiveReason(real)) { problems.push({ path, reason: 'the folder name looks like a credential or private folder; not read' }); return undefined; }
         return statSync(real).isDirectory() ? real : undefined;
       } catch { problems.push({ path, reason: 'broken link or junction' }); return undefined; }
     }
@@ -632,6 +636,7 @@ export class SkillsService {
     const staging = join(target.real, `.nas-import-${randomUUID()}`);
     mkdirSync(staging);
     let backup: string | null = null;
+    let displaced: string | null = null;
     try {
       for (const file of files) {
         const path = join(staging, cleanRelative(file.rel));
@@ -645,10 +650,18 @@ export class SkillsService {
         mkdirSync(dirname(backupDir), { recursive: true, mode: 0o700 });
         cpSync(dest, backupDir, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
         backup = `skill-backups/replaced/${stamp}-${folder}`;
-        rmSync(dest, { recursive: true });
+        displaced = join(target.real, `.nas-replaced-${randomUUID()}`);
+        renameSync(dest, displaced);
       }
       renameSync(staging, dest);
-    } catch (error) { rmSync(staging, { recursive: true, force: true }); throw error; }
+      if (displaced) rmSync(displaced, { recursive: true, force: true });
+    } catch (error) {
+      if (displaced && existsSync(displaced) && !existsSync(dest)) {
+        try { renameSync(displaced, dest); } catch { /* backup stays in stateDir */ }
+      }
+      rmSync(staging, { recursive: true, force: true });
+      throw error;
+    }
     recordAudit(this.db, 'local', 'skills_import', `${kind} ${basename(source)} -> ${folder} (${files.length} files${scripts.length ? `, ${scripts.length} scripts confirmed` : ''}${exists ? ', replaced' : ''})`);
     const imported = this.scan(registered).skills.find((entry) => keyOf(entry.real) === keyOf(realpathSync.native(dest)));
     return { imported: imported?.summary ?? null, folder, files: files.length, scripts, replaced: exists, backup };

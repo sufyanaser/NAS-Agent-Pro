@@ -11,23 +11,60 @@ function privateV4(ip: string): boolean {
     (a === 192 && b === 0 && parts[2] === 0) || (a === 198 && (b === 18 || b === 19));
 }
 
+function expandV6(ip: string): number[] | null {
+  let addr = ip;
+  const lastColon = addr.lastIndexOf(':');
+  if (lastColon !== -1 && addr.slice(lastColon + 1).includes('.')) {
+    const v4 = addr.slice(lastColon + 1).split('.').map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((v4[0]! << 8) | v4[1]!).toString(16);
+    const lo = ((v4[2]! << 8) | v4[3]!).toString(16);
+    addr = `${addr.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const sides = addr.split('::');
+  if (sides.length > 2) return null;
+  const left = sides[0] ? sides[0].split(':').filter(Boolean) : [];
+  const right = sides[1] ? sides[1].split(':').filter(Boolean) : [];
+  const missing = 8 - left.length - right.length;
+  if (sides.length === 1 && missing !== 0) return null;
+  if (sides.length === 2 && missing < 1) return null;
+  const parts = [...left, ...Array<string>(missing).fill('0'), ...right];
+  return parts.map((part) => parseInt(part, 16));
+}
+
+function hextetsV4(h6: number, h7: number): string {
+  return `${h6 >> 8}.${h6 & 255}.${h7 >> 8}.${h7 & 255}`;
+}
+
 /** True for loopback, private, link-local, carrier-grade NAT, multicast and other non-public addresses. */
 export function isPrivateAddress(address: string): boolean {
   const ip = address.replace(/^\[|\]$/g, '').toLowerCase().split('%')[0] ?? '';
   const family = isIP(ip);
   if (family === 4) return privateV4(ip);
   if (family !== 6) return true;
-  if (ip === '::' || ip === '::1') return true;
-  const mapped = /^(?:::ffff:|64:ff9b::)(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
-  if (mapped) return privateV4(mapped[1]!);
-  const hexMapped = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
-  if (hexMapped) {
-    const high = parseInt(hexMapped[1]!, 16);
-    const low = parseInt(hexMapped[2]!, 16);
-    return privateV4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+  const h = expandV6(ip);
+  if (!h) return true;
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = h as [number, number, number, number, number, number, number, number];
+  // Unspecified (::) and loopback (::1), plus deprecated IPv4-compatible IPv6 (::/96).
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
+    if (h6 === 0 && (h7 === 0 || h7 === 1)) return true;
+    return privateV4(hextetsV4(h6, h7));
   }
-  const first = parseInt(ip.split(':')[0] || '0', 16);
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00;
+  // IPv4-mapped (::ffff:0:0/96) and IPv4-translated (::ffff:0:0:0/96).
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && ((h4 === 0 && h5 === 0xffff) || (h4 === 0xffff && h5 === 0))) {
+    return privateV4(hextetsV4(h6, h7));
+  }
+  // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48).
+  if (h0 === 0x0064 && h1 === 0xff9b) {
+    if (h2 === 0x0001) return true;
+    if (h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) return privateV4(hextetsV4(h6, h7));
+  }
+  // Discard-only (100::/64), Teredo (2001::/32), 6to4 (2002::/16).
+  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true;
+  if (h0 === 0x2001 && h1 === 0) return true;
+  if (h0 === 0x2002) return true;
+  // ULA (fc00::/7), link-local (fe80::/10), deprecated site-local (fec0::/10), multicast (ff00::/8).
+  return (h0 & 0xfe00) === 0xfc00 || (h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0 || (h0 & 0xff00) === 0xff00;
 }
 
 export interface NetGuardOptions {

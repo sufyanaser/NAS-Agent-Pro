@@ -1,4 +1,4 @@
-import { basename, sep } from 'node:path';
+import { sep } from 'node:path';
 
 /**
  * One definition of "never readable, never writable" for every component that touches the file system:
@@ -51,8 +51,10 @@ export function assertSafePathShape(path: string): void {
 export function sensitiveReason(path: string): string | undefined {
   const normalized = path.split(sep).join('\\').replace(/\//g, '\\');
   const lower = `\\${normalized.toLowerCase().replace(/^\\+/, '')}`;
-  const name = basename(normalized);
-  if (isSecretName(name)) return 'credential and secret files are protected';
+  for (const segment of normalized.split('\\')) {
+    if (!segment || segment === '.' || segment === '..' || /^[A-Za-z]:$/.test(segment)) continue;
+    if (isSecretName(segment)) return 'credential and secret files are protected';
+  }
   const padded = `${lower}\\`;
   for (const dir of SECRET_DIRS) if (padded.includes(dir)) return 'private configuration and credential folders are protected';
   for (const entry of SECRET_PATHS) if (lower.endsWith(entry) || lower.includes(`${entry}\\`)) return 'private configuration is protected';
