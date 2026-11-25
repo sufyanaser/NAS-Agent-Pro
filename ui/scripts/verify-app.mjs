@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const uiDir = resolve(here, '..');
 const project = resolve(uiDir, '..');
-const configPath = resolve(process.argv[2] ?? join(project, 'data', 'config.json'));
+const configPath = resolve(process.argv[2] ?? process.env.NAS_AGENT_CONFIG ?? join(project, 'data', 'config.json'));
 const config = JSON.parse(readFileSync(configPath, 'utf8'));
 const shots = join(uiDir, '.verify');
 mkdirSync(shots, { recursive: true });
@@ -78,17 +78,18 @@ try {
   check('the window connects to the running daemon by itself', !!online, await win.locator('[role=status]').innerText());
   const caps = await daemonCapabilities();
   const shown = await until(async () => {
-    const values = await win.locator('#card-tasks').locator('..').locator('.stat-value').allInnerTexts();
+    const values = await win.locator('section[aria-labelledby=card-tasks] .stat-value').allInnerTexts();
     return values.length === 5 && values.every((v) => v !== '—') ? values : null;
   });
   const expected = ['queued', 'running', 'succeeded', 'failed', 'cancelled'].map((status) => String(caps.tasks?.[status] ?? 0));
   check('task counts in the window equal the daemon\'s own counts', JSON.stringify(shown) === JSON.stringify(expected), `window ${JSON.stringify(shown)} vs daemon ${JSON.stringify(expected)}`);
-  const text = await win.locator('#card-caps').locator('..').innerText().catch(() => '');
-  const daemonCard = await win.locator('#card-daemon').locator('..').innerText();
+  // One "This daemon" card holds the version and the capabilities (the Overview has no row of small cards any more).
+  const daemonCard = await win.locator('section[aria-labelledby=card-daemon]').innerText();
+  const text = daemonCard;
   check('version, hub servers, applications and engines shown match the daemon', daemonCard.includes(caps.version) && (caps.hubServers ?? []).every((s) => text.includes(s)) && (caps.computerUse ?? []).every((s) => text.includes(s)) && (caps.engines ?? []).every((s) => text.includes(s)), `version ${caps.version}`);
   if (config.remote?.relayUrl) {
     const health = await (await fetch(new URL('/health', config.remote.relayUrl))).json();
-    const relayText = await win.locator('#card-relay').locator('..').innerText();
+    const relayText = await win.locator('.hero-line').innerText();
     check('relay state in the window equals the relay\'s own health answer', relayText.includes(health.deviceConnected ? 'Relay connected' : 'Relay disconnected'), `deviceConnected ${health.deviceConnected}`);
   }
   await sleep(500);
@@ -99,9 +100,9 @@ try {
   const before = caps.tasks?.succeeded ?? 0;
   const source = join(project, 'package.json');
   const submitted = JSON.parse(execFileSync(process.execPath, [join(project, 'dist', 'src', 'cli.js'), 'submit', JSON.stringify({ kind: 'verify_file', source, expectedSha256: createHash('sha256').update(readFileSync(source)).digest('hex') }), '--config', configPath], { encoding: 'utf8' }));
-  const started = await until(async () => (await win.locator('.feed li').allInnerTexts()).find((row) => row.includes('verify_file started') && row.includes(submitted.id.slice(0, 8))), 20_000);
+  const started = await until(async () => (await win.locator('.feed li').allInnerTexts()).find((row) => row.includes('File check started') && row.includes(submitted.id.slice(0, 8))), 20_000);
   check('the task\'s start event appears in Activity', !!started, started ? started.replace(/\s+/g, ' ') : submitted.id);
-  const finished = await until(async () => (await win.locator('.feed li').allInnerTexts()).find((row) => row.includes('verify_file Succeeded') && row.includes(submitted.id.slice(0, 8))), 20_000);
+  const finished = await until(async () => (await win.locator('.feed li').allInnerTexts()).find((row) => row.includes('File check Succeeded') && row.includes(submitted.id.slice(0, 8))), 20_000);
   check('its finish event appears in Activity', !!finished, finished ? finished.replace(/\s+/g, ' ') : '');
   await sleep(500);
   await win.screenshot({ path: join(shots, '02-activity-system-theme-en.png') });
@@ -109,7 +110,7 @@ try {
   const pose = await until(async () => ((await win.locator('.mascot').getAttribute('data-pose')) === 'success' ? 'success' : null), 8_000);
   check('the character reacts to the real success (success pose)', pose === 'success');
   await win.screenshot({ path: join(shots, '03-overview-success.png') });
-  const after = await until(async () => { const values = await win.locator('#card-tasks').locator('..').locator('.stat-value').allInnerTexts(); return Number(values[2]) === before + 1 ? values : null; }, 10_000);
+  const after = await until(async () => { const values = await win.locator('section[aria-labelledby=card-tasks] .stat-value').allInnerTexts(); return Number(values[2]) === before + 1 ? values : null; }, 10_000);
   check('the Succeeded counter went up by exactly one, read back from the daemon', !!after, `${before} -> ${after?.[2]}`);
 
   // 3b. Tasks screen against the daemon's own list.
@@ -122,7 +123,10 @@ try {
   if (failedTask) {
     const failedResult = await daemonTool('get_result', { id: failedTask.id });
     await win.locator('table tbody tr th button', { hasText: failedTask.id.slice(0, 8) }).click();
-    const shownError = await until(async () => { const pre = await win.locator('.split .code').first().innerText().catch(() => ''); return pre.includes('locator.waitFor') ? pre : null; }, 8_000);
+    // The error the daemon stored for that task (first line, terminal colour codes removed as the window removes them).
+    // eslint-disable-next-line no-control-regex -- the escape character starts a terminal colour code
+    const storedLine = String(failedResult.error ?? '').replace(/\u001b\[[0-9;]*m/g, '').split('\n')[0].trim().slice(0, 60);
+    const shownError = await until(async () => { const pre = await win.locator('.split .code').first().innerText().catch(() => ''); return storedLine && pre.includes(storedLine) ? pre : null; }, 8_000);
     check('opening a failed task shows the error the daemon stored, marked as text from outside', !!shownError && (await win.getByText('produced outside the daemon').count()) > 0, failedResult.error.split('\n')[0]);
   }
   await win.screenshot({ path: join(shots, '10-tasks-detail.png') });
@@ -174,7 +178,8 @@ try {
     const noteId = saved.id ?? saved.noteId;
     if (noteId) await daemonTool('memory_delete', { id: noteId });
   }
-  await win.getByRole('button', { name: 'Refresh' }).click();
+  // Each Refresh refreshes the card it sits in: the notes card's here.
+  await win.locator('section[aria-labelledby=mem-notes]').getByRole('button', { name: 'Refresh' }).click();
   const gone = await until(async () => ((await win.getByRole('button', { name: new RegExp(marker) }).count()) === 0 ? true : null), 10_000);
   check('after the daemon deletes the note it is gone from the window', gone === true);
   check('the scope note says PC-origin only', (await win.getByText(/saved from this PC/).count()) > 0);
@@ -224,8 +229,11 @@ try {
     const heading = await until(async () => { const h = await win.locator('h1').innerText(); return h; }, 3_000);
     const current = await win.locator('.nav-link[aria-current=page]').getAttribute('href');
     if (!(heading && current === `#/${id}`)) check(`route ${id}`, false, `${heading} / ${current}`);
+    await sleep(400);
+    const windowScroll = await win.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight + 1);
+    if (windowScroll) check(`route ${id}: only the content area scrolls, never the window`, false);
   }
-  check('all ten routes render and mark themselves current', true);
+  check('all ten routes render, mark themselves current, and never make the window itself scroll', true);
   check('no console or page errors during the whole run', consoleErrors.length === 0, consoleErrors.slice(0, 2).join(' | '));
 
   // 6. Navigation away from the app is refused and the preference survived in the profile.

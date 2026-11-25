@@ -18,6 +18,12 @@ const configPath = process.env.NAS_AGENT_CONFIG ?? resolve(uiDir, '..', 'data', 
 const electronBinary = join(uiDir, 'node_modules', 'electron', 'dist', 'electron.exe');
 const until = async (probe, ms) => { const end = Date.now() + ms; for (;;) { const v = await probe(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 250)); } };
 const ROUTES = ['overview', 'workspace', 'tasks', 'mcp', 'bridge', 'computer', 'skills', 'memory', 'activity', 'settings', 'setup'];
+// Screens with a list and a detail: the first row's button, and the detail heading that must come into view and take the focus.
+const DETAIL = {
+  tasks: { row: '.split table .row-button', heading: '#task-detail-title' },
+  bridge: { row: '.split table .row-button', heading: '#conversation-title' },
+  skills: { row: '.split table .row-button', heading: '#skills-detail-title' },
+};
 
 const profile = mkdtempSync(join(tmpdir(), 'nas-ui-review-'));
 writeFileSync(join(profile, 'ui-settings.json'), JSON.stringify({ setup: { completedAt: new Date().toISOString() } }));
@@ -44,7 +50,9 @@ try {
     const noAlt = [...document.querySelectorAll('img')].filter((img) => !img.hasAttribute('alt')).length;
     const small = [...document.querySelectorAll('button, a[href], input, select, [role=button], [role=radio], [role=tab]')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.width < 24 || r.height < 24); }).length;
     const h1 = document.querySelector('h1')?.textContent?.trim() ?? '';
-    return { dir: doc.dir, lang: doc.lang, theme: doc.dataset.theme, hOverflow: doc.scrollWidth > vw, wide, unnamed, noAlt, small, h1, buttons: document.querySelectorAll('button').length };
+    // The window itself must never scroll: only the content area does (a visually hidden caption positioned against the page once made it taller).
+    const vOverflow = doc.scrollHeight > doc.clientHeight + 1 || document.body.scrollHeight > doc.clientHeight + 1;
+    return { dir: doc.dir, lang: doc.lang, theme: doc.dataset.theme, hOverflow: doc.scrollWidth > vw, vOverflow, docHeight: doc.scrollHeight, wide, unnamed, noAlt, small, h1, buttons: document.querySelectorAll('button').length };
   });
   for (const [theme, language] of [['light', 'en'], ['dark', 'en'], ['light', 'ar'], ['dark', 'ar']]) {
     await setPrefs(theme, language);
@@ -62,8 +70,40 @@ try {
         const file = `${route}-${theme}-${language}-${width}.png`;
         await win.screenshot({ path: join(out, file), fullPage: width === 1280 });
         report.push({ view: `${route} ${theme} ${language} ${width}`, file, settleMs: settle, ...info, errors: [...errors] });
+        // List and detail: select the first item and record where the detail heading is (it must be in view and have the focus).
+        const detail = DETAIL[route];
+        if (detail && (await win.locator(detail.row).count()) > 0) {
+          errors.length = 0;
+          await win.locator(detail.row).first().click();
+          await win.waitForTimeout(900);
+          const placed = await win.evaluate((selector) => {
+            const heading = document.querySelector(selector); const area = document.querySelector('.content');
+            if (!heading || !area) return { found: false };
+            const box = heading.getBoundingClientRect(); const view = area.getBoundingClientRect();
+            return { found: true, inView: box.top >= view.top - 1 && box.bottom <= view.bottom + 1, focused: document.activeElement === heading, stacked: getComputedStyle(heading.closest('.split') ?? document.body).gridTemplateColumns.split(' ').length === 1 };
+          }, detail.heading);
+          const selectedFile = `${route}-selected-${theme}-${language}-${width}.png`;
+          await win.screenshot({ path: join(out, selectedFile) });
+          report.push({ view: `${route} selected ${theme} ${language} ${width}`, file: selectedFile, ...placed, detailProblem: !placed.found || !placed.inView || !placed.focused, ...(await inspect()), errors: [...errors] });
+        }
       }
     }
+  }
+  // Narrow window (860 px): the list and the detail stack; selecting a task must bring its detail into view with the focus on it.
+  await setPrefs('light', 'en');
+  await win.setViewportSize({ width: 860, height: 800 });
+  await win.evaluate(() => { location.hash = '#/tasks'; });
+  await win.waitForTimeout(1500);
+  if ((await win.locator(DETAIL.tasks.row).count()) > 0) {
+    await win.locator(DETAIL.tasks.row).nth(5).click().catch(() => win.locator(DETAIL.tasks.row).first().click());
+    await win.waitForTimeout(1200);
+    const placed = await win.evaluate((selector) => {
+      const heading = document.querySelector(selector); const area = document.querySelector('.content');
+      const box = heading.getBoundingClientRect(); const view = area.getBoundingClientRect();
+      return { found: true, inView: box.top >= view.top - 1 && box.bottom <= view.bottom + 1, focused: document.activeElement === heading, stacked: getComputedStyle(heading.closest('.split')).gridTemplateColumns.split(' ').length === 1 };
+    }, DETAIL.tasks.heading);
+    await win.screenshot({ path: join(out, 'tasks-selected-light-en-860.png') });
+    report.push({ view: 'tasks selected light en 860 (stacked)', file: 'tasks-selected-light-en-860.png', ...placed, detailProblem: !placed.inView || !placed.focused || !placed.stacked, ...(await inspect()) });
   }
   // Companion window, panel open, both languages and themes.
   const companion = pages().find((p) => p.url().includes('view=companion'));
@@ -85,6 +125,6 @@ try {
   await browser.close().catch(() => undefined);
   try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
 }
-const problems = report.filter((r) => r.hOverflow || r.unnamed || r.noAlt || (r.errors && r.errors.length));
+const problems = report.filter((r) => r.hOverflow || r.vOverflow || r.detailProblem || r.unnamed || r.noAlt || (r.errors && r.errors.length));
 console.log(`${report.length} views captured to ${out}; ${problems.length} with findings`);
-for (const p of problems) console.log(`${p.view}: overflow=${p.hOverflow ? p.wide.join(',') : 'no'} unnamed=${p.unnamed} noAlt=${p.noAlt} errors=${(p.errors ?? []).length ? p.errors.join(' | ') : 0}`);
+for (const p of problems) console.log(`${p.view}: overflow=${p.hOverflow ? p.wide.join(',') : 'no'} windowScroll=${p.vOverflow ? p.docHeight : 'no'} detail=${p.detailProblem ? JSON.stringify({ inView: p.inView, focused: p.focused }) : 'ok'} unnamed=${p.unnamed} noAlt=${p.noAlt} errors=${(p.errors ?? []).length ? p.errors.join(' | ') : 0}`);

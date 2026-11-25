@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const uiDir = resolve(here, '..');
 const project = resolve(uiDir, '..');
-const configPath = resolve(process.argv[2] ?? join(project, 'data', 'config.json'));
+const configPath = resolve(process.argv[2] ?? process.env.NAS_AGENT_CONFIG ?? join(project, 'data', 'config.json'));
 const config = JSON.parse(readFileSync(configPath, 'utf8'));
 const shots = join(uiDir, '.verify');
 mkdirSync(shots, { recursive: true });
@@ -166,7 +166,7 @@ try {
   const active = (caps.tasks?.running ?? 0) + (caps.tasks?.queued ?? 0);
   const label = await companion.getByRole('button', { name: /Companion\./ }).getAttribute('aria-label');
   const expectedCounts = active === 0 ? 'Nothing running' : `${caps.tasks.running ?? 0} running · ${caps.tasks.queued ?? 0} waiting`;
-  check('the status text and the active-task count equal the daemon\'s own', label.includes(expectedCounts) && (await companion.locator('.companion-status').innerText()) === (caps.halted ? 'Halted' : active > 0 ? 'Working' : 'Ready'), label);
+  check('the status text and the active-task count equal the daemon\'s own', label.includes(expectedCounts) && (await companion.locator('.companion-status').first().innerText()) === (caps.halted ? 'Halted' : active > 0 ? 'Working' : 'Ready'), label);
   note('voice output', `${await companion.evaluate(() => speechSynthesis.getVoices().length)} Windows voices`);
 
   // 4. A real click opens the panel (the window grows); a real command runs against the daemon.
@@ -184,6 +184,7 @@ try {
   check('a click opens the command panel and the window grows to 360 x 470', open.right - open.left === 360 * display.dpr && open.bottom - open.top === 470 * display.dpr, `${open.right - open.left}x${open.bottom - open.top}`);
   const input = companion.getByRole('textbox', { name: 'Command' });
   const run = async (text) => { await input.fill(text); await input.press('Enter'); };
+  check('the empty command log of the open panel says to type /help', (await companion.locator('.companion-log').innerText()).includes('Type /help to see the commands.'));
   await run('/status');
   const statusText = await until(async () => { const t = await companion.locator('.companion-log').innerText(); return t.includes('Daemon: Daemon online') ? t : null; }, 8_000);
   check('/status reports the daemon\'s own counts', !!statusText && statusText.includes(`Succeeded ${caps.tasks?.succeeded ?? 0}`) && statusText.includes(`Failed ${caps.tasks?.failed ?? 0}`), (statusText ?? '').replace(/\s+/g, ' ').slice(0, 120));
@@ -199,22 +200,29 @@ try {
   check('a task the daemon starts changes the character to Working by itself', !!working);
   await run('/tasks');
   check('/tasks lists it', !!(await until(async () => (await companion.locator('.companion-log').innerText()).includes(`browser_task ${job.id.slice(0, 8)}`) ? true : null, 8_000)));
+  // A changing command asks first and runs only with yes (like /stop yes).
   await run(`/cancel ${job.id.slice(0, 8)}`);
+  const asked = await until(async () => (await companion.locator('.companion-log').innerText()).includes(`Type /cancel ${job.id.slice(0, 8)} yes`) ? true : null, 8_000);
+  check('/cancel without yes only asks: the task keeps running', !!asked && (await daemonTool('get_status', { id: job.id })).status === 'running');
+  await run(`/cancel ${job.id.slice(0, 8)} yes`);
   const finalStatus = await until(async () => { const s = (await daemonTool('get_status', { id: job.id })).status; return ['cancelled', 'failed', 'succeeded'].includes(s) ? s : null; }, 30_000);
   check('/cancel makes the daemon cancel exactly that task', finalStatus === 'cancelled', `daemon status ${finalStatus}`);
 
   // 6. Halt and resume: the daemon's own switch, the character, and (if a voice exists) speech.
   await save({ speak: true });
   await companion.evaluate(() => { window.__spoken = []; speechSynthesis.speak = (utterance) => { window.__spoken.push(utterance.text); }; });
-  halted = true;
   await run('/halt');
+  await until(async () => (await companion.locator('.companion-log').innerText()).includes('Type /halt yes') ? true : null, 5_000);
+  check('/halt without yes only asks: the halt switch stays off', (await daemonTool('get_capabilities')).halted === false);
+  halted = true;
+  await run('/halt yes');
   const haltedNow = await until(async () => ((await daemonTool('get_capabilities')).halted === true ? true : null), 10_000);
   check('/halt turns the daemon\'s halt switch on', !!haltedNow);
   check('the character changes to Halted', !!(await until(async () => ((await companion.locator('.companion-panel-head strong').innerText()) === 'Halted' ? true : null), 10_000)));
   const voices = await companion.evaluate(() => speechSynthesis.getVoices().filter((voice) => voice.lang.toLowerCase().startsWith('en')).length);
   if (voices > 0) check('with "speak" on, the halt is announced aloud in an English voice', !!(await until(async () => (await companion.evaluate(() => window.__spoken)).some((text) => text.startsWith('Halted')) ? true : null, 8_000)), `${voices} English voices`);
   else note('spoken status', 'NOT VERIFIED: no English Windows voice is installed');
-  await run('/resume');
+  await run('/resume yes');
   const resumed = await until(async () => ((await daemonTool('get_capabilities')).halted === false ? true : null), 10_000);
   halted = !resumed;
   check('/resume turns it off again', !!resumed);
