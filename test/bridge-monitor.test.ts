@@ -19,7 +19,8 @@ const SESSION = '11111111-2222-4333-8444-555555555555';
 // Times are relative to the real clock, because the monitor compares transcript times with its own.
 const BASE = Math.floor(Date.now() / 1000) * 1000;
 const at = (n: number): string => new Date(BASE + n * 1000).toISOString();
-const line = (value: Record<string, unknown>): string => `${JSON.stringify({ sessionId: SESSION, uuid: `u-${Math.random()}`, ...value })}\n`;
+let lineSeq = 0;
+const line = (value: Record<string, unknown>): string => `${JSON.stringify({ sessionId: SESSION, uuid: `u-${String(++lineSeq).padStart(6, '0')}`, ...value })}\n`;
 const userLine = (text: string, n = 0, extra: Record<string, unknown> = {}) => line({ type: 'user', timestamp: at(n), message: { role: 'user', content: text }, ...extra });
 const sayLine = (text: string, n = 0, stop: string | null = null) => line({ type: 'assistant', timestamp: at(n), message: { role: 'assistant', content: [{ type: 'text', text }], stop_reason: stop } });
 const toolLine = (name: string, id: string, n = 0) => line({ type: 'assistant', timestamp: at(n), message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input: { command: 'type C:\\secret.txt' } }], stop_reason: 'tool_use' } });
@@ -81,12 +82,13 @@ test('reading appended lines: complete lines only, an unfinished line waits, an 
   const fx = fixture();
   try {
     const file = fx.transcript(fx.work);
-    writeFileSync(file, userLine('first') + sayLine('half').slice(0, 40));
+    const first = userLine('first');
+    writeFileSync(file, first + sayLine('half').slice(0, 40));
     let read = readAppended(file, { offset: 0, skip: false });
     assert.deepEqual(read.events.map((e) => e.kind), ['user']);
     const afterFirst = read.cursor.offset;
     assert.deepEqual(readAppended(file, read.cursor).events, [], 'the unfinished line is not read yet');
-    writeFileSync(file, userLine('first') + sayLine('whole', 1, 'end_turn'));
+    writeFileSync(file, first + sayLine('whole', 1, 'end_turn'));
     read = readAppended(file, { offset: afterFirst, skip: false });
     assert.deepEqual(read.events.map((e) => e.kind), ['assistant', 'turn_end']);
     // A line longer than one read is dropped, and reading continues after it.
