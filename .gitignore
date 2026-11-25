@@ -13,4 +13,13 @@ data/
 lab/
 remote/
 
+.claude/
 release/
+
+# Desktop UI build output and the hash-checked copies of the NASai assets (copied by ui/scripts/sync-assets.mjs, never committed).
+ui/dist/
+ui/dist-electron/
+ui/node_modules/
+ui/public/
+ui/install.log
+ui/.verify/

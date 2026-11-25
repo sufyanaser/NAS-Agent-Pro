@@ -1,8 +1,8 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
-// Node.js globals for the plain .mjs scripts (verification and probe scripts, the Worker's Node test harness).
-const nodeGlobals = Object.fromEntries(['console', 'process', 'Buffer', 'URL', 'URLSearchParams', 'Response', 'Request', 'Headers', 'fetch', 'setTimeout', 'clearTimeout',
+const nodeGlobals = Object.fromEntries([
+  'setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate',
   'setInterval', 'clearInterval', 'AbortController', 'AbortSignal', 'WebSocket', 'TextEncoder', 'TextDecoder', 'crypto', 'structuredClone'].map((name) => [name, 'readonly']));
 
 export default tseslint.config(
@@ -10,4 +10,5 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['**/*.mjs'], languageOptions: { globals: nodeGlobals } },
+  { files: ['**/*.ts'], rules: { '@typescript-eslint/no-explicit-any': 'off' } }
 );

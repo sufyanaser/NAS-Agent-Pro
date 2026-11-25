@@ -57,7 +57,9 @@ Constraints from the brief: keep everything that works now; take a component, no
 
 Resolved on 2026-11-24 by the owner's instruction: local terminal capability is provided through an enforceable policy. Only programs named in `commands` run, without a shell, inside a permitted workspace, never for remote clients; an interpreter must be marked `"shell": true` by the owner and is still refused to the coding harness.
 
-## Track C — desktop UI (future)
+## Track C — desktop UI (stage 1 built 2026-11-25, see `docs/DESKTOP-UI.md`)
+
+Started on the owner's instruction of 2026-11-25 although the stability gate above (reboot recovery verified) is still open; the UI changes nothing in the daemon. Built: design system, shell, navigation, live connection, Overview, Activity, Settings, RTL and LTR, three themes. Not built: the other screens, wizard, companion, voice.
 
 Requirements, as given by the owner:
 
@@ -106,7 +108,9 @@ Shape of the interface. Built so far is listed at the end of this section.
 1. Which speech engines: no local or cloud provider has been chosen or tested for Arabic.
 2. Theme tokens. Light and dark palettes are to be taken from the existing NASai styles, not invented. The extraction has not been done.
 
-## Track D — Mini & Pets (future)
+## Track D — Mini & Pets (built 2026-11-25 except voice input; see `docs/DESKTOP-UI.md`)
+
+The floating companion, drag, docking, tray mode, compact commands and live status are built and verified; spoken status uses installed Windows voices. Voice input is open until the owner chooses speech engines. The original requirements follow.
 
 A floating desktop companion with text commands, voice interaction and task status, using the official NASai pet assets.
 
