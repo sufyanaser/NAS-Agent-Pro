@@ -1,0 +1,57 @@
+import { join } from 'node:path';
+import {
+  type DesktopRequest, type DesktopResults, type ToolBlock, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopStatus, parseDesktopTask,
+  parseDesktopTasks, parseDisplays, parseHubHealth, parseIntegrations, parseWindowPicture, readableError, validateControl,
+} from '../shared/desktop-api.js';
+import { controlSpec, type ControlSpec } from './control.js';
+
+/** Calls one tool of the daemon's local MCP endpoint and returns its JSON answer (the first text block). */
+export type CallTool = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
+/** The same call, returning every content block (a picture comes as an image block next to its description). */
+export type CallBlocks = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<ToolBlock[]>;
+
+// Detection of installed programs and the hub health check start processes and servers; they get more time than a plain read.
+const SLOW_MS = 60_000;
+const CAPTURE_MS = 30_000;
+
+/** Runs one computer-control or bridge request through the daemon's own read-only tools and validates the answer. */
+export async function handleDesktopRequest(request: DesktopRequest, call: CallTool, blocks?: CallBlocks): Promise<DesktopResults[keyof DesktopResults]> {
+  const read = async (name: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<unknown> => {
+    try { return await call(name, args, timeoutMs); } catch (error) { throw new Error(readableError(error instanceof Error ? error.message : String(error))); }
+  };
+  switch (request.method) {
+    case 'desktop.status': return parseDesktopStatus(await read('desktop_status'));
+    case 'desktop.displays': return parseDisplays(await read('desktop_displays'));
+    case 'desktop.apps': return parseApps(await read('desktop_apps'));
+    case 'desktop.capture': {
+      if (!blocks) throw new Error('Pictures are not available in this window.');
+      try { return parseWindowPicture(await blocks('desktop_capture', { target: { type: 'window', window: request.window } }, CAPTURE_MS)); }
+      catch (error) { throw new Error(readableError(error instanceof Error ? error.message : String(error))); }
+    }
+    case 'desktop.tasks': return parseDesktopTasks(await read('desktop_task_status', {}));
+    case 'desktop.task': return parseDesktopTask(await read('desktop_task_status', { taskId: request.id }));
+    case 'desktop.integrations': return parseIntegrations(await read('desktop_integrations', request.refresh ? { refresh: true } : {}, SLOW_MS));
+    case 'hub.health': return parseHubHealth(await read('mcp_hub_status', request.refresh ? { refresh: true } : {}, SLOW_MS));
+    case 'bridge.status': return parseBridgeStatus(await read('bridge_status'));
+    case 'bridge.conversations': return parseConversations(await read('bridge_conversations', { ...(request.query ? { query: request.query } : {}), ...(request.platform ? { platform: request.platform } : {}), limit: 100 }));
+    case 'bridge.messages': return parseConversationMessages(await read('bridge_messages', { conversationId: request.id, limit: 200 }));
+  }
+}
+
+/**
+ * The owner's commands, built here from a validated request: the halt switch (control.ts) and the desktop emergency stop, resume, approve
+ * and deny of the daemon's command line (cli.js desktop-*). These are the owner's actions on the PC and never go through MCP, where a
+ * local AI client could call them too. --config comes before the command so that no stop reason can be read as the config option.
+ */
+export function ownerControlSpec(value: unknown, projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
+  const command = validateControl(value);
+  if (!command) return null;
+  if (command === 'halt' || command === 'resume') return controlSpec(command, projectRoot, configPath, node);
+  const cli = join(projectRoot, 'dist', 'src', 'cli.js');
+  const base = [cli, '--config', configPath, command.method];
+  switch (command.method) {
+    case 'desktop-stop': return { command: node, args: command.reason ? [...base, command.reason] : base, timeoutMs: 15_000 };
+    case 'desktop-resume': return { command: node, args: base, timeoutMs: 15_000 };
+    case 'desktop-approve': case 'desktop-deny': return { command: node, args: [...base, command.id], timeoutMs: 15_000 };
+  }
+}

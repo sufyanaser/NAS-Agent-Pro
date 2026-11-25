@@ -4,8 +4,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IPC, SCREEN_IDS, parseSettings, type CompanionSettings, type ScreenId, type UiSettings } from '../shared/contracts.js';
 import { Companion } from './companion.js';
-import { runControl, controlSpec } from './control.js';
+import { runControl } from './control.js';
 import { DaemonLink, loadConnection } from './daemon-link.js';
+import { ownerControlSpec } from './desktop-api.js';
 import { handleApi } from './local-api.js';
 import { SettingsStore } from './settings-store.js';
 import { trayLabels } from './tray-labels.js';
@@ -128,12 +129,14 @@ app.whenReady().then(() => {
   });
   ipcMain.handle(IPC.api, (event, request: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
-    return handleApi(request, (name, args) => link.callTool(name, args));
+    return handleApi(request, (name, args, timeout) => link.callTool(name, args, timeout), (name, args, timeout) => link.callToolBlocks(name, args, timeout));
   });
   ipcMain.handle(IPC.control, (event, method: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
-    if (method !== 'halt' && method !== 'resume') return { ok: false, error: 'Only halt and resume are allowed.' };
-    return runControl(controlSpec(method, projectRoot, configPath()));
+    // Halt and resume, and the desktop emergency stop, resume, approve and deny (approval ids must be UUIDs): the daemon's own command line.
+    const spec = ownerControlSpec(method, projectRoot, configPath());
+    if (!spec) return { ok: false, error: 'Only halt, resume and the desktop owner commands are allowed.' };
+    return runControl(spec);
   });
   ipcMain.on(IPC.openApp, (event, screen: unknown) => {
     if (!senderOf(event)) return;

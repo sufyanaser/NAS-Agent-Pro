@@ -3,6 +3,8 @@ import { Icon } from '../components/Icon';
 import { StatusPill } from '../components/StatusPill';
 import { useNavIndicator, useRouteTransition } from '../motion/transitions';
 import { Activity } from '../screens/Activity';
+import { Bridge } from '../screens/Bridge';
+import { Computer } from '../screens/Computer';
 import { Mcp } from '../screens/Mcp';
 import { Memory } from '../screens/Memory';
 import { Overview } from '../screens/Overview';
@@ -24,6 +26,8 @@ function Screen({ route }: { route: RouteSpec }): ReactNode {
     case 'tasks': return <Tasks />;
     case 'mcp': return <Mcp />;
     case 'memory': return <Memory />;
+    case 'computer': return <Computer />;
+    case 'bridge': return <Bridge />;
     default: return <Planned route={route} />;
   }
 }

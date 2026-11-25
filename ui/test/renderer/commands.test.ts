@@ -21,7 +21,7 @@ function env(over: Partial<CommandEnv> = {}, tasks: TaskSummary[] = []): Command
       if (request.method === 'tasks.cancel') return { ok: true, value: { cancelled: true } };
       return { ok: false, error: 'unexpected' };
     }) as CommandEnv['request'],
-    control: async (method) => { controlled.push(method); return { ok: true, value: { output: 'ok' } }; },
+    control: async (method) => { controlled.push(typeof method === 'string' ? method : method.method); return { ok: true, value: { output: 'ok' } }; },
     openApp: (screen) => { opened.push(screen); },
     ...over,
   };

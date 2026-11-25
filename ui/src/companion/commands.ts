@@ -1,4 +1,5 @@
 import type { TaskSummary } from '../../shared/api';
+import { MAX_STOP_REASON, parseStop } from '../../shared/desktop-api';
 import { SCREEN_IDS, type DaemonState, type NasBridge, type ScreenId } from '../../shared/contracts';
 import { pillOf } from '../components/StatusPill';
 import type { MessageKey } from '../i18n';
@@ -41,7 +42,7 @@ export async function runCommand(input: string, env: CommandEnv): Promise<Comman
 
   switch (name) {
     case 'help': case '?':
-      return { tone: 'info', lines: env.t('cmd.helpText').split('\n') };
+      return { tone: 'info', lines: [...env.t('cmd.helpText').split('\n'), ...env.t('cmd.helpDesktop').split('\n')] };
 
     case 'status': {
       const pill = pillOf(env.state.link, env.state.halted, env.state.relay);
@@ -94,7 +95,41 @@ export async function runCommand(input: string, env: CommandEnv): Promise<Comman
       return { tone: 'ok', lines: [env.t(name === 'halt' ? 'cmd.haltDone' : 'cmd.resumeDone')] };
     }
 
+    case 'stop': return stopDesktop(args, env);
+    case 'approvals': return approvals(env);
+
     default:
       return { tone: 'bad', lines: [env.t('cmd.unknown', { name })] };
   }
+}
+
+const CONFIRM_WORDS = new Set(['yes', 'confirm']);
+
+/**
+ * /stop asks first; /stop yes [reason] throws the desktop emergency stop through the daemon's command line (cli.js desktop-stop), the
+ * owner's own command, never an MCP tool. It works while the daemon is unreachable too: the stop is a file the daemon reads. The answer
+ * is the command line's own: the stop is reported as on only when the command printed a stop state that says so.
+ */
+async function stopDesktop(args: string[], env: CommandEnv): Promise<CommandResult> {
+  if (!CONFIRM_WORDS.has(args[0]?.toLowerCase() ?? '')) return { tone: 'info', lines: [env.t('cmd.stopAsk')] };
+  const reason = args.slice(1).join(' ').trim();
+  if (reason.length > MAX_STOP_REASON) return { tone: 'bad', lines: [env.t('cmd.stopUsage', { n: env.num(MAX_STOP_REASON) })] };
+  const result = await env.control(reason ? { method: 'desktop-stop', reason } : { method: 'desktop-stop' });
+  if (!result.ok) return fail(env, result.error);
+  let stop: ReturnType<typeof parseStop> = null;
+  try { stop = parseStop(JSON.parse(result.value.output)); } catch { /* not the stop state: reported below as unconfirmed */ }
+  if (!stop?.stopped) return { tone: 'bad', lines: [env.t('cmd.stopUnclear', { output: result.value.output.slice(0, 200) || '—' })] };
+  return { tone: 'ok', lines: [env.t('cmd.stopDone', { at: stop.at ?? '—' })] };
+}
+
+/** /approvals lists the requests waiting for the owner, as desktop_status reports them to the PC. Deciding is done on the Computer control screen. */
+async function approvals(env: CommandEnv): Promise<CommandResult> {
+  if (env.state.link !== 'online') return { tone: 'bad', lines: [env.t('cmd.notConnected')] };
+  const reply = await env.request({ method: 'desktop.status' });
+  if (!reply.ok) return fail(env, reply.error);
+  const pending = reply.value.pendingApprovals;
+  if (pending === null) return { tone: 'bad', lines: [env.t('cmd.approvalsUnavailable')] };
+  if (pending.length === 0) return { tone: 'ok', lines: [env.t('cmd.approvalsNone')] };
+  const lines = pending.slice(0, 8).map((item) => env.t('cmd.approvalsLine', { action: item.action, detail: item.detail, origin: item.origin, id: item.id.slice(0, 8) }));
+  return { tone: 'ok', lines: [...lines, env.t('cmd.approvalsHint')] };
 }
