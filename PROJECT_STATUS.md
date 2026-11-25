@@ -142,3 +142,58 @@ Owner, in this order: (1) try a real task from ChatGPT with "NAS Agent Pro MCP" 
 - **Open for the final release:** the final red-team review (PENDING); the Claude side of the connector, two-way (PARTIAL); Figma typing and the ChatGPT-side emergency stop and approved launch (NOT VERIFIED); the Skills Manager with a real config (NOT VERIFIED); the emergency stop with the daemon down (NOT VERIFIED); a native Arabic reading (NOT VERIFIED); voice input (NOT VERIFIED).
 - **Not done:** nothing pushed; `develop` untouched; the UI branch is not merged into the daemon's feature branch.
 - **Next:** run the red-team review on the final UI, complete the Claude-side check, decide whether the remaining NOT VERIFIED items block the final release, then merge into `develop` and push only on the owner's instruction.
+
+## RC1 main window visibility (2026-11-25) — NOT RESOLVED
+
+- Change (UI, `ui-integration` worktree, `electron/main.ts`): the main window is revealed by the first of `ready-to-show`, `did-finish-load` or `did-fail-load`, not by `ready-to-show` alone. Build PASS; `dist-electron/electron/main.js` copied to RC1.
+- One launch check via `start-ui.cmd`: only the companion window had a top-level window. The main window did not appear. So the change did not fix the symptom, and the root cause is not confirmed.
+- Also observed: port 4405 was not listening when checked, and `ui-settings.json` (shared userData `nas-agent-ui`) has `"tray": true`.
+- Next: inspect the renderer load (file:// module script loading, CSP) and the window state with one more check the owner approves. Not pushed.
+
+### Correction (2026-11-25, second check): RC1 main window IS visible
+
+- Read-only window enumeration of the RC1 launch: the main window is visible, 1280x800, on screen, titled "الإعداد · NAS Agent Pro" (setup page, because the RC1 daemon on 4405 is not running). The earlier "not visible" reading came from `Get-Process … MainWindowHandle`, which lists only one window per process, so the companion masked it. The earlier "NOT RESOLVED" entry above is withdrawn.
+- The reveal change (commit 3d48960, local only) is kept as a robustness fix; its effect on the original symptom is not separately proven.
+- Still open: the RC1 daemon on 4405 is not running (start `start-daemon.cmd` to leave the setup page). Not pushed.
+
+## RC1 startup (2026-11-25, third request)
+
+- `release\NAS-Agent-Pro-RC1\start-ui.cmd` now starts the RC1 daemon (port 4405) in a minimized window if it is not listening, then opens the window. The shortcut's target is unchanged.
+- The RC1 daemon is listening on 4405 (direct run, PID 72144). The owner daemon on 4395 (PID 36240) was not touched.
+- The main window is visible but shows the first-run Setup wizard. The wizard opens because `ui-settings.json` (shared userData `nas-agent-ui`, also used by the owner's build) has no `setup.completedAt`. It is not yet confirmed that the operational screen appears: finishing the wizard is the owner's step.
+- Duplicate instances: the single-instance lock and the second-instance handler focus the existing window. Not tested live (no extra launches).
+- Not pushed.
+
+## RC1 packaging and runtime fixes (2026-11-25, fourth request)
+
+- Daemon CLI path: the UI (`electron/daemon-cli.ts`, `daemonCliOf`) now uses `daemon\dist\src\cli.js` in the packaged layout and `dist\src\cli.js` in the checkout. It is used by the owner control spec (halt, resume, desktop stop/resume/approve/deny), the setup probe, and the control command. Before, every one of them pointed at `RC1\dist\src\cli.js`, which does not exist.
+- `desktop_status` was missing because the RC1 config had no `computerUse` section. RC1 `data\config.json` now has `computerUse: { enabled: true, allowedApps: ["notepad.exe"], apps: {"notepad.exe": "observe"} }`. Previous config saved as `data\config.before-desktop.json`. The owner config is untouched.
+- Readiness: when the daemon answers but reports `not found` for the desktop status, the Computer control screen shows a readiness notice (`computer.notReady`, en and ar) instead of the raw error. The emergency stop card stays.
+- Verified: the RC1 local MCP endpoint lists `desktop_status` and the other desktop tools; `desktop-stop` and `desktop-resume` through the CLI work (stop recorded and then cleared). The owner daemon on 4395 (PID 36240) was not touched.
+- Not verified: the Computer control screen rendering (not captured); the Setup wizard state. Not pushed.
+
+## RC1 bridge and feature readiness (2026-11-25, fifth request)
+
+- Bridge screens showed `Tool bridge_status not found` because the RC1 config had no `bridge` section, and the daemon registers bridge tools only when `bridge.enabled` is true. RC1 `data\config.json` now has `bridge: { enabled: true, claudeCode: true }` (web channel off, no platforms). Previous config saved as `data\config.before-bridge.json`.
+- Readiness is now one shared component (`src/components/ErrorNotice.tsx`): a daemon `not found` error shows a readiness note (`common.notSetUp`, en and ar) on the Bridge and Computer screens, not a raw error. The Computer-only key was removed.
+- Verified: bridge tools (13) listed on the RC1 MCP endpoint; the owner daemon on 4395 untouched.
+- Not verified: rendering of the Bridge screen; web channel (off by design). Not pushed.
+
+## RC1 runtime configuration (2026-11-25, sixth request)
+
+- Config mirrors the owner's authorized local features, with RC1 paths and ports: `computerUse` (notepad/figma/photoshop, screen capture and manage on, the owner's desktop tiers), `gitExecutable` (`C:\Program Files\Git\cmd\git.exe`), `commands` (the owner's three npm commands), `bridge` (`enabled`, `claudeCode`, read-only; no web platforms), and the `playwright` MCP server (browser tools with the owner's ten allowed tools and environment allowlist). RC1 uses guard proxy 4406; the owner uses 4396. Previous config saved as `data\config.before-complete.json`.
+- Deliberately not copied: the relay section (`remote`, which would let ChatGPT reach RC1 through the owner's relay identity), the owner's `dc` MCP server, and engines (opencode is frozen).
+- Missing registrations were checked against the UI: `bridge_task`, `browser_task`, `computer_task` and `git_task` are job kinds, not tool names. The tools behind them (`submit_*`) are now registered, including `submit_git_task`, which had been missing because `gitExecutable` was not set.
+- Daemon CLI path: `daemonCliOf` covers the owner control spec, the setup probe and the control command.
+- Verified on the RC1 endpoint (4405): 94 tools, the browser tools, `submit_git_task`, the hub's playwright server reachable with 10 permitted tools; `desktop-status` answers. The owner daemon (4395, PID 36240) untouched.
+- Open: the intermittent startup. Not reproduced in a controlled race test; that test (force-closing the running app and relaunching at once) was denied by the environment and not retried. A launch with no app running starts and shows the Bridge screen.
+- Not pushed.
+
+## RC1 final state (2026-11-25) — testing and development stopped
+
+- Intermittent startup issue: NOT REPRODUCED. One controlled close-and-relaunch of the RC1 app (stop main process, relaunch at once) stayed up on the Overview screen. Earlier failures were not reproduced after the configuration was completed; cause not identified.
+- RC1 is installed in `release\NAS-Agent-Pro-RC1\` with its own config (`data\config.json`; earlier versions kept as `config.before-*.json`), daemon on 4405, guard proxy on 4406. The application was left running.
+- Owner daemon on 4395 untouched.
+- Verified in earlier steps: 94 tools on the RC1 endpoint, desktop status answers, emergency stop and resume through the CLI, playwright hub server with 10 permitted tools.
+- Not verified: rendering of each screen after the final changes; the relay (ChatGPT) path is intentionally not configured for RC1.
+- No further changes or tests. Nothing pushed.

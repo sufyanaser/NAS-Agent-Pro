@@ -57,6 +57,7 @@ try {
   const env = { OAUTH_KV: kv };
   const ctx = { waitUntil() {}, passThroughOnException() {} };
   const provider = new OAuthProvider({
+    clientIdMetadataDocumentEnabled: false,
     apiRoute: '/mcp',
     apiHandler: { async fetch(request, _env, apiCtx) { return Response.json({ user: apiCtx.props?.userId }); } },
     defaultHandler: { async fetch(request, e) {
