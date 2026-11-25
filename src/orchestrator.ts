@@ -499,9 +499,14 @@ export class TaskOrchestrator {
     }
     const windowHandle = resolve(expectation.window, context);
     if (typeof windowHandle !== 'number') throw new Error('The window of a text expectation must be a window handle');
-    const step = { action: 'read_text', window: windowHandle, ...(expectation.name ? { name: expectation.name } : {}),
+    const target = { ...(expectation.name ? { name: expectation.name } : {}),
       ...(expectation.automationId ? { automationId: expectation.automationId } : {}), ...(expectation.controlType ? { controlType: expectation.controlType } : {}) };
-    const { value: read } = this.ok(await this.options.caller.call('computer_act', { step }), 'computer_act read_text');
+    // Text is read through the persistent desktop host (desktop_element read, about 0.1 s) when this connection has it; the per-call driver behind
+    // computer_act starts PowerShell for every read (about 4 s, sometimes far longer) and stays only as the fallback. Both need the observe tier.
+    const viaHost = (await this.options.caller.tools()).includes('desktop_element');
+    const { value: read } = viaHost
+      ? this.ok(await this.options.caller.call('desktop_element', { window: windowHandle, op: 'read', ...target }), 'desktop_element read')
+      : this.ok(await this.options.caller.call('computer_act', { step: { action: 'read_text', window: windowHandle, ...target } }), 'computer_act read_text');
     const text = typeof read.text === 'string' ? read.text : '';
     return { type: 'text', ...this.compare(text, expectation, `text of window ${windowHandle}`), observed: short(text) };
   }
