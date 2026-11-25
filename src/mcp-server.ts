@@ -68,6 +68,7 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
       codingModels: (options.config?.models ?? []).map((entry) => entry.name),
       hubServers: origin === 'local' ? options.hub?.names() ?? [] : [],
       interactive: { sessions: Boolean(options.workbench?.sessions), memory: Boolean(options.workbench?.memory), git: Boolean(options.workbench?.git),
+        skills: Boolean(options.workbench?.skills), orchestrator: Boolean(options.workbench?.orchestrator),
         commands: options.workbench?.sessions?.availableCommands() ?? [], features: featureNames(options.workbench) },
       halted: ledger.halted(), tasks: ledger.counts(origin === 'remote' ? 'remote' : undefined),
       notes: [origin === 'local' ? 'Only programs named in the commands list can run; arguments are passed without a shell.' : 'There is no shell. Sessions run only the commands the owner enabled for this connection (see interactive.commands), inside the remote workspace.', 'File tasks never overwrite an existing destination.',
@@ -225,29 +226,39 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
   registerTool('get_status', {
     description: 'Get the stored status of one task.',
     inputSchema: z.object({ id: z.uuid() }),
-  }, async ({ id }) => response(publicJob(visible(id))));
+  }, async ({ id }) => {
+    try { return response(publicJob(visible(id))); } catch (error) { return failure(error); }
+  });
 
   registerTool('get_result', {
     description: 'Get the verification result or failure for a completed task. Browser and agent results carry untrusted text.',
     inputSchema: z.object({ id: z.uuid() }),
   }, async ({ id }) => {
-    const job = visible(id);
-    if (!job) return response(null);
-    const untrusted = ['browser_task', 'agent_task', 'code_task', 'computer_task', 'git_task', 'bridge_task'].includes(job.kind);
-    return response({ id, kind: job.kind, status: job.status, error: job.error,
-      ...(untrusted ? { contentTrust: 'untrusted', notice: UNTRUSTED_NOTICE } : {}),
-      result: job.result ? JSON.parse(job.result) as unknown : null });
+    try {
+      const job = visible(id);
+      if (!job) return response(null);
+      const untrusted = ['browser_task', 'agent_task', 'code_task', 'computer_task', 'git_task', 'bridge_task'].includes(job.kind);
+      return response({ id, kind: job.kind, status: job.status, error: job.error,
+        ...(untrusted ? { contentTrust: 'untrusted', notice: UNTRUSTED_NOTICE } : {}),
+        result: job.result ? JSON.parse(job.result) as unknown : null });
+    } catch (error) { return failure(error); }
   });
 
   registerTool('list_tasks', {
     description: 'List the 100 most recent tasks visible to this connection.',
     inputSchema: z.object({}),
-  }, async () => response(ledger.list(origin === 'remote' ? 'remote' : undefined).map((job) => publicJob(job))));
+  }, async () => {
+    try { return response(ledger.list(origin === 'remote' ? 'remote' : undefined).map((job) => publicJob(job))); }
+    catch (error) { return failure(error); }
+  });
 
   registerTool('cancel_task', {
     description: 'Cancel a queued or running task.',
     inputSchema: z.object({ id: z.uuid() }),
-  }, async ({ id }) => response({ cancelled: visible(id) ? ledger.cancel(id) : false }));
+  }, async ({ id }) => {
+    try { return response({ cancelled: visible(id) ? ledger.cancel(id) : false }); }
+    catch (error) { return failure(error); }
+  });
 
   return server;
 }
@@ -257,6 +268,35 @@ export async function runNasMcpServer(config: Config): Promise<void> {
   const policy = new ExecutionPolicy(config);
   const hub = new McpHub(config.mcpServers, { policy });
   const benches = createWorkbenches(config, policy, config.remote ? remotePolicy(config) : undefined, undefined, hub);
-  process.once('exit', () => ledger.close());
-  await serveStdio(() => createNasMcpServer(ledger, policy, { config, hub, workbench: benches.local }));
+  let closed = false;
+  let stdio: { close(): Promise<void> } | undefined;
+  let finishWait: (() => void) | undefined;
+  const shutdown = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    finishWait?.();
+    await stdio?.close().catch(() => undefined);
+    await hub.close().catch(() => undefined);
+    await benches.close().catch(() => undefined);
+    try { ledger.close(); } catch { /* already closed */ }
+  };
+  const onSignal = (): void => { void shutdown(); };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const) process.once(signal, onSignal);
+  process.once('exit', () => { try { ledger.close(); } catch { /* already closed */ } });
+  try {
+    stdio = await serveStdio(() => createNasMcpServer(ledger, policy, { config, hub, workbench: benches.local }));
+    await new Promise<void>((resolve) => {
+      finishWait = resolve;
+      if (process.stdin.readableEnded || process.stdin.destroyed) { resolve(); return; }
+      process.stdin.once('end', resolve);
+      process.stdin.once('close', resolve);
+    });
+  } finally {
+    if (finishWait) {
+      process.stdin.removeListener('end', finishWait);
+      process.stdin.removeListener('close', finishWait);
+    }
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const) process.removeListener(signal, onSignal);
+    await shutdown();
+  }
 }

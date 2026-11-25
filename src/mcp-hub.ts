@@ -41,34 +41,50 @@ export class McpHub {
     if (!pending) {
       pending = (async () => {
         const client = new Client({ name: 'nas-agent-hub', version: '0.3.0' });
+        let transport: StdioClientTransport | StreamableHTTPClientTransport;
         if (config.transport === 'stdio') {
           const env: Record<string, string> = {};
           for (const key of config.envAllowlist) if (process.env[key] !== undefined) env[key] = process.env[key]!;
-          await client.connect(new StdioClientTransport({ command: config.command, args: config.args, env }));
+          transport = new StdioClientTransport({ command: config.command, args: config.args, env });
         } else {
-          await client.connect(new StreamableHTTPClientTransport(new URL(config.url)));
+          transport = new StreamableHTTPClientTransport(new URL(config.url));
         }
+        try {
+          await client.connect(transport);
+        } catch (error) {
+          await client.close().catch(() => undefined);
+          await transport.close().catch(() => undefined);
+          throw error;
+        }
+        client.onclose = () => {
+          if (this.clients.get(name) === pending) this.clients.delete(name);
+        };
         this.errors.delete(name);
         return client;
       })();
       this.clients.set(name, pending);
-      pending.catch((error: unknown) => { this.errors.set(name, error instanceof Error ? error.message : String(error)); this.clients.delete(name); });
+      pending.catch((error: unknown) => {
+        this.errors.set(name, error instanceof Error ? error.message : String(error));
+        if (this.clients.get(name) === pending) this.clients.delete(name);
+      });
     }
     return pending;
   }
 
-  private async drop(name: string): Promise<void> {
+  private async drop(name: string, expected?: Promise<Client>): Promise<void> {
     const pending = this.clients.get(name);
+    if (!pending || (expected && pending !== expected)) return;
     this.clients.delete(name);
-    if (pending) await pending.then((client) => client.close()).catch(() => undefined);
+    await pending.then((client) => client.close()).catch(() => undefined);
   }
 
   /** One reconnect on failure: a downstream server that was restarted is picked up without restarting the hub. */
   private async use<T>(name: string, action: (client: Client) => Promise<T>): Promise<T> {
-    try { return await action(await this.open(name)); }
+    const first = this.open(name);
+    try { return await action(await first); }
     catch (error) {
       if (error instanceof Error && /not permitted|not advertised|Unknown MCP server/.test(error.message)) throw error;
-      await this.drop(name);
+      await this.drop(name, first);
       return action(await this.open(name));
     }
   }

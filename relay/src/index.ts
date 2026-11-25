@@ -137,12 +137,28 @@ const DefaultHandler = {
     if (url.pathname === '/authorize' && request.method === 'GET') {
       let authRequest: AuthRequest;
       try { authRequest = await oauth.parseAuthRequest(request); }
-      catch { return page('طلب غير صالح', '<h1>طلب التفويض غير صالح</h1><p>أعد المحاولة من التطبيق الذي تريد ربطه.</p>'); }
+      catch (error) {
+        const description = error instanceof Error && 'description' in error ? String(error.description) : '';
+        const known: Record<string, string> = {
+          'client_id is required': 'missing_client_id',
+          'Invalid client_id': 'invalid_client_id',
+          'Invalid redirect URI': 'invalid_redirect_uri',
+          'Authorization request was sent to an unconfigured endpoint': 'unexpected_endpoint',
+        };
+        console.warn('oauth_authorize_rejected', {
+          reason: known[description] ?? 'other_validation_error',
+          clientIdFormat: url.searchParams.get('client_id')?.startsWith('https://') ? 'https_metadata' : 'opaque_or_missing',
+        });
+        return page('طلب غير صالح', '<h1>طلب التفويض غير صالح</h1><p>أعد المحاولة من التطبيق الذي تريد ربطه.</p>');
+      }
       const client = await oauth.lookupClient(authRequest.clientId);
-      let redirectHost = '';
-      try { redirectHost = new URL(authRequest.redirectUri).hostname.toLowerCase(); } catch { redirectHost = ''; }
+      let redirectUrl: URL | undefined;
+      try { redirectUrl = new URL(authRequest.redirectUri); } catch { redirectUrl = undefined; }
+      const redirectHost = redirectUrl?.hostname.toLowerCase() ?? '';
+      const isLoopback = redirectHost === 'localhost' || redirectHost === '127.0.0.1' || redirectHost === '[::1]';
+      const schemeOk = Boolean(redirectUrl && (redirectUrl.protocol === 'https:' || (isLoopback && redirectUrl.protocol === 'http:')));
       const allowedHosts = env.ALLOWED_REDIRECT_HOSTS.split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean);
-      if (!client || !redirectHost || !allowedHosts.includes(redirectHost)) {
+      if (!client || !redirectUrl || !redirectHost || !schemeOk || !allowedHosts.includes(redirectHost)) {
         return page('عميل غير مسموح', `<h1>هذا العميل غير مسموح</h1><p>عنوان الإرجاع <span class="ltr">${escapeHtml(redirectHost || '?')}</span> خارج القائمة المعتمدة.</p>`);
       }
       const id = [...crypto.getRandomValues(new Uint8Array(24))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -168,7 +184,7 @@ if(d.status==='approved'){s.textContent='تمت الموافقة. جارٍ ال�
 else if(d.status==='expired'){s.textContent='انتهت المهلة. أعد المحاولة من التطبيق.';}
 else setTimeout(tick,2000);}).catch(function(){setTimeout(tick,4000)});}
 setTimeout(tick,2000);})();
-</script>`, new URL(authRequest.redirectUri).origin);
+</script>`, redirectUrl.origin);
       reply.headers.append('set-cookie', `__Host-nas_auth=${id}; Path=/; Max-Age=${PENDING_TTL_SECONDS}; HttpOnly; Secure; SameSite=Lax`);
       return reply;
     }
@@ -209,8 +225,17 @@ const ApiHandler = {
     if (request.method !== 'POST') return json({ error: 'Only POST is supported on this endpoint' }, 405, { allow: 'POST' });
     const body = await request.text();
     if (body.length > MAX_BODY_BYTES) return json({ error: 'request too large' }, 413);
-    return tunnel(env).fetch('https://tunnel/rpc', { method: 'POST', body,
-      headers: { 'x-mcp-protocol-version': request.headers.get('mcp-protocol-version') ?? '', 'x-grant-issued': String(ctx.props.issuedAt ?? 0) } });
+    const headers: Record<string, string> = {
+      'x-mcp-protocol-version': request.headers.get('mcp-protocol-version') ?? '',
+      'x-grant-issued': String(ctx.props.issuedAt ?? 0),
+    };
+    const contentType = request.headers.get('content-type');
+    if (contentType !== null) headers['x-mcp-content-type'] = contentType;
+    const mcpMethod = request.headers.get('mcp-method');
+    if (mcpMethod !== null) headers['x-mcp-method'] = mcpMethod;
+    const mcpName = request.headers.get('mcp-name');
+    if (mcpName !== null) headers['x-mcp-name'] = mcpName;
+    return tunnel(env).fetch('https://tunnel/rpc', { method: 'POST', body, headers });
   },
 };
 
@@ -218,12 +243,29 @@ interface RpcResult { type: 'rpc_result'; id: string; status: number; contentTyp
 
 /** Holds the daemon's single outbound WebSocket and pairs each forwarded request with its answer. */
 export class DeviceTunnel extends DurableObject<Env> {
-  private readonly waiting = new Map<string, (result: RpcResult) => void>();
+  private readonly waiting = new Map<string, { socket: WebSocket; resolve: (result: RpcResult | null) => void }>();
   private readonly oauthStore: OAuthStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.oauthStore = new OAuthStore(ctx.storage.sql);
+  }
+
+  private activeSocket(): WebSocket | undefined {
+    const sockets = this.ctx.getWebSockets();
+    for (let i = sockets.length - 1; i >= 0; i -= 1) {
+      if (sockets[i]!.readyState === WebSocket.OPEN) return sockets[i];
+    }
+    return undefined;
+  }
+
+  private failSocket(socket: WebSocket, status: number, message: string): void {
+    const body = JSON.stringify({ error: message });
+    for (const [id, entry] of this.waiting) {
+      if (entry.socket !== socket) continue;
+      this.waiting.delete(id);
+      entry.resolve({ type: 'rpc_result', id, status, contentType: 'application/json', body });
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -234,11 +276,14 @@ export class DeviceTunnel extends DurableObject<Env> {
     }
     if (url.pathname === '/device') {
       const pair = new WebSocketPair();
-      for (const old of this.ctx.getWebSockets()) old.close(4000, 'replaced by a newer connection');
+      for (const old of this.ctx.getWebSockets()) {
+        this.failSocket(old, 503, 'The NAS Agent PC connection was replaced.');
+        try { old.close(4000, 'replaced by a newer connection'); } catch { /* already closing */ }
+      }
       this.ctx.acceptWebSocket(pair[1]);
       return new Response(null, { status: 101, webSocket: pair[0], headers: { 'sec-websocket-protocol': SUBPROTOCOL } });
     }
-    if (url.pathname === '/connected') return json({ connected: this.ctx.getWebSockets().length > 0 });
+    if (url.pathname === '/connected') return json({ connected: Boolean(this.activeSocket()) });
     if (url.pathname === '/pending' && request.method === 'POST') {
       const body = await request.json<{ op: string; id?: string; code?: string; record?: Pending }>();
       const load = async (id: string | undefined): Promise<{ record: Pending; expires: number } | undefined> => {
@@ -277,17 +322,35 @@ export class DeviceTunnel extends DurableObject<Env> {
       const issued = Number(request.headers.get('x-grant-issued') ?? 0);
       const revokedBefore = (await this.ctx.storage.get<number>('revokedBefore')) ?? 0;
       if (!issued || issued <= revokedBefore) return json({ error: 'invalid_token', error_description: 'This authorization was revoked' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
-      const socket = this.ctx.getWebSockets()[0];
+      const socket = this.activeSocket();
       if (!socket) return json({ error: 'The NAS Agent PC is offline or its daemon is not running.' }, 503, { 'retry-after': '30' });
       const id = crypto.randomUUID();
       const body = await request.text();
+      const payload: Record<string, unknown> = {
+        type: 'rpc', id, body,
+        protocolVersion: request.headers.get('x-mcp-protocol-version') || undefined,
+      };
+      if (request.headers.has('x-mcp-content-type')) payload.contentType = request.headers.get('x-mcp-content-type')!;
+      if (request.headers.has('x-mcp-method')) payload.mcpMethod = request.headers.get('x-mcp-method')!;
+      if (request.headers.has('x-mcp-name')) payload.mcpName = request.headers.get('x-mcp-name')!;
       const result = await new Promise<RpcResult | null>((resolve) => {
         const timer = setTimeout(() => { this.waiting.delete(id); resolve(null); }, 25_000);
-        this.waiting.set(id, (value) => { clearTimeout(timer); this.waiting.delete(id); resolve(value); });
-        socket.send(JSON.stringify({ type: 'rpc', id, body, protocolVersion: request.headers.get('x-mcp-protocol-version') || undefined }));
+        this.waiting.set(id, {
+          socket,
+          resolve: (value) => { clearTimeout(timer); this.waiting.delete(id); resolve(value); },
+        });
+        try {
+          socket.send(JSON.stringify(payload));
+        } catch {
+          clearTimeout(timer);
+          this.waiting.delete(id);
+          resolve({ type: 'rpc_result', id, status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'The NAS Agent PC is offline or disconnected.' }) });
+        }
       });
       if (!result) return json({ error: 'The NAS Agent PC did not answer in time.' }, 504);
-      return new Response(result.body, { status: result.status, headers: { 'content-type': result.contentType, 'cache-control': 'no-store' } });
+      const replyHeaders: Record<string, string> = { 'content-type': result.contentType, 'cache-control': 'no-store' };
+      if (result.status === 503) replyHeaders['retry-after'] = '5';
+      return new Response(result.body, { status: result.status, headers: replyHeaders });
     }
     return json({ error: 'not found' }, 404);
   }
@@ -298,10 +361,18 @@ export class DeviceTunnel extends DurableObject<Env> {
     let message: RpcResult;
     try { message = JSON.parse(raw) as RpcResult; } catch { return; }
     if (message.type !== 'rpc_result' || typeof message.id !== 'string' || typeof message.body !== 'string') return;
-    this.waiting.get(message.id)?.({ ...message, status: Number(message.status) || 502, contentType: String(message.contentType || 'application/json') });
+    this.waiting.get(message.id)?.resolve({ ...message, status: Number(message.status) || 502, contentType: String(message.contentType || 'application/json') });
   }
 
-  webSocketClose(socket: WebSocket): void { try { socket.close(1000, 'closed'); } catch { /* already closed */ } }
+  webSocketClose(socket: WebSocket): void {
+    this.failSocket(socket, 503, 'The NAS Agent PC disconnected.');
+    try { socket.close(1000, 'closed'); } catch { /* already closed */ }
+  }
+
+  webSocketError(socket: WebSocket): void {
+    this.failSocket(socket, 503, 'The NAS Agent PC connection failed.');
+    try { socket.close(1011, 'socket error'); } catch { /* already closed */ }
+  }
 }
 
 const provider = new OAuthProvider({
