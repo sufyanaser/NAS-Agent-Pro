@@ -103,10 +103,21 @@ export class BrowserFacade {
     }, ({ depth }) => wrap(() => this.call(origin, 'browser_snapshot', depth ? { depth } : {}, 'snapshot')));
     server.registerTool('browser_screenshot', {
       description: this.vision
-        ? 'Screenshot of the current page. The picture is fitted to what this connection can carry (compressed, and reduced only when needed); the text block next to it gives a captureId and a tile grid, so call vision_view for any part at full detail. fullPage captures the whole page; target (an element ref from browser_snapshot) captures one element. Use browser_snapshot for text.'
+        ? 'Screenshot of the current page. The picture is fitted to what this connection can carry (compressed, and reduced only when needed); the text block next to it gives a captureId and a tile grid, so call vision_view for any part at full detail. fullPage captures the whole page (a page too long to capture in time returns its visible part, and says so); target (an element ref from browser_snapshot) captures one element. Use browser_snapshot for text.'
         : 'Screenshot of the current page as an image (JPEG). A connection limits the image size: a page image that is too large is replaced by a note, so for detail pass target (an element ref from browser_snapshot) to capture a region, which is small enough to be returned. Use browser_snapshot for text.',
       inputSchema: z.object({ fullPage: z.boolean().optional(), target: z.string().max(300).optional(), element: z.string().max(200).optional() }), annotations: READ,
-    }, ({ fullPage, target, element }) => wrap(() => this.call(origin, 'browser_take_screenshot', { type: this.vision ? 'png' : 'jpeg', scale: 'css', ...(fullPage ? { fullPage } : {}), ...(target ? { target, element: element ?? 'element' } : {}) }, 'screenshot')));
+    }, ({ fullPage, target, element }) => wrap(async () => {
+      // JPEG from the browser: a PNG of the visible page took 3.3 s against 45 ms (measured 2026-11-25), close to Playwright's 5 s action limit.
+      const shot = (full: boolean) => this.call(origin, 'browser_take_screenshot', { type: 'jpeg', scale: 'css', ...(full ? { fullPage: true } : {}),
+        ...(target ? { target, element: element ?? 'element' } : {}) }, full ? 'screenshot (full page)' : 'screenshot');
+      const out = await shot(fullPage === true);
+      if (!fullPage || out.content.some((block) => block.type === 'image')) return out;
+      // A very long page cannot be captured whole within the browser's 5 s limit: the visible part is returned instead, and the answer says so.
+      const visible = await shot(false);
+      const note = { type: 'text' as const, text: JSON.stringify({ fullPage: 'not captured', reason: 'The page is too long to capture whole within the browser time limit.',
+        shown: 'the visible part of the page', next: 'Scroll with browser_press_key PageDown (or End) and take further screenshots, or use browser_snapshot for the text.' }) };
+      return { content: [note, ...visible.content], isError: visible.isError };
+    }));
     server.registerTool('browser_click', {
       description: 'Click an element by its ref from the latest browser_snapshot, copied exactly as printed (e13 or f3e13), or by a unique selector.',
       inputSchema: z.object({ target: z.string().min(1).max(300), element: z.string().max(200).optional(), doubleClick: z.boolean().optional() }), annotations: ACT,
