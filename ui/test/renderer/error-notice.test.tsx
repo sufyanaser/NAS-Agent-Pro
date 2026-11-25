@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type DaemonState, type NasBridge } from '../../shared/contracts';
 import { ErrorNotice, isNotSetUp } from '../../src/components/ErrorNotice';
@@ -52,6 +52,6 @@ describe('ErrorNotice', () => {
     renderNotice('Element not found', 'ar');
     const arAlert = await screen.findByRole('alert');
     expect(arAlert).toHaveTextContent(/Element not found/);
-    expect(document.documentElement.dir).toBe('rtl');
+    await waitFor(() => expect(document.documentElement.dir).toBe('rtl'));
   });
 });
