@@ -223,6 +223,7 @@ public static class NasMgr {
 function Get-AllowedWindow($handle, $allowed) {
   $h = [IntPtr][int64]$handle
   if (-not [NasWin]::IsWindow($h)) { throw 'The window does not exist' }
+  if (-not [NasWin]::IsWindowVisible($h)) { throw 'The window is not visible' }
   $procId = 0; [void][NasWin]::GetWindowThreadProcessId($h, [ref]$procId)
   $name = ((Get-Process -Id $procId -ErrorAction Stop).ProcessName + '.exe').ToLower()
   if (@($allowed | ForEach-Object { $_.ToLower() }) -notcontains $name) { throw 'The window belongs to an application that is not permitted' }
@@ -446,6 +447,7 @@ function Invoke-Request($action, $a, $rid) {
     'launch' {
       $app = ([string]$a.app).ToLower()
       if (@($a.allowedApps | ForEach-Object { ([string]$_).ToLower() }) -notcontains $app) { throw 'The application is not permitted' }
+      Assert-NotStopped $a.stopFile
       $path = Resolve-AppPath $app $a.launchPaths
       if (-not $path) { throw "No launch path is known for $app (configure computerUse.launchPaths)" }
       $before = @{}; foreach ($w in Get-AppWindows @($app)) { $before[[int64]$w.handle] = $true }
@@ -454,6 +456,7 @@ function Invoke-Request($action, $a, $rid) {
       $new = $null
       while (-not $new -and [DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 150
+        Assert-NotStopped $a.stopFile
         $new = @(Get-AppWindows @($app) | Where-Object { -not $before.ContainsKey([int64]$_.handle) }) | Select-Object -First 1
       }
       return @{ app = $app; path = $path; pid = $proc.Id; window = $new }
@@ -461,7 +464,7 @@ function Invoke-Request($action, $a, $rid) {
     'window' {
       $w = Get-AllowedWindow $a.window $a.allowedApps
       switch ([string]$a.op) {
-        'focus' { [void][NasMgr]::Focus($w.handle) }
+        'focus' { if (-not [NasMgr]::Focus($w.handle)) { throw 'The window could not be brought to the foreground' } }
         'minimize' { [void][NasMgr]::ShowWindow($w.handle, 6) }
         'maximize' { [void][NasMgr]::ShowWindow($w.handle, 3) }
         'restore' { [void][NasMgr]::ShowWindow($w.handle, 9) }
@@ -480,11 +483,12 @@ function Invoke-Request($action, $a, $rid) {
     'close_app' {
       $app = ([string]$a.app).ToLower()
       if (@($a.allowedApps | ForEach-Object { ([string]$_).ToLower() }) -notcontains $app) { throw 'The application is not permitted' }
+      Assert-NotStopped $a.stopFile
       $targets = @(Get-AppWindows @($app) | Where-Object { -not $a.window -or [int64]$_.handle -eq [int64]$a.window })
       if ($a.window -and $targets.Count -eq 0) { throw 'The window does not exist or does not belong to this application' }
       foreach ($t in $targets) { [NasMgr]::RequestClose([IntPtr][int64]$t.handle) }
       $deadline = [DateTime]::UtcNow.AddSeconds(5)
-      do { Start-Sleep -Milliseconds 200; $left = @(Get-AppWindows @($app) | Where-Object { $h = [int64]$_.handle; @($targets | Where-Object { [int64]$_.handle -eq $h }).Count -gt 0 }) } while ($left.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
+      do { Start-Sleep -Milliseconds 200; Assert-NotStopped $a.stopFile; $left = @(Get-AppWindows @($app) | Where-Object { $h = [int64]$_.handle; @($targets | Where-Object { [int64]$_.handle -eq $h }).Count -gt 0 }) } while ($left.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
       return @{ app = $app; asked = $targets.Count; stillOpen = @($left) }
     }
     'uia_find' {

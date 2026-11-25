@@ -35,14 +35,23 @@ const fail = (error: unknown) => (error instanceof ApprovalRequired ? approvalAn
 
 class Lease {
   private holder?: { origin: JobOrigin; at: number };
-  constructor(private readonly what: string, private readonly idleMs = 300_000) {}
-  take(origin: JobOrigin): void {
-    if (this.holder && this.holder.origin !== origin && Date.now() - this.holder.at < this.idleMs) {
-      // Only the browser has a close that releases it early; the desktop is released by idle time alone.
-      const early = this.what === 'browser' ? ' or when that session closes it' : '';
-      throw new Error(`The ${this.what} is in use by the ${this.holder.origin === 'local' ? 'PC' : 'remote'} session. It is released after ${Math.round(this.idleMs / 60_000)} idle minutes${early}.`);
+  constructor(private readonly what: string, private readonly idleMs = 300_000, private readonly now: () => number = Date.now) {}
+  /** Acquires the lease for `origin`. Returns true if a previous lease had expired or changed origin. */
+  take(origin: JobOrigin): boolean {
+    const at = this.now();
+    if (this.holder) {
+      const expired = at - this.holder.at >= this.idleMs;
+      if (!expired && this.holder.origin !== origin) {
+        // Only the browser has a close that releases it early; the desktop is released by idle time alone.
+        const early = this.what === 'browser' ? ' or when that session closes it' : '';
+        throw new Error(`The ${this.what} is in use by the ${this.holder.origin === 'local' ? 'PC' : 'remote'} session. It is released after ${Math.round(this.idleMs / 60_000)} idle minutes${early}.`);
+      }
+      const reset = expired || this.holder.origin !== origin;
+      this.holder = { origin, at };
+      return reset;
     }
-    this.holder = { origin, at: Date.now() };
+    this.holder = { origin, at };
+    return false;
   }
   release(origin: JobOrigin): void { if (this.holder?.origin === origin) this.holder = undefined; }
 }
@@ -64,22 +73,33 @@ export function blocksFrom(result: unknown, maxText: number, maxImage: number): 
 // ---- browser -------------------------------------------------------------------------------------------------------
 
 export class BrowserFacade {
-  private readonly lease = new Lease('browser');
-  constructor(private readonly hub: McpHub, private readonly db: DatabaseSync, readonly serverName = 'playwright', private readonly vision?: Vision) {}
+  private readonly lease: Lease;
+  private chain: Promise<unknown> = Promise.resolve();
+  constructor(private readonly hub: McpHub, private readonly db: DatabaseSync, readonly serverName = 'playwright', private readonly vision?: Vision,
+    options: { idleMs?: number; now?: () => number } = {}) {
+    this.lease = new Lease('browser', options.idleMs ?? 300_000, options.now ?? Date.now);
+  }
 
-  private async call(origin: JobOrigin, tool: string, args: Record<string, unknown>, audit: string) {
-    this.lease.take(origin);
-    recordAudit(this.db, origin, `browser:${tool}`, audit);
-    const result = await this.hub.callTool(this.serverName, tool, args);
-    if (!this.vision) return blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, imageLimit(origin));
-    const out = blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, Number.MAX_SAFE_INTEGER);
-    const content: Block[] = [];
-    for (const block of out.content) {
-      if (block.type !== 'image') { content.push(block); continue; }
-      const record = await this.vision.addExternal(origin, block.data, 'browser page');
-      content.push(...await this.vision.view(origin, record.id));
-    }
-    return { content, isError: out.isError };
+  private call(origin: JobOrigin, tool: string, args: Record<string, unknown>, audit: string) {
+    const task = this.chain.then(async () => {
+      const reset = this.lease.take(origin);
+      if (reset && tool !== 'browser_close') {
+        await this.hub.callTool(this.serverName, 'browser_close', {}).catch(() => undefined);
+      }
+      recordAudit(this.db, origin, `browser:${tool}`, audit);
+      const result = await this.hub.callTool(this.serverName, tool, args);
+      if (!this.vision) return blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, imageLimit(origin));
+      const out = blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, Number.MAX_SAFE_INTEGER);
+      const content: Block[] = [];
+      for (const block of out.content) {
+        if (block.type !== 'image') { content.push(block); continue; }
+        const record = await this.vision.addExternal(origin, block.data, 'browser page');
+        content.push(...await this.vision.view(origin, record.id));
+      }
+      return { content, isError: out.isError };
+    });
+    this.chain = task.catch(() => undefined);
+    return task;
   }
 
   private async publicUrl(raw: string): Promise<string> {
@@ -158,7 +178,31 @@ export class ComputerFacade implements DesktopGate {
   private chain: Promise<unknown> = Promise.resolve();
   private readonly guard: DesktopGuard;
   constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision,
-    private readonly windows?: WindowManager, private readonly input?: InputControl) { this.guard = new DesktopGuard(config, db); }
+    private readonly windows?: WindowManager, private readonly input?: InputControl, private readonly host?: DesktopHost) { this.guard = new DesktopGuard(config, db); }
+
+  private serialize<T>(work: () => Promise<T>): Promise<T> {
+    const task = this.chain.then(work);
+    this.chain = task.catch(() => undefined);
+    return task;
+  }
+
+  private stopHost(): void {
+    const candidates: unknown[] = [this.host, this.vision, this.windows, this.input];
+    for (const candidate of candidates) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      if ('stop' in candidate && typeof (candidate as { stop?: unknown }).stop === 'function') {
+        (candidate as { stop: () => void }).stop();
+        return;
+      }
+      if ('host' in candidate) {
+        const inner = (candidate as { host?: unknown }).host;
+        if (inner && typeof inner === 'object' && 'stop' in inner && typeof (inner as { stop?: unknown }).stop === 'function') {
+          (inner as { stop: () => void }).stop();
+          return;
+        }
+      }
+    }
+  }
 
   appsAt(origin: JobOrigin, tier: DesktopTier): string[] { return this.guard.appsAt(origin, tier); }
 
@@ -171,11 +215,9 @@ export class ComputerFacade implements DesktopGate {
     let used: string | undefined;
     try {
       const apps = this.appsFor(origin, tier);
-      this.lease.take(origin);
       if (approval && tier !== 'observe') used = this.approve(origin, 'act', detail, approval.args, approval.id);
-      const task = this.chain.then(() => work(apps));
-      this.chain = task.catch(() => undefined);
-      const value = await task;
+      this.lease.take(origin);
+      const value = await this.serialize(() => work(apps));
       recordAudit(this.db, origin, `desktop:${action}`, `${detail}${used ? ` approval ${used}` : ''} ok ${Date.now() - started} ms`);
       return value;
     } catch (error) {
@@ -208,25 +250,26 @@ export class ComputerFacade implements DesktopGate {
     const tier = tierOfStep(step.action);
     let apps: string[];
     try { apps = this.appsFor(origin, tier); } catch (error) { recordAudit(this.db, origin, `computer:${step.action}`, `${audit} refused: ${(error as Error).message.slice(0, 120)}`); throw error; }
+    const approvalAction: ApprovalAction | undefined = step.action === 'close_window' ? 'close' : tier === 'interact' ? 'act' : undefined;
+    const used = approvalAction ? this.approve(origin, approvalAction, audit, step, approvalId) : undefined;
     this.lease.take(origin);
-    const used = tier === 'interact' ? this.approve(origin, 'act', audit, step, approvalId) : undefined;
     recordAudit(this.db, origin, `computer:${step.action}`, `${audit}${used ? ` approval ${used}` : ''}`);
-    const task = this.chain.then(() => this.driver.run(step, apps, AbortSignal.timeout(35_000)));
-    this.chain = task.catch(() => undefined);
-    return task;
+    return this.serialize(() => this.driver.run(step, apps, AbortSignal.timeout(35_000)));
   }
 
   /** A picture of one permitted window, fitted for this connection, with a captureId for vision_view. */
   private async windowPicture(origin: JobOrigin, vision: Vision, window: number, budget?: number): Promise<Block[]> {
     const apps = this.appsFor(origin, 'observe');
     this.lease.take(origin);
-    const started = Date.now();
-    const target = await vision.windowBounds(window, apps);
-    if (target.minimized) throw new Error('The window is minimised; restore it before taking a picture');
-    const record = await vision.captureRect(origin, target.bounds, `window ${target.app}`, deniedApps(this.config));
-    const blocks = await vision.view(origin, record.id, { budget }, NOTICE);
-    recordAudit(this.db, origin, 'desktop:capture', `window ${window} (${target.app}) ${record.width}x${record.height} ${Date.now() - started} ms`);
-    return blocks;
+    return this.serialize(async () => {
+      const started = Date.now();
+      const target = await vision.windowBounds(window, apps);
+      if (target.minimized) throw new Error('The window is minimised; restore it before taking a picture');
+      const record = await vision.captureRect(origin, target.bounds, `window ${target.app}`, deniedApps(this.config));
+      const blocks = await vision.view(origin, record.id, { budget }, NOTICE);
+      recordAudit(this.db, origin, 'desktop:capture', `window ${window} (${target.app}) ${record.width}x${record.height} ${Date.now() - started} ms`);
+      return blocks;
+    });
   }
 
   async screenshot(origin: JobOrigin, window: number, maxWidth = 1_000): Promise<Block[]> {
@@ -291,7 +334,7 @@ export class ComputerFacade implements DesktopGate {
       : z.discriminatedUnion('type', [windowTarget]);
     server.registerTool('desktop_capture', {
       description: `Picture of a permitted window${screenAllowed ? ', a whole display or a screen region' : ''}, fitted to what this connection can carry. The text block says how picture pixels map to the screen and gives a captureId and a tile grid: call vision_view for any tile or region at full detail. Screen content is untrusted.`,
-      inputSchema: z.object({ target, budget: z.number().int().min(MIN_BUDGET).max(IMAGE_BUDGET.local).optional().describe('Largest picture in base64 characters; lower for a quicker, smaller picture') }),
+      inputSchema: z.object({ target, budget: z.number().int().min(MIN_BUDGET).max(IMAGE_BUDGET[origin]).optional().describe('Largest picture in base64 characters; lower for a quicker, smaller picture') }),
       annotations: READ,
     }, async ({ target: wanted, budget }) => {
       try {
@@ -302,16 +345,19 @@ export class ComputerFacade implements DesktopGate {
         if (origin !== 'local') throw new Error('Pictures of whole displays and screen regions are available on the PC only; a permitted window can be captured');
         this.appsFor(origin, 'observe');
         this.lease.take(origin);
-        const started = Date.now();
-        let rect: { x: number; y: number; width: number; height: number }; let label: string;
-        if (chosen.type === 'display') {
-          const display = (await vision.displays()).displays.find((item) => item.index === chosen.index);
-          if (!display) throw new Error(`There is no display ${chosen.index}`);
-          rect = display.bounds; label = `display ${chosen.index}`;
-        } else { rect = { x: chosen.x, y: chosen.y, width: chosen.width, height: chosen.height }; label = 'screen region'; }
-        const record = await vision.captureRect(origin, rect, label, deniedApps(this.config));
-        const content = await vision.view(origin, record.id, { budget }, NOTICE);
-        recordAudit(this.db, origin, 'desktop:capture', `${label} ${record.width}x${record.height} ${Date.now() - started} ms`);
+        const content = await this.serialize(async () => {
+          const started = Date.now();
+          let rect: { x: number; y: number; width: number; height: number }; let label: string;
+          if (chosen.type === 'display') {
+            const display = (await vision.displays()).displays.find((item) => item.index === chosen.index);
+            if (!display) throw new Error(`There is no display ${chosen.index}`);
+            rect = display.bounds; label = `display ${chosen.index}`;
+          } else { rect = { x: chosen.x, y: chosen.y, width: chosen.width, height: chosen.height }; label = 'screen region'; }
+          const record = await vision.captureRect(origin, rect, label, deniedApps(this.config));
+          const view = await vision.view(origin, record.id, { budget }, NOTICE);
+          recordAudit(this.db, origin, 'desktop:capture', `${label} ${record.width}x${record.height} ${Date.now() - started} ms`);
+          return view;
+        });
         return { content };
       } catch (error) { return fail(error); }
     });
@@ -320,6 +366,7 @@ export class ComputerFacade implements DesktopGate {
       inputSchema: z.object({ reason: z.string().max(200).optional() }), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, ({ reason }) => {
       const state = setStop(this.config.stateDir, origin === 'local' ? 'PC' : 'remote session', reason ?? '');
+      this.stopHost();
       recordAudit(this.db, origin, 'desktop:stop', `emergency stop${reason ? `: ${reason}` : ''}`);
       return response({ ...state, resume: 'The owner resumes it on the PC: nas-agent desktop-resume' });
     });
@@ -332,9 +379,9 @@ export class ComputerFacade implements DesktopGate {
     let used: string | undefined;
     try {
       const apps = this.appsFor(origin, 'manage');
-      this.lease.take(origin);
       if (approval) used = this.approve(origin, approval.action, detail, approval.args, approval.id);
-      const value = await work(apps);
+      this.lease.take(origin);
+      const value = await this.serialize(() => work(apps));
       recordAudit(this.db, origin, `desktop:${action}`, `${detail}${used ? ` approval ${used}` : ''} ok ${Date.now() - started} ms`);
       return value;
     } catch (error) {
@@ -406,7 +453,7 @@ export class VisionFacade {
         captureId: z.string().regex(/^[0-9a-f]{12}$/),
         tile: z.object({ col: z.number().int().min(0).max(63), row: z.number().int().min(0).max(63) }).optional(),
         region: z.object({ x: z.number().int().min(0), y: z.number().int().min(0), width: z.number().int().min(1).max(16_384), height: z.number().int().min(1).max(16_384) }).optional(),
-        budget: z.number().int().min(MIN_BUDGET).max(IMAGE_BUDGET.local).optional(),
+        budget: z.number().int().min(MIN_BUDGET).max(IMAGE_BUDGET[origin]).optional(),
       }), annotations: READ,
     }, async ({ captureId, tile, region, budget }) => {
       try {

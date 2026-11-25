@@ -108,7 +108,73 @@ function refsIn(value: unknown, found: string[] = []): string[] {
   return found;
 }
 
+/** Rejects patterns with catastrophic-backtracking structure (nested quantifiers, quantified alternations, backreferences). */
+export function assertSafeRegex(source: string): void {
+  const stack: { hasQuantifier: boolean; hasAlternation: boolean }[] = [];
+  let lastClosed: { hasQuantifier: boolean; hasAlternation: boolean } | null = null;
+  let inClass = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === '\\') {
+      const next = source[i + 1];
+      if (!inClass && next && (/[1-9]/.test(next) || next === 'k')) throw new Error(`Unsafe regular expression (backreference not allowed): ${source.slice(0, 80)}`);
+      i += 1;
+      lastClosed = null;
+      continue;
+    }
+    if (inClass) { if (ch === ']') inClass = false; continue; }
+    if (ch === '[') { inClass = true; lastClosed = null; continue; }
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      lastClosed = null;
+      continue;
+    }
+    if (ch === ')') {
+      const closed = stack.pop() ?? null;
+      if (closed && stack.length > 0 && closed.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true;
+      lastClosed = closed;
+      continue;
+    }
+    if (ch === '|') {
+      if (stack.length > 0) stack[stack.length - 1]!.hasAlternation = true;
+      lastClosed = null;
+      continue;
+    }
+    let repeating = false;
+    let quantifier = false;
+    if (ch === '+' || ch === '*') {
+      quantifier = true;
+      repeating = true;
+      if (source[i + 1] === '?') i += 1;
+    } else if (ch === '?') {
+      quantifier = true;
+      if (source[i + 1] === '?') i += 1;
+    } else if (ch === '{') {
+      const rest = source.slice(i);
+      const match = /^\{(\d+)(?:,(\d*))?\}\??/.exec(rest);
+      if (match) {
+        quantifier = true;
+        const min = Number(match[1]);
+        const max = match[2] === undefined ? min : match[2] === '' ? Number.POSITIVE_INFINITY : Number(match[2]);
+        if (min > 100 || (Number.isFinite(max) && max > 100)) throw new Error(`Unsafe regular expression (quantifier bound too large): ${source.slice(0, 80)}`);
+        repeating = max > 1;
+        i += match[0].length - 1;
+      }
+    }
+    if (quantifier) {
+      if (repeating && lastClosed && (lastClosed.hasQuantifier || lastClosed.hasAlternation)) {
+        throw new Error(`Unsafe regular expression (nested quantifier or quantified alternation): ${source.slice(0, 80)}`);
+      }
+      if (stack.length > 0) stack[stack.length - 1]!.hasQuantifier = true;
+      lastClosed = null;
+    } else {
+      lastClosed = null;
+    }
+  }
+}
+
 function compile(source: string): RegExp {
+  assertSafeRegex(source);
   try { return new RegExp(source); } catch { throw new Error(`Invalid regular expression: ${source.slice(0, 80)}`); }
 }
 
@@ -458,13 +524,15 @@ export class TaskOrchestrator {
   private async check(id: string, step: PlanStep, value: Record<string, unknown>, context: Context): Promise<{ outcomes: ExpectationOutcome[]; window?: Record<string, unknown> }> {
     const outcomes: ExpectationOutcome[] = [];
     let window: Record<string, unknown> | undefined;
+    const needTools = (step.expect ?? []).some((expectation) => expectation.type === 'window' || expectation.type === 'text');
+    const availableTools = needTools ? await this.options.caller.tools() : [];
     for (const [index, expectation] of (step.expect ?? []).entries()) {
       const deadline = Date.now() + ('withinMs' in expectation ? expectation.withinMs ?? 0 : 0);
       let checks = 0;
       let outcome: Omit<ExpectationOutcome, 'index' | 'checks'> & { window?: Record<string, unknown> };
       for (;;) {
         checks += 1;
-        try { outcome = await this.evaluate(expectation, value, context); } catch (error) {
+        try { outcome = await this.evaluate(expectation, value, context, availableTools); } catch (error) {
           outcome = { type: expectation.type, passed: false, detail: error instanceof Error ? error.message : String(error) };
         }
         if (outcome.passed || Date.now() >= deadline || this.closed || readStop(this.options.stateDir).stopped || Number(this.task(id).cancel_requested) === 1) break;
@@ -477,14 +545,13 @@ export class TaskOrchestrator {
     return { outcomes, window };
   }
 
-  private async evaluate(expectation: Expectation, value: Record<string, unknown>, context: Context): Promise<Omit<ExpectationOutcome, 'index' | 'checks'> & { window?: Record<string, unknown> }> {
+  private async evaluate(expectation: Expectation, value: Record<string, unknown>, context: Context, availableTools: string[]): Promise<Omit<ExpectationOutcome, 'index' | 'checks'> & { window?: Record<string, unknown> }> {
     if (expectation.type === 'result') {
       const found = valueAt(value, expectation.path);
       return { type: 'result', ...this.compare(found, expectation, `result ${expectation.path || '(whole)'}`), observed: short(found) };
     }
     if (expectation.type === 'window') {
-      const tools = await this.options.caller.tools();
-      const tool = tools.includes('desktop_apps') ? 'desktop_apps' : 'computer_windows';
+      const tool = availableTools.includes('desktop_apps') ? 'desktop_apps' : 'computer_windows';
       const { value: listed } = this.ok(await this.options.caller.call(tool, {}), tool);
       const windows = (Array.isArray(listed.windows) ? listed.windows : []) as Record<string, unknown>[];
       const titleRe = expectation.titleMatches ? compile(expectation.titleMatches) : undefined;
@@ -503,7 +570,7 @@ export class TaskOrchestrator {
       ...(expectation.automationId ? { automationId: expectation.automationId } : {}), ...(expectation.controlType ? { controlType: expectation.controlType } : {}) };
     // Text is read through the persistent desktop host (desktop_element read, about 0.1 s) when this connection has it; the per-call driver behind
     // computer_act starts PowerShell for every read (about 4 s, sometimes far longer) and stays only as the fallback. Both need the observe tier.
-    const viaHost = (await this.options.caller.tools()).includes('desktop_element');
+    const viaHost = availableTools.includes('desktop_element');
     const { value: read } = viaHost
       ? this.ok(await this.options.caller.call('desktop_element', { window: windowHandle, op: 'read', ...target }), 'desktop_element read')
       : this.ok(await this.options.caller.call('computer_act', { step: { action: 'read_text', window: windowHandle, ...target } }), 'computer_act read_text');
@@ -539,7 +606,8 @@ export class TaskOrchestrator {
       return { kind: 'capture', reason, error: (error as Error).message, at };
     }
     const stepArgs = args.step as Record<string, unknown> | undefined;
-    window ??= [args.window, stepArgs?.window, valueAt(value, 'window.handle'), matched?.handle].find((item) => typeof item === 'number');
+    const targetArgs = args.target as Record<string, unknown> | undefined;
+    window ??= [args.window, stepArgs?.window, targetArgs?.window, valueAt(value, 'window.handle'), matched?.handle].find((item) => typeof item === 'number');
     if (typeof window !== 'number') return reason === 'failure' ? undefined : { kind: 'capture', reason, error: 'No window to picture for this step; name one in evidence.window', at };
     const tools = await this.options.caller.tools();
     const tool = tools.includes('desktop_capture') ? 'desktop_capture' : tools.includes('computer_screenshot') ? 'computer_screenshot' : undefined;
