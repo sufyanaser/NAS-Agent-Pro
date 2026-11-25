@@ -1,7 +1,11 @@
 # Long-running Windows desktop host for NAS Agent Pro. It is started once by the daemon and answers one JSON request per line on stdin
 # with one JSON line on stdout: { id, ok, result } or { id, ok: false, error }. Nothing else is ever written to stdout.
-# It runs at the signed-in user's normal privilege. It reads the screen and windows and manages the windows of permitted applications (focus, size,
-# position, launch, polite close); it never sends keyboard or mouse input (that stays in computer-use.ps1).
+# It runs at the signed-in user's normal privilege. It reads the screen and windows, manages the windows of permitted applications (focus, size,
+# position, launch, polite close), searches and operates their controls through UI Automation, and sends keyboard and mouse input to them
+# (actions uia_find, uia_act, input). Input goes only to a window of a permitted application that is in the foreground after focusing it, at
+# points inside that window that no other application's window covers, through SendInput: text as Unicode (any language, any keyboard layout),
+# shortcuts as fixed virtual-key codes from an allowlist (never the Windows key, never Ctrl+Alt). The input and UI Automation helpers
+# (desktop-input.cs, desktop-uia.cs) are compiled on the first such request, so screen pictures do not pay for them.
 param()
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -239,6 +243,124 @@ function Resolve-AppPath($app, $launchPaths) {
   return $null
 }
 
+# ---- input and UI Automation ---------------------------------------------------------------------------------------------------------
+$script:InputReady = $false
+function Initialize-Input {
+  if ($script:InputReady) { return }
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+  Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'desktop-input.cs')))
+  $refs = @([System.Windows.Automation.AutomationElement].Assembly.Location, [System.Windows.Automation.ControlType].Assembly.Location, [System.Windows.Rect].Assembly.Location)
+  Add-Type -ReferencedAssemblies $refs -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'desktop-uia.cs')))
+  $script:InputReady = $true
+}
+
+# The emergency stop is a file in the state directory; it is checked again between the parts of a long action.
+function Assert-NotStopped($stopFile) { if ($stopFile -and (Test-Path -LiteralPath ([string]$stopFile))) { throw 'Desktop control was stopped by the emergency stop; input was not sent' } }
+
+# Keys that may be pressed, by name; letters, digits and F1-F12 are handled below. Modifiers are Ctrl, Shift and Alt only (never the Windows key).
+$script:NamedKeys = @{ enter = 0x0D; tab = 0x09; escape = 0x1B; backspace = 0x08; delete = 0x2E; insert = 0x2D; home = 0x24; end = 0x23
+  pageup = 0x21; pagedown = 0x22; up = 0x26; down = 0x28; left = 0x25; right = 0x27; space = 0x20 }
+$script:ModifierKeys = @{ ctrl = 0x11; shift = 0x10; alt = 0x12 }
+function Get-KeySpec($mods, $key) {
+  $m = @(@($mods) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() } | Select-Object -Unique)
+  foreach ($x in $m) { if (-not $script:ModifierKeys.ContainsKey($x)) { throw "The modifier $x is not permitted (ctrl, shift and alt only)" } }
+  $k = ([string]$key).ToLower()
+  if ($k -match '^[a-z0-9]$') { $vk = [int][char]$k.ToUpper() }
+  elseif ($k -match '^f([1-9]|1[0-2])$') { $vk = 0x6F + [int]$Matches[1] }
+  elseif ($script:NamedKeys.ContainsKey($k)) { $vk = $script:NamedKeys[$k] }
+  else { throw "The key $key is not in the permitted set" }
+  if ($m -contains 'ctrl' -and $m -contains 'alt') { throw 'Ctrl+Alt combinations are not permitted' }
+  if ($m -contains 'alt' -and @('f4', 'tab', 'escape', 'space') -contains $k) { throw "Alt+$k acts on windows, not inside one, and is not permitted" }
+  if ($m -contains 'ctrl' -and $k -eq 'escape') { throw 'Ctrl+Escape is not permitted' }
+  $codes = @(); foreach ($name in 'ctrl', 'shift', 'alt') { if ($m -contains $name) { $codes += $script:ModifierKeys[$name] } }
+  @{ mods = [uint16[]]$codes; vk = [uint16]$vk }
+}
+
+# A screen point for input: an element id from uia_find, or x, y in window coordinates (screen coordinates when coords is 'screen').
+# It must be inside the window, and the window at that point must belong to the same process (not covered by another application).
+function Resolve-Point($w, $bounds, $element, $x, $y, $coords) {
+  if ($element) { $p = [NasUia]::ClickPoint([int64]$w.handle, [int]$w.pid, [string]$element); $px = $p[0]; $py = $p[1] }
+  elseif ($null -ne $x -and $null -ne $y) { $px = [int]$x; $py = [int]$y; if ([string]$coords -ne 'screen') { $px += $bounds.X; $py += $bounds.Y } }
+  else { throw 'A point is needed: x and y, or an element id' }
+  if (-not $bounds.Contains($px, $py)) { throw 'The point is outside the permitted window; no input was sent' }
+  $owner = [NasSend]::Pid([NasSend]::RootAt($px, $py))
+  if ($owner -ne [uint32]$w.pid) { throw 'A window of another application covers that point; no input was sent' }
+  , @($px, $py)
+}
+
+function Assert-Foreground($w) {
+  $fg = [NasSend]::GetForegroundWindow()
+  if ($fg -ne $w.handle -and [NasSend]::Pid($fg) -ne [uint32]$w.pid) { throw 'The permitted window is no longer in the foreground; input was stopped' }
+}
+
+function Invoke-Input($a) {
+  $w = Get-AllowedWindow $a.window $a.allowedApps
+  Assert-NotStopped $a.stopFile
+  if (-not [NasSend]::Focus($w.handle)) { throw 'The permitted window could not be brought to the foreground; no input was sent' }
+  Start-Sleep -Milliseconds 40
+  $b = [NasWin]::VisibleBounds($w.handle)
+  $op = [string]$a.op
+  $out = @{ op = $op; window = [int64]$w.handle; app = $w.app }
+  switch ($op) {
+    { @('click', 'double_click', 'right_click') -contains $_ } {
+      $p = Resolve-Point $w $b $a.element $a.x $a.y $a.coords
+      Assert-Foreground $w
+      $button = 'left'; $count = 1
+      if ($op -eq 'right_click') { $button = 'right' }
+      if ($op -eq 'double_click') { $count = 2 }
+      [NasSend]::Click($p[0], $p[1], $button, $count)
+      $out.point = @($p[0], $p[1])
+    }
+    'drag' {
+      $p1 = Resolve-Point $w $b $a.element $a.x $a.y $a.coords
+      $p2 = Resolve-Point $w $b $a.toElement $a.toX $a.toY $a.coords
+      Assert-Foreground $w
+      [NasSend]::Drag($p1[0], $p1[1], $p2[0], $p2[1], 12)
+      $out.from = @($p1[0], $p1[1]); $out.to = @($p2[0], $p2[1])
+    }
+    'scroll' {
+      $amount = [int]$a.amount
+      if ($amount -eq 0 -or [math]::Abs($amount) -gt 50) { throw 'scroll needs an amount from -50 to 50, not 0' }
+      if ($a.element -or ($null -ne $a.x -and $null -ne $a.y)) { $p = Resolve-Point $w $b $a.element $a.x $a.y $a.coords }
+      else { $p = Resolve-Point $w $b $null ([int]($b.Width / 2)) ([int]($b.Height / 2)) 'window' }
+      Assert-Foreground $w
+      [NasSend]::Wheel($p[0], $p[1], $amount, [bool]$a.horizontal)
+      $out.point = @($p[0], $p[1]); $out.amount = $amount
+    }
+    'type' {
+      $text = [string]$a.text
+      if ($text.Length -eq 0) { throw 'type needs text' }
+      # Sent in parts; between parts the stop and the foreground are checked again. A part never splits a surrogate pair or CR LF.
+      $i = 0
+      while ($i -lt $text.Length) {
+        Assert-NotStopped $a.stopFile
+        Assert-Foreground $w
+        $n = [math]::Min(64, $text.Length - $i)
+        $last = $text[$i + $n - 1]
+        if ($i + $n -lt $text.Length -and ([char]::IsHighSurrogate($last) -or ($last -eq [char]13 -and $text[$i + $n] -eq [char]10))) { $n++ }
+        [NasSend]::Text($text.Substring($i, $n))
+        $i += $n
+        if ($i -lt $text.Length) { Start-Sleep -Milliseconds 15 }
+      }
+      $out.typed = $text.Length
+      # The application handles its input queue on its own time; a moment here lets a read-back right after see the text.
+      Start-Sleep -Milliseconds ([math]::Min(1000, 60 + 2 * $text.Length))
+    }
+    'key' {
+      $spec = Get-KeySpec $a.mods $a.key
+      $repeat = [math]::Min([math]::Max([int]$a.repeat, 1), 20)
+      Assert-Foreground $w
+      [NasSend]::Keys($spec.mods, $spec.vk, $repeat)
+      $out.repeat = $repeat
+    }
+    default { throw "Unknown input operation $op" }
+  }
+  Start-Sleep -Milliseconds 60
+  $out.foreground = ([NasSend]::GetForegroundWindow() -eq $w.handle)
+  $out.layout = [NasSend]::LayoutOf($w.handle)
+  $out
+}
+
 # Requests are { rid, action, args }: the envelope never shares a name with an argument.
 function Invoke-Request($action, $a, $rid) {
   switch ($action) {
@@ -343,6 +465,26 @@ function Invoke-Request($action, $a, $rid) {
       do { Start-Sleep -Milliseconds 200; $left = @(Get-AppWindows @($app) | Where-Object { $h = [int64]$_.handle; @($targets | Where-Object { [int64]$_.handle -eq $h }).Count -gt 0 }) } while ($left.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
       return @{ app = $app; asked = $targets.Count; stillOpen = @($left) }
     }
+    'uia_find' {
+      Initialize-Input
+      $w = Get-AllowedWindow $a.window $a.allowedApps
+      $r = [NasUia]::Find([int64]$w.handle, [string]$a.name, [string]$a.automationId, [string]$a.controlType, [string]$a.text, [int]$a.max, 3000)
+      $b = [NasWin]::VisibleBounds($w.handle)
+      $r['window'] = @($b.X, $b.Y, $b.Width, $b.Height)
+      return $r
+    }
+    'uia_act' {
+      Initialize-Input
+      $w = Get-AllowedWindow $a.window $a.allowedApps
+      Assert-NotStopped $a.stopFile
+      $id = [string]$a.element
+      if (-not $id) { $id = [NasUia]::FirstId([int64]$w.handle, [string]$a.name, [string]$a.automationId, [string]$a.controlType, '') }
+      $r = [NasUia]::Act([int64]$w.handle, [int]$w.pid, $id, [string]$a.op, [string]$a.value, 5000)
+      $b = [NasWin]::VisibleBounds($w.handle)
+      $r['window'] = @($b.X, $b.Y, $b.Width, $b.Height)
+      return $r
+    }
+    'input' { Initialize-Input; return Invoke-Input $a }
     'drop' { [NasVision]::Drop([string]$a.id); return @{ dropped = $true } }
     default { throw "Unknown action $action" }
   }
