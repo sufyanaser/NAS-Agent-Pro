@@ -122,7 +122,8 @@ describe('layout rules in the stylesheet', () => {
   const css = readFileSync(join(__dirname, '..', '..', 'src', 'design', 'components.css'), 'utf8');
   it('list and detail stack by the page\'s own width (a container query), not by the window\'s', () => {
     expect(css).toMatch(/\.page \{[^}]*container: page \/ inline-size;/);
-    expect(css).toMatch(/@container page \(max-width: 760px\) \{ \.split \{ grid-template-columns: minmax\(0, 1fr\); \} \}/);
+    expect(css).toMatch(/@container page \(max-width: 760px\) \{\s*\.split \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    expect(css).toMatch(/\.split > \.detail-pane \{ min-height: calc\(100vh - 120px\); \}/);
     expect(css).not.toMatch(/@media \(max-width: 1180px\) \{ \.split/);
   });
   it('the scroll area is the positioned ancestor, so visually hidden captions never lengthen the window', () => {

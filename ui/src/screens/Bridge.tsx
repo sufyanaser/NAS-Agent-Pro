@@ -133,7 +133,7 @@ function Conversations(): ReactNode {
           </div>
         ) : null}
       </section>
-      <section className="card" aria-labelledby="conversation-title">
+      <section className="card detail-pane" aria-labelledby="conversation-title">
         <h2 id="conversation-title" ref={detailHeading} tabIndex={-1}>{t('bridge.detail')}</h2>
         {selected ? <ConversationDetail key={selected} id={selected} /> : <p className="muted">{t('bridge.pick')}</p>}
       </section>

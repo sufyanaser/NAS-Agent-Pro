@@ -137,7 +137,7 @@ export function Tasks(): ReactNode {
           ) : null}
         </section>
 
-        <section className="card" aria-labelledby="task-detail-title">
+        <section className="card detail-pane" aria-labelledby="task-detail-title">
           <h2 id="task-detail-title" ref={detailHeading} tabIndex={-1}>{t('tasks.detail')}</h2>
           {selected ? <TaskDetail key={selected} id={selected} refreshKey={taskKey} /> : <p className="muted">{t('tasks.pick')}</p>}
         </section>

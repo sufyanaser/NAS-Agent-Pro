@@ -459,7 +459,7 @@ function DesktopTasks(): ReactNode {
             </div>
           ) : null}
         </section>
-        <section className="card" aria-labelledby="dtask-title">
+        <section className="card detail-pane" aria-labelledby="dtask-title">
           <h2 id="dtask-title" ref={detailHeading} tabIndex={-1}>{t('computer.taskDetail')}</h2>
           {!selected ? <p className="muted">{t('computer.taskPick')}</p> : report.error ? <Failure error={report.error} /> : !report.data ? <Loading /> : <TaskReport report={report.data} />}
         </section>
@@ -546,7 +546,7 @@ function Routes(): ReactNode {
                 </div>
               )}
             </section>
-            <section className="card" aria-labelledby="route-detail-title">
+            <section className="card detail-pane" aria-labelledby="route-detail-title">
               <h2 id="route-detail-title" ref={detailHeading} tabIndex={-1}>{t('computer.routeDetail')}</h2>
               {current ? <RouteDetail app={current} /> : <p className="muted">{t('computer.routePick')}</p>}
             </section>

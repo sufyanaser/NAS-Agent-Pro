@@ -169,7 +169,11 @@ p.empty.empty-compact { display: block; }
 .split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: var(--space-4); align-items: start; }
 /* The list and its detail sit side by side while the page is wide enough (its own width, not the window's: at 1040 px with the icon
    rail the page is still about 920 px wide); below 760 px they stack, and selecting an item moves to the detail (useDetailFocus). */
-@container page (max-width: 760px) { .split { grid-template-columns: minmax(0, 1fr); } }
+@container page (max-width: 760px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+  /* Stacked, the detail below a long list is tall enough to be scrolled to its heading at once, before its content has loaded. */
+  .split > .detail-pane { min-height: calc(100vh - 120px); }
+}
 .stack { display: flex; flex-direction: column; gap: var(--space-3); }
 .stack-top { margin-block-start: var(--space-3); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

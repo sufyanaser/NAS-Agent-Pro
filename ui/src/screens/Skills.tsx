@@ -451,7 +451,7 @@ export function Skills(): ReactNode {
           )}
         </section>
 
-        <section className="card" aria-labelledby="skills-detail-title">
+        <section className="card detail-pane" aria-labelledby="skills-detail-title">
           <h2 id="skills-detail-title" ref={detailHeading} tabIndex={-1}>{t('skills.detail')}</h2>
           {selected && skills.some((skill) => skill.id === selected)
             ? <SkillPane key={selected} id={selected} candidates={overview.projectCandidates} onChanged={list.reload} onDirty={onDirty} />
