@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import type { CommandSpec, Config, DesktopTier, EngineSpec, JobKind, McpServerConfig, ModelConfig, RemoteConfig } from './types.js';
 import { BUILT_IN_DENIED, TIERS } from './desktop-guard.js';
+import { parseSkillsConfig } from './skills-config.js';
 
 /** A map of process names to desktop tiers (observe, interact, manage). */
 function parseTiers(raw: unknown, key: string): Record<string, DesktopTier> | undefined {
@@ -268,7 +269,8 @@ export function loadConfig(path: string): Config {
   if (guardProxyPort !== undefined && (!Number.isInteger(guardProxyPort) || (guardProxyPort as number) < 1024 || (guardProxyPort as number) > 65535)) {
     throw new Error('guardProxyPort must be an integer from 1024 to 65535');
   }
-  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, agentExecutables, commands, model: models[0], models, engines,
+  const skills = parseSkillsConfig(value.skills, { stateDir, configPath, protectedPaths: protectedPathsRaw as string[] });
+  return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, ...(skills ? { skills } : {}), agentExecutables, commands, model: models[0], models, engines,
     guardProxyPort: guardProxyPort as number | undefined, engineOrder: engineOrder as string[], computerUse,
     protectedPaths: (protectedPathsRaw as string[]).map((path) => resolve(path)),
     gitExecutable: value.gitExecutable === undefined ? undefined : resolve(value.gitExecutable as string), bridge,

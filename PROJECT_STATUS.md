@@ -46,6 +46,7 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
   - Photoshop is VERIFIED on an isolated document.
   - Figma is partly verified: stopped by the guard while another session used the owner's file.
   - The ChatGPT acceptance run and the develop merge wait for browser access.
+- **Skills Manager, daemon side (2026-11-25, agent branch `skills-daemon`, not merged):** seven `skills_*` tools on PC connections only, over a strict `skills` config section (absent = off; the tools say how to enable it). Tests 113/113. Live daemon NOT VERIFIED; the owner config has no `skills` section yet. Desktop UI screen on branch `ui-skills`.
 - **Owner decisions pending (earlier list, partly done):**
   - Enable `remote.interactive.computer`, with tiers and approvals, for desktop control from ChatGPT.
   - Enable `computerUse.manage` and `screenCapture` locally.

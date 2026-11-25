@@ -15,6 +15,7 @@ import { hostDriver } from './host-driver.js';
 import type { ComputerDriver } from './computer-use.js';
 import { readStop } from './desktop-guard.js';
 import { Integrations } from './integrations.js';
+import { SkillsService } from './skills.js';
 import { TaskOrchestrator } from './orchestrator.js';
 import { desktopCaller } from './mcp-orchestrator.js';
 
@@ -38,6 +39,8 @@ export interface Workbench {
   vision?: VisionFacade;
   /** Integration registry and MCP hub health (PC only: they name installed programs and the hosted servers). */
   integrations?: Integrations;
+  /** Skills Manager (PC only: skills are instructions local agents follow with the owner's permissions; see src/skills.ts). */
+  skills?: SkillsService;
   /** Task Orchestrator (multi-step desktop plans with evidence); present exactly when computer is, and runs through this connection's own desktop tools. */
   orchestrator?: TaskOrchestrator;
 }
@@ -85,6 +88,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     memory: new MemoryService(db, 'local'),
     bridge: bridgeOn ? new BridgeService({ db, config, policy: local, origin: 'local' }) : undefined,
     integrations: new Integrations({ config, db, hub }),
+    skills: new SkillsService({ config, db, policy: local, hub }),
   };
   let remoteBench: Workbench | undefined;
   if (config.remote && remote) {

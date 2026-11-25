@@ -10,7 +10,7 @@ import { parseComputerSteps } from './computer-use.js';
 import { remotePolicy } from './policy.js';
 import { GitOpSchema } from './git.js';
 import { createWorkbenches, featureNames, type Workbench } from './workbench.js';
-import { failure, registerWorkbenchTools, response } from './mcp-workbench.js';
+import { failure, registerWorkbenchTools, response, trackToolNames } from './mcp-workbench.js';
 
 export interface NasMcpOptions {
   /** Interactive tools (sessions, files, commands, Git, memory...) for this connection. Absent means none are offered. */
@@ -36,6 +36,7 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
     return job && (origin === 'local' || job.origin === 'remote') ? job : null;
   };
   const server = new McpServer({ name: 'nas-agent', version: '0.3.0' });
+  trackToolNames(server);
   // ChatGPT decides which calls need a confirmation, or are blocked on a read-only plan, from these hints, so every tool states
   // whether it only reads, whether it can destroy anything, and whether it reaches outside this machine.
   const readOnly = { readOnlyHint: true, openWorldHint: false };
