@@ -105,7 +105,8 @@ export class Daemon {
       // No command survives a restart: runs still marked as running belong to the previous process.
       for (const bench of [this.benches.local, this.benches.remote]) bench?.sessions?.recoverRuns();
       this.benches.monitor?.start(); // read-only following of watched conversations
-      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events, this.benches.local);
+      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events, this.benches.local,
+        { onerror: (error) => this.options.log?.(`mcp-http error: ${error.message}`) });
       // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
       if (this.config.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.config.guardProxyPort);
       if (this.remote && this.options.relay !== false) this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log,

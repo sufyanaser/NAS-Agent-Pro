@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { JobOrigin } from './types.js';
+import { looksLikeSecret } from './memory.js';
 import { now } from './store.js';
 import { claudeStoreRoot, readAppended, readTail, transcriptPath, type Cursor, type TranscriptEvent } from './claude-transcripts.js';
 
@@ -29,6 +30,9 @@ export interface MonitorEvent { seq: number; conversationId: string; type: Event
 
 export interface Progress { state: MonitorState; detail: string | null; pendingTool: string | null; pendingSince: string | null }
 
+export const REDACTED_SECRET = '[withheld: the text looks like it contains a credential or token]';
+export const redactSecretText = (text: string): string => (looksLikeSecret(text) ? REDACTED_SECRET : text);
+
 /** How one transcript event changes what is known about the conversation. Pure, so every transition can be tested. */
 export function reduce(current: Progress, event: TranscriptEvent): Progress {
   switch (event.kind) {
@@ -38,7 +42,7 @@ export function reduce(current: Progress, event: TranscriptEvent): Progress {
     case 'tool_result': return { state: 'running', detail: event.error ? `The tool ${current.pendingTool ?? ''} reported an error; the assistant continues`.replace('  ', ' ') : 'A tool finished', pendingTool: null, pendingSince: null };
     case 'turn_end': return { state: 'completed', detail: 'The assistant finished its answer', pendingTool: null, pendingSince: null };
     case 'interrupted': return { state: 'interrupted', detail: 'The request was interrupted by the user', pendingTool: null, pendingSince: null };
-    case 'error': return { state: 'failed', detail: event.text.slice(0, 300), pendingTool: null, pendingSince: null };
+    case 'error': return { state: 'failed', detail: redactSecretText(event.text).slice(0, 300), pendingTool: null, pendingSince: null };
     default: return current;
   }
 }
@@ -128,8 +132,9 @@ export class BridgeMonitor {
   // ---- recording ------------------------------------------------------------------------------------------------
 
   record(origin: JobOrigin, conversationId: string, type: EventType, summary: string, extra: { state?: MonitorState; messageId?: number; at?: string } = {}): number {
+    const safeSummary = redactSecretText(summary);
     const result = this.db.prepare('INSERT INTO bridge_events (conversation_id, origin, type, state, summary, message_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(conversationId, origin, type, extra.state ?? null, summary.slice(0, 400), extra.messageId ?? null, extra.at ?? now());
+      .run(conversationId, origin, type, extra.state ?? null, safeSummary.slice(0, 400), extra.messageId ?? null, extra.at ?? now());
     return Number(result.lastInsertRowid);
   }
 
@@ -139,14 +144,15 @@ export class BridgeMonitor {
    * With once, any earlier copy of the same text counts (a backfill or a report repeated by its sender).
    */
   observe(conversationId: string, role: string, text: string, options: { direction?: string; once?: boolean } = {}): { id: number; created: boolean } {
-    const digest = sha(text); const direction = options.direction ?? 'observed';
+    const safeText = redactSecretText(text);
+    const digest = sha(safeText); const direction = options.direction ?? 'observed';
     const existing = (options.once
       ? this.db.prepare('SELECT id FROM bridge_messages WHERE conversation_id = ? AND sha256 = ? AND role = ? ORDER BY id DESC LIMIT 1').get(conversationId, digest, role)
       : this.db.prepare("SELECT id FROM bridge_messages WHERE conversation_id = ? AND sha256 = ? AND direction IN ('sent', 'received') AND at >= ? ORDER BY id DESC LIMIT 1")
         .get(conversationId, digest, new Date(Date.now() - 35 * 60_000).toISOString())) as { id: number } | undefined;
     if (existing) return { id: existing.id, created: false };
     const result = this.db.prepare('INSERT INTO bridge_messages (conversation_id, direction, role, text, sha256, handoff_id, at) VALUES (?, ?, ?, ?, ?, NULL, ?)')
-      .run(conversationId, direction, role, text.slice(0, 100_000), digest, now());
+      .run(conversationId, direction, role, safeText.slice(0, 100_000), digest, now());
     this.db.prepare('UPDATE conversations SET message_count = message_count + 1, updated_at = ?, last_seen_at = ? WHERE id = ?').run(now(), now(), conversationId);
     return { id: Number(result.lastInsertRowid), created: true };
   }
@@ -170,7 +176,7 @@ export class BridgeMonitor {
       // The current state comes from the end of the transcript; nothing before this moment is replayed as events.
       for (const event of tail.events) progress = reduce(progress, event);
       const title = [...tail.events].reverse().find((event) => event.kind === 'title');
-      if (title) this.db.prepare('UPDATE conversations SET title = COALESCE(title, ?) WHERE id = ?').run(title.text, conversation.id);
+      if (title) this.db.prepare('UPDATE conversations SET title = COALESCE(title, ?) WHERE id = ?').run(redactSecretText(title.text), conversation.id);
       const wanted = Math.min(Math.max(options.backfill ?? 0, 0), 50);
       if (wanted > 0) {
         const spoken = tail.events.filter((event): event is Extract<TranscriptEvent, { kind: 'user' | 'assistant' }> => event.kind === 'user' || event.kind === 'assistant').slice(-wanted);
@@ -207,8 +213,9 @@ export class BridgeMonitor {
   setState(origin: JobOrigin, conversationId: string, state: MonitorState, detail: string): void {
     const row = this.db.prepare('SELECT state, detail FROM bridge_monitors WHERE conversation_id = ? AND origin = ? AND active = 1').get(conversationId, origin) as Row | undefined;
     if (!row) return;
-    this.setProgress(conversationId, { state, detail: detail.slice(0, 300), pendingTool: null, pendingSince: null }, true);
-    if (row.state !== state) this.record(origin, conversationId, state === 'failed' ? 'error' : 'state', detail, { state });
+    const safeDetail = redactSecretText(detail);
+    this.setProgress(conversationId, { state, detail: safeDetail.slice(0, 300), pendingTool: null, pendingSince: null }, true);
+    if (row.state !== state) this.record(origin, conversationId, state === 'failed' ? 'error' : 'state', safeDetail, { state });
   }
 
   // ---- following Claude Code transcripts ------------------------------------------------------------------------
@@ -239,13 +246,14 @@ export class BridgeMonitor {
       for (const event of read.events) {
         const before = progress.state;
         progress = reduce(progress, event);
-        if (event.kind === 'title') { this.db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(event.text, id); continue; }
+        if (event.kind === 'title') { this.db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(redactSecretText(event.text), id); continue; }
         if (event.kind === 'user' || event.kind === 'assistant') {
-          const message = this.observe(id, event.kind, event.text);
-          this.record(origin, id, 'message', `${event.kind}: ${short(event.text)}`, { state: progress.state, messageId: message.id, at: event.at });
+          const safeText = redactSecretText(event.text);
+          const message = this.observe(id, event.kind, safeText);
+          this.record(origin, id, 'message', `${event.kind}: ${short(safeText)}`, { state: progress.state, messageId: message.id, at: event.at });
         } else if (event.kind === 'tool_use') this.record(origin, id, 'progress', `Tool call: ${event.tool}`, { state: progress.state, at: event.at });
         else if (event.kind === 'tool_result' && event.error) this.record(origin, id, 'progress', 'A tool call reported an error; the assistant continues', { state: progress.state, at: event.at });
-        else if (event.kind === 'error') this.record(origin, id, 'error', event.text, { state: 'failed', at: event.at });
+        else if (event.kind === 'error') this.record(origin, id, 'error', redactSecretText(event.text), { state: 'failed', at: event.at });
         if (progress.state !== before && event.kind !== 'error') this.record(origin, id, 'state', progress.detail ?? progress.state, { state: progress.state, at: event.at });
       }
     }

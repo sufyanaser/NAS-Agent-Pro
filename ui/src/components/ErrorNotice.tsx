@@ -12,5 +12,5 @@ export function ErrorNotice({ error }: { error: string }): ReactNode {
   const { t } = useApp();
   return isNotSetUp(error)
     ? <p className="notice" data-tone="warn" role="note">{t('common.notSetUp')}</p>
-    : <p className="notice" role="alert">{t('common.error')} {error}</p>;
+    : <p className="notice" role="alert">{t('common.error')} <bdi>{error}</bdi></p>;
 }

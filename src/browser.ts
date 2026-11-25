@@ -42,8 +42,9 @@ export async function runBrowserTask(job: Job, policy: ExecutionPolicy, config: 
   const decisions = new Map<string, Promise<void>>();
   const blocked = new Set<string>();
   const check = (target: URL): Promise<void> => {
-    let decision = decisions.get(target.host);
-    if (!decision) { decision = assertPublicUrl(target, guard); decisions.set(target.host, decision); }
+    const key = `${target.protocol}//${target.host}`;
+    let decision = decisions.get(key);
+    if (!decision) { decision = assertPublicUrl(target, guard); decisions.set(key, decision); }
     return decision;
   };
   if (job.destination) {

@@ -156,7 +156,7 @@ export function hostDriver(host: DesktopHost, config: Config): ComputerDriver {
         case 'close_window': {
           // A polite close request, as the window's own close button; the application may still ask about unsaved work.
           const window = await frame(step.window);
-          const answer = await request('close_app', { app: String(window.app ?? ''), window: step.window });
+          const answer = await request('close_app', { app: String(window.app ?? ''), window: step.window, stopFile: stop });
           return { done: true, closed: list(answer.stillOpen).length === 0 };
         }
         case 'screenshot': {

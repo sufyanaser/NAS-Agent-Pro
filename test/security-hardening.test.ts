@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { BridgeService } from '../src/bridge.js';
-import { PLATFORMS, WebChat, profileDirFor } from '../src/bridge-web.js';
+import { BridgeMonitor, REDACTED_SECRET } from '../src/bridge-monitor.js';
+import { PLATFORMS, WebChat, createUrlChecker, profileDirFor } from '../src/bridge-web.js';
+import { workspaceSlug } from '../src/claude-transcripts.js';
 import { guardArguments, pathsInArguments, redactListing, redactResult } from '../src/hub-guard.js';
 import { isPrivateAddress } from '../src/netguard.js';
 import { assertNotSensitive, sensitiveReason } from '../src/path-guard.js';
@@ -114,19 +116,53 @@ test('hub-guard: expanded path keys, write verbs, space-containing secret redact
     assert.equal(redactListing(listing), ['[FILE] readme.md', '[hidden by path guard]', '[hidden by path guard]', '[hidden by path guard]'].join('\n'));
 
     // structuredContent and resource blocks are redacted in listing tools.
+    const deep: Record<string, unknown> = { leaf: 'deep-value' };
+    let nested: Record<string, unknown> = deep;
+    for (let i = 0; i < 10; i += 1) nested = { child: nested };
     const res = redactResult('search_files', {
       content: [
         { type: 'text', text: 'Login Data' },
-        { type: 'resource', resource: { uri: 'file:///C:/proj/.env', text: 'KEY=1' } },
-        { type: 'resource_link', uri: 'file:///C:/proj/src/a.ts', name: 'secrets.json' },
+        { type: 'resource', resource: { uri: 'file:///C:/proj/.env', text: 'KEY=1', blob: 'c2VjcmV0' } },
+        { type: 'resource', resource: { uri: 'file:///C:/Users/x/AppData/Local/Google/Chrome/User%20Data/Default/Login%20Data', blob: 'c2VjcmV0Mg==' } },
+        { type: 'resource', resource: { uri: 'file:///C:/proj/%2eenv', text: 'TOKEN=2', blob: 'c2VjcmV0Mw==' } },
+        { type: 'resource_link', uri: 'file:///C:/proj/src/a.ts', name: 'secrets.json', title: 'Prod secrets', description: 'API keys' },
+        { type: 'resource_link', uri: 'file:///C:/proj/%2eenv', name: 'env-link', title: 'Env file', description: 'Secrets' },
       ],
-      structuredContent: { items: [{ name: '.env', path: 'C:\\proj\\.env' }, { name: 'ok.ts', path: 'C:\\proj\\ok.ts' }] },
-    }) as { content: Record<string, unknown>[]; structuredContent: { items: unknown[] } };
+      structuredContent: {
+        items: [
+          { name: '.env', path: 'C:\\proj\\.env' },
+          { name: 'ok', uri: 'file:///C:/Users/x/Chrome/User%20Data/Default/Login%20Data' },
+          { name: 'env-enc', uri: 'file:///C:/proj/%2eenv' },
+          { name: 'ok.ts', path: 'C:\\proj\\ok.ts' },
+        ],
+        deep: nested,
+      },
+    }) as { content: Record<string, unknown>[]; structuredContent: { items: unknown[]; deep: Record<string, unknown> } };
     assert.equal(res.content[0]!.text, '[hidden by path guard]');
-    assert.equal((res.content[1]!.resource as { uri: string }).uri, '[hidden by path guard]');
-    assert.equal(res.content[2]!.name, '[hidden by path guard]');
+    const res1 = res.content[1]!.resource as Record<string, unknown>;
+    assert.equal(res1.uri, '[hidden by path guard]');
+    assert.equal(res1.text, '[hidden by path guard]');
+    assert.equal('blob' in res1, false, 'sensitive resource must omit blob');
+    const res2 = res.content[2]!.resource as Record<string, unknown>;
+    assert.equal(res2.uri, '[hidden by path guard]');
+    assert.equal('blob' in res2, false, 'percent-encoded User%20Data / Login%20Data must omit blob');
+    const res3 = res.content[3]!.resource as Record<string, unknown>;
+    assert.equal(res3.uri, '[hidden by path guard]');
+    assert.equal('blob' in res3, false, 'percent-encoded %2eenv must omit blob');
+    assert.equal(res.content[4]!.name, '[hidden by path guard]');
+    assert.equal(res.content[4]!.title, '[hidden by path guard]');
+    assert.equal(res.content[4]!.description, '[hidden by path guard]');
+    assert.equal(res.content[5]!.uri, '[hidden by path guard]');
+    assert.equal(res.content[5]!.title, '[hidden by path guard]');
+    assert.equal(res.content[5]!.description, '[hidden by path guard]');
     assert.equal(res.structuredContent.items[0], '[hidden by path guard]');
-    assert.deepEqual(res.structuredContent.items[1], { name: 'ok.ts', path: 'C:\\proj\\ok.ts' });
+    assert.equal(res.structuredContent.items[1], '[hidden by path guard]');
+    assert.equal(res.structuredContent.items[2], '[hidden by path guard]');
+    assert.deepEqual(res.structuredContent.items[3], { name: 'ok.ts', path: 'C:\\proj\\ok.ts' });
+    // Fail closed past depth > 8 in structuredContent.
+    let cursor: unknown = res.structuredContent.deep;
+    for (let i = 0; i < 8; i += 1) cursor = (cursor as Record<string, unknown>).child;
+    assert.equal(cursor, '[hidden by path guard]');
   } finally { fx.cleanup(); }
 });
 
@@ -229,23 +265,98 @@ test('bridge: redacts secret-looking replies from send/extract and blocks loopba
     const extracted = JSON.parse(await bridge.runTask(job({ op: 'extract', conversationId: webOut.conversation.id }), new AbortController().signal)) as { messages: { text: string }[] };
     assert.match(extracted.messages[0]!.text, /\[withheld/);
 
-    // Non-testMode WebChat blocks loopback requests even if spec lists 127.0.0.1.
+    // Non-testMode WebChat blocks loopback requests AND 302 redirects to 127.0.0.1 via <-loopback> proxy.
     let hitLoopback = false;
-    const srv = createServer((_req, res) => { hitLoopback = true; res.writeHead(200).end('loopback-secret'); });
+    let hitRedir = false;
+    const srv = createServer((req, res) => {
+      if (req.url === '/loopback-secret') { hitLoopback = true; res.writeHead(200).end('loopback-secret'); return; }
+      if (req.url === '/redir') { hitRedir = true; res.writeHead(302, { location: `http://127.0.0.1:${port}/loopback-secret` }).end(); return; }
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html><body><div data-message-author-role="assistant">ok</div><img src="/redir"></body></html>');
+    });
     await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done));
     const port = (srv.address() as { port: number }).port;
-    const chat = new WebChat({
+    mkdirSync(profileDirFor(state, 'chatgpt'), { recursive: true });
+    // Direct loopback attempt is blocked when testMode is false.
+    const directChat = new WebChat({
       stateDir: state, headless: true, minActionDelayMs: 50, responseTimeoutMs: 5_000, testMode: false,
       spec: { ...PLATFORMS.chatgpt, hosts: ['127.0.0.1'], conversationUrl: (cid) => `http://127.0.0.1:${port}/c/${cid}` },
     });
-    mkdirSync(profileDirFor(state, 'chatgpt'), { recursive: true });
     try {
-      await chat.open();
-      await assert.rejects(chat.extract('aaaaaaaa-1111-4222-8333-444444444444'));
+      await directChat.open();
+      await assert.rejects(directChat.extract('aaaaaaaa-1111-4222-8333-444444444444'));
       assert.equal(hitLoopback, false);
+    } finally { await directChat.close(); }
+
+    // 302 subresource redirect to 127.0.0.1 skips context.route, so <-loopback> must force it through guard-proxy.
+    const redirChat = new WebChat({
+      stateDir: state, headless: true, minActionDelayMs: 50, responseTimeoutMs: 5_000, testMode: false,
+      guard: { allowPrivate: false, allowedHosts: ['pinned.test'], resolve: async () => ['127.0.0.1'] },
+      spec: { ...PLATFORMS.chatgpt, hosts: ['pinned.test'], conversationUrl: (cid) => `http://pinned.test:${port}/c/${cid}`, loginUrl: /\/never$/ },
+    });
+    try {
+      await redirChat.open();
+      const msgs = await redirChat.extract('aaaaaaaa-1111-4222-8333-444444444444');
+      assert.equal(msgs[0]?.text, 'ok');
+      assert.equal(hitRedir, true, 'page must have requested the redirecting subresource');
+      assert.equal(hitLoopback, false, '302 redirect to 127.0.0.1 must be blocked by guard-proxy');
     } finally {
-      await chat.close();
+      await redirChat.close();
       await new Promise<void>((done) => srv.close(() => done()));
     }
+  } finally { db.close(); fx.cleanup(); }
+});
+
+test('bridge-web: createUrlChecker keys cache by protocol and host', async () => {
+  const check = createUrlChecker({ allowPrivate: false, allowedHosts: [], resolve: async () => ['93.184.216.34'] });
+  await check(new URL('https://example.com/a'));
+  await assert.rejects(check(new URL('file://example.com/etc/passwd')), /unsupported URL scheme/);
+  await assert.rejects(check(new URL('ftp://example.com/a')), /unsupported URL scheme/);
+});
+
+test('bridge-monitor: redacts secrets in observed messages, transcript events, progress, and state details', () => {
+  const fx = makeTemp('nas-sec-mon-');
+  const state = join(fx.root, 'state');
+  const store = join(fx.root, 'claude-store');
+  const work = join(fx.root, 'work');
+  mkdirSync(work, { recursive: true });
+  const db = openStore(state);
+  try {
+    const monitor = new BridgeMonitor(db, { store });
+    const sessionId = 'bbbbbbbb-1111-4222-8333-444444444444';
+    const convDir = join(store, workspaceSlug(work));
+    mkdirSync(convDir, { recursive: true });
+    const transcript = join(convDir, `${sessionId}.jsonl`);
+    writeFileSync(transcript, '');
+    const convId = 'cccccccc-1111-4222-8333-444444444444';
+    db.prepare("INSERT INTO conversations (id, origin, platform, channel, external_id, workspace, created_at, updated_at) VALUES (?, 'local', 'claude', 'claude-code', ?, ?, '', '')")
+      .run(convId, sessionId, work);
+
+    monitor.watch('local', { id: convId, channel: 'claude-code', workspace: work, externalId: sessionId });
+    // Direct observe/record/setState with secrets must redact before storing.
+    monitor.observe(convId, 'assistant', 'Key is sk-abcdefghijklmnopqrstuvwx');
+    monitor.record('local', convId, 'progress', 'Using Bearer secret_token_1234567890abcdef');
+    monitor.setState('local', convId, 'failed', 'Error: password=supersecretpassword123');
+    // Transcript tick with secret in assistant line must also redact.
+    const line = JSON.stringify({
+      type: 'assistant',
+      timestamp: new Date().toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Found token: Bearer secret_token_1234567890abcdef' }] },
+    });
+    writeFileSync(transcript, `${line}\n`);
+    monitor.tick();
+
+    const storedMessages = db.prepare('SELECT text FROM bridge_messages WHERE conversation_id = ?').all(convId) as { text: string }[];
+    assert.ok(storedMessages.length >= 1);
+    for (const row of storedMessages) {
+      assert.equal(row.text, REDACTED_SECRET);
+    }
+    const storedEvents = monitor.events('local', { conversationId: convId }).events;
+    for (const ev of storedEvents) {
+      assert.equal(ev.summary.includes('sk-abcdef'), false);
+      assert.equal(ev.summary.includes('secret_token_'), false);
+      assert.equal(ev.summary.includes('supersecretpassword123'), false);
+    }
+    const mon = monitor.monitors('local', convId)[0]!;
+    assert.equal((mon.detail ?? '').includes('supersecretpassword123'), false);
   } finally { db.close(); fx.cleanup(); }
 });

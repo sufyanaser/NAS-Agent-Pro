@@ -108,43 +108,77 @@ function refsIn(value: unknown, found: string[] = []): string[] {
   return found;
 }
 
-/** Rejects patterns with catastrophic-backtracking structure (nested quantifiers, quantified alternations, backreferences). */
+/** Rejects patterns with catastrophic-backtracking structure (nested quantifiers, quantified alternations, adjacent/excessive unbounded quantifiers, backreferences). */
 export function assertSafeRegex(source: string): void {
-  const stack: { hasQuantifier: boolean; hasAlternation: boolean }[] = [];
-  let lastClosed: { hasQuantifier: boolean; hasAlternation: boolean } | null = null;
+  type Frame = { hasQuantifier: boolean; hasAlternation: boolean; isLookaround: boolean; outerAfterRepeating: boolean };
+  const stack: Frame[] = [];
+  let lastClosed: Frame | null = null;
   let inClass = false;
+  let afterRepeatingAtom = false;
+  let pendingAtom = false;
+  let unboundedCount = 0;
+
+  const beginAtom = (): void => {
+    if (pendingAtom) afterRepeatingAtom = false;
+    pendingAtom = true;
+    lastClosed = null;
+  };
+
   for (let i = 0; i < source.length; i++) {
     const ch = source[i]!;
     if (ch === '\\') {
       const next = source[i + 1];
       if (!inClass && next && (/[1-9]/.test(next) || next === 'k')) throw new Error(`Unsafe regular expression (backreference not allowed): ${source.slice(0, 80)}`);
       i += 1;
-      lastClosed = null;
+      if (!inClass && next !== 'b' && next !== 'B') beginAtom();
+      else lastClosed = null;
       continue;
     }
-    if (inClass) { if (ch === ']') inClass = false; continue; }
+    if (inClass) { if (ch === ']') { inClass = false; beginAtom(); } continue; }
     if (ch === '[') { inClass = true; lastClosed = null; continue; }
     if (ch === '(') {
-      stack.push({ hasQuantifier: false, hasAlternation: false });
+      if (pendingAtom) { afterRepeatingAtom = false; pendingAtom = false; }
+      const after = source.slice(i + 1);
+      const prefix = /^(?:\?[:=!]|(?:\?<[=!])|(?:\?<[A-Za-z_$][A-Za-z0-9_$]*>))/.exec(after);
+      const isLookaround = prefix !== null && (prefix[0] === '?=' || prefix[0] === '?!' || prefix[0] === '?<=' || prefix[0] === '?<!');
+      stack.push({ hasQuantifier: false, hasAlternation: false, isLookaround, outerAfterRepeating: afterRepeatingAtom });
+      if (prefix) i += prefix[0].length;
+      afterRepeatingAtom = false;
+      pendingAtom = false;
       lastClosed = null;
       continue;
     }
     if (ch === ')') {
       const closed = stack.pop() ?? null;
-      if (closed && stack.length > 0 && closed.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true;
+      if (closed) {
+        if (stack.length > 0) {
+          if (closed.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true;
+          if (closed.hasAlternation) stack[stack.length - 1]!.hasAlternation = true;
+        }
+        afterRepeatingAtom = closed.outerAfterRepeating;
+        pendingAtom = !closed.isLookaround;
+      }
       lastClosed = closed;
       continue;
     }
     if (ch === '|') {
       if (stack.length > 0) stack[stack.length - 1]!.hasAlternation = true;
+      afterRepeatingAtom = false;
+      pendingAtom = false;
+      lastClosed = null;
+      continue;
+    }
+    if (ch === '^' || ch === '$') {
       lastClosed = null;
       continue;
     }
     let repeating = false;
+    let unbounded = false;
     let quantifier = false;
     if (ch === '+' || ch === '*') {
       quantifier = true;
       repeating = true;
+      unbounded = true;
       if (source[i + 1] === '?') i += 1;
     } else if (ch === '?') {
       quantifier = true;
@@ -158,17 +192,27 @@ export function assertSafeRegex(source: string): void {
         const max = match[2] === undefined ? min : match[2] === '' ? Number.POSITIVE_INFINITY : Number(match[2]);
         if (min > 100 || (Number.isFinite(max) && max > 100)) throw new Error(`Unsafe regular expression (quantifier bound too large): ${source.slice(0, 80)}`);
         repeating = max > 1;
+        unbounded = !Number.isFinite(max);
         i += match[0].length - 1;
       }
     }
     if (quantifier) {
-      if (repeating && lastClosed && (lastClosed.hasQuantifier || lastClosed.hasAlternation)) {
+      if (repeating && lastClosed && (lastClosed.hasQuantifier || lastClosed.hasAlternation || lastClosed.isLookaround)) {
         throw new Error(`Unsafe regular expression (nested quantifier or quantified alternation): ${source.slice(0, 80)}`);
       }
+      if (repeating && afterRepeatingAtom) {
+        throw new Error(`Unsafe regular expression (adjacent repeating quantifiers): ${source.slice(0, 80)}`);
+      }
+      if (unbounded) {
+        unboundedCount += 1;
+        if (unboundedCount > 3) throw new Error(`Unsafe regular expression (too many unbounded quantifiers): ${source.slice(0, 80)}`);
+      }
+      if (repeating) afterRepeatingAtom = true;
+      pendingAtom = false;
       if (stack.length > 0) stack[stack.length - 1]!.hasQuantifier = true;
       lastClosed = null;
     } else {
-      lastClosed = null;
+      beginAtom();
     }
   }
 }
@@ -584,7 +628,7 @@ export class TaskOrchestrator {
     if (found === undefined) return { passed: false, detail: `${what} does not exist` };
     if (rule.equals !== undefined && !isDeepStrictEqual(found, rule.equals)) return { passed: false, detail: `${what} is ${short(found)}, expected ${short(rule.equals)}` };
     if (rule.contains !== undefined && !asText.includes(rule.contains)) return { passed: false, detail: `${what} does not contain ${short(rule.contains)}: ${short(asText)}` };
-    if (rule.matches !== undefined && !compile(rule.matches).test(asText.slice(0, 20_000))) return { passed: false, detail: `${what} does not match /${rule.matches}/: ${short(asText)}` };
+    if (rule.matches !== undefined && !compile(rule.matches).test(asText.slice(0, 4_000))) return { passed: false, detail: `${what} does not match /${rule.matches}/: ${short(asText)}` };
     if (rule.equals === undefined && rule.contains === undefined && rule.matches === undefined && rule.exists === undefined && (found === '' || found === null)) {
       return { passed: false, detail: `${what} is empty` };
     }

@@ -88,7 +88,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision) : undefined;
   // The computer_* steps run on the same host as the desktop tools; the old per-call driver remains only where no host exists.
   const computerDriver = host && wantsComputer ? hostDriver(host, config) : undefined;
-  const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined, host ? new InputControl(host, config) : undefined) : undefined;
+  const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined, host ? new InputControl(host, config) : undefined, host) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const monitor = bridgeOn ? new BridgeMonitor(db) : undefined;
   const localBench: Workbench = {

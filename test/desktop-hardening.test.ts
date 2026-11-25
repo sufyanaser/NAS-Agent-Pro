@@ -7,12 +7,13 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
 import type { SystemProbe, SystemSnapshot } from '../src/app-probe.js';
 import { runComputerTask } from '../src/computer-use.js';
-import { appsAt, decideApproval, listApprovals, readStop, tierFor, tierOfStep } from '../src/desktop-guard.js';
+import { appsAt, decideApproval, listApprovals, readStop, stopFile, tierFor, tierOfStep } from '../src/desktop-guard.js';
 import { DesktopHost } from '../src/desktop-host.js';
+import { hostDriver } from '../src/host-driver.js';
 import { APPS, Integrations, assessApp } from '../src/integrations.js';
 import { BrowserFacade, ComputerFacade, VisionFacade } from '../src/interactive.js';
 import type { McpHub } from '../src/mcp-hub.js';
-import { TaskOrchestrator, validatePlan, type DesktopCaller, type ToolReply } from '../src/orchestrator.js';
+import { TaskOrchestrator, assertSafeRegex, validatePlan, type DesktopCaller, type ToolReply } from '../src/orchestrator.js';
 import { ExecutionPolicy } from '../src/policy.js';
 import { openStore } from '../src/store.js';
 import type { Config, DesktopTier } from '../src/types.js';
@@ -158,12 +159,16 @@ test('unapproved remote call does not take desktop lease, desktop_stop stops hos
   } finally { await local.close(); await remote.close(); await localSrv.close(); await remoteSrv.close(); db.close(); }
 }));
 
-test('BrowserFacade closes the browser when the lease expires or changes origin', () => withRoot(async (root) => {
+test('BrowserFacade closes the browser when the lease expires or changes origin, and releases lease inside chain on browser_close', () => withRoot(async (root) => {
   const db = openStore(join(root, 'state'));
   const calls: string[] = [];
+  let closeDelayMs = 0;
   const hub = {
     callTool: async (_server: string, tool: string) => {
       calls.push(tool);
+      if (tool === 'browser_close' && closeDelayMs > 0) {
+        await new Promise((done) => setTimeout(done, closeDelayMs));
+      }
       return { content: [{ type: 'text', text: 'ok' }] };
     },
   } as unknown as McpHub;
@@ -189,16 +194,59 @@ test('BrowserFacade closes the browser when the lease expires or changes origin'
     assert.match(refused.content[0]!.text, /in use by the PC session/);
     assert.deepEqual(calls, ['browser_snapshot']);
 
-    // Once idle window expires, remote taking over triggers browser_close first.
-    clock += 200;
-    await remote.callTool({ name: 'browser_snapshot', arguments: {} });
+    // Queuing remote browser_snapshot while local browser_close is in-flight in chain succeeds cleanly because lease.release happens inside chain.
+    closeDelayMs = 30;
+    const closing = local.callTool({ name: 'browser_close', arguments: {} });
+    await new Promise((done) => setTimeout(done, 5));
+    const handedOff = await remote.callTool({ name: 'browser_snapshot', arguments: {} }) as { isError?: boolean };
+    await closing;
+    closeDelayMs = 0;
+    assert.equal(handedOff.isError, undefined, 'remote claim queued behind browser_close sees released lease');
     assert.deepEqual(calls, ['browser_snapshot', 'browser_close', 'browser_snapshot']);
+
+    // Once idle window expires, local taking over triggers browser_close first.
+    clock += 200;
+    await local.callTool({ name: 'browser_snapshot', arguments: {} });
+    assert.deepEqual(calls, ['browser_snapshot', 'browser_close', 'browser_snapshot', 'browser_close', 'browser_snapshot']);
 
     // Same origin returning after expiry also resets the stale browser session.
     clock += 200;
-    await remote.callTool({ name: 'browser_snapshot', arguments: {} });
-    assert.deepEqual(calls, ['browser_snapshot', 'browser_close', 'browser_snapshot', 'browser_close', 'browser_snapshot']);
+    await local.callTool({ name: 'browser_snapshot', arguments: {} });
+    assert.deepEqual(calls, ['browser_snapshot', 'browser_close', 'browser_snapshot', 'browser_close', 'browser_snapshot', 'browser_close', 'browser_snapshot']);
   } finally { await local.close(); await remote.close(); await localSrv.close(); await remoteSrv.close(); db.close(); }
+}));
+
+test('WindowManager and hostDriver pass stopFile to desktop host mutating actions', () => withRoot(async (root) => {
+  const config = configFor(root, { enabled: true, allowedApps: ['notepad.exe'], manage: true });
+  const expectedStop = stopFile(config.stateDir);
+  const hostCalls: { action: string; args: Record<string, unknown> }[] = [];
+  const host = {
+    request: async (action: string, args: Record<string, unknown> = {}) => {
+      hostCalls.push({ action, args });
+      if (action === 'launch') return { app: 'notepad.exe', path: 'C:\\Windows\\System32\\notepad.exe', pid: 7, window: WINDOW };
+      if (action === 'window') return WINDOW;
+      if (action === 'close_app') return { app: 'notepad.exe', asked: 1, stillOpen: [] };
+      if (action === 'window_bounds') return { title: WINDOW.title, app: WINDOW.app, minimized: false, bounds: WINDOW.bounds };
+      throw new Error(`unexpected ${action}`);
+    },
+    telemetry: () => ({ running: true, starts: 1, restarts: 0, actions: {} }),
+    stop: () => undefined,
+  } as unknown as DesktopHost;
+
+  const wm = new WindowManager(host, config);
+  await wm.launch('notepad.exe', undefined, ['notepad.exe']);
+  await wm.window(4242, 'focus', ['notepad.exe']);
+  await wm.place(4242, { x: 10, y: 20, width: 800, height: 600 }, ['notepad.exe']);
+  await wm.closeApp('notepad.exe', 4242, ['notepad.exe']);
+
+  const driver = hostDriver(host, config);
+  await driver.run({ action: 'close_window', window: 4242 }, ['notepad.exe'], new AbortController().signal);
+
+  const checked = hostCalls.filter((c) => c.action === 'launch' || c.action === 'window' || c.action === 'close_app');
+  assert.equal(checked.length, 5);
+  for (const call of checked) {
+    assert.equal(call.args.stopFile, expectedStop, `${call.action} passes stopFile`);
+  }
 }));
 
 test('DesktopHost fails fast on spawn error instead of hanging startTimeoutMs', async () => {
@@ -209,14 +257,18 @@ test('DesktopHost fails fast on spawn error instead of hanging startTimeoutMs', 
   host.stop(true);
 });
 
-test('TaskOrchestrator rejects ReDoS patterns, caches caller.tools() across polling ticks, and captures target.window', () => withRoot(async (root) => {
+test('TaskOrchestrator rejects ReDoS patterns, accepts non-capturing groups, caches caller.tools() across polling ticks, and captures target.window', () => withRoot(async (root) => {
   const stateDir = join(root, 'state');
   const db = openStore(stateDir);
-  for (const evil of ['(a+)+', '(a|aa)+', '([a-z]+)*', '(.*a){5,}', '(a?){25}', '(a+)\\1', 'a{200}']) {
+  for (const evil of ['(a+)+', '(a|aa)+', '((a|aa))+', 'a*a*a*a*a*b', '(?=a)+', '([a-z]+)*', '(.*a){5,}', '(a?){25}', '(a+)\\1', 'a{200}']) {
+    assert.throws(() => assertSafeRegex(evil), /Unsafe regular expression/, evil);
     assert.throws(() => validatePlan({ steps: [{ tool: 'computer_windows', expect: [{ type: 'window', app: 'notepad.exe', titleMatches: evil }] }] }, ['computer_windows']), /Unsafe regular expression/);
     assert.throws(() => validatePlan({ steps: [{ tool: 'computer_windows', expect: [{ type: 'result', path: 'x', matches: evil }] }] }, ['computer_windows']), /Unsafe regular expression/);
   }
-  validatePlan({ steps: [{ tool: 'computer_windows', expect: [{ type: 'window', app: 'notepad.exe', titleMatches: 'Untitled - (Notepad|WordPad)$' }] }] }, ['computer_windows']);
+  for (const safe of ['(?:foo)+', '(?:Untitled|Document) - Notepad$', '(?<word>foo)+', 'Untitled - (Notepad|WordPad)$']) {
+    assertSafeRegex(safe);
+    validatePlan({ steps: [{ tool: 'computer_windows', expect: [{ type: 'window', app: 'notepad.exe', titleMatches: safe }] }] }, ['computer_windows']);
+  }
 
   let toolListCalls = 0;
   let windowCalls = 0;

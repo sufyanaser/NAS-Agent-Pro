@@ -88,6 +88,7 @@ export class BrowserFacade {
       }
       recordAudit(this.db, origin, `browser:${tool}`, audit);
       const result = await this.hub.callTool(this.serverName, tool, args);
+      if (tool === 'browser_close') this.lease.release(origin);
       if (!this.vision) return blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, imageLimit(origin));
       const out = blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, Number.MAX_SAFE_INTEGER);
       const content: Block[] = [];
@@ -163,11 +164,7 @@ export class BrowserFacade {
       description: 'List, open (public url only), select or close tabs.',
       inputSchema: z.object({ action: z.enum(['list', 'new', 'select', 'close']), index: z.number().int().min(0).max(50).optional(), url: z.url().optional() }), annotations: ACT,
     }, ({ action, index, url }) => wrap(async () => this.call(origin, 'browser_tabs', { action, ...(index !== undefined ? { index } : {}), ...(url ? { url: await this.publicUrl(url) } : {}) }, `tabs ${action}`)));
-    server.registerTool('browser_close', { description: 'Close the interactive browser and release it for other sessions.', inputSchema: z.object({}), annotations: ACT }, () => wrap(async () => {
-      const out = await this.call(origin, 'browser_close', {}, 'close');
-      this.lease.release(origin);
-      return out;
-    }));
+    server.registerTool('browser_close', { description: 'Close the interactive browser and release it for other sessions.', inputSchema: z.object({}), annotations: ACT }, () => wrap(() => this.call(origin, 'browser_close', {}, 'close')));
   }
 }
 

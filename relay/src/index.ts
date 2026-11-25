@@ -357,7 +357,7 @@ export class DeviceTunnel extends DurableObject<Env> {
 
   webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): void {
     if (typeof raw !== 'string') return;
-    if (raw === 'ping') { socket.send('pong'); return; }
+    if (raw === 'ping') { try { socket.send('pong'); } catch { /* socket already closed */ } return; }
     let message: RpcResult;
     try { message = JSON.parse(raw) as RpcResult; } catch { return; }
     if (message.type !== 'rpc_result' || typeof message.id !== 'string' || typeof message.body !== 'string') return;

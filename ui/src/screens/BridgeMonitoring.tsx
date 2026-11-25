@@ -3,6 +3,7 @@ import { MAX_WORKSPACE_PATH, windowsFolder, type ClaudeSession, type Handoff, ty
 import { Badge, StatusBadge, monitorTone } from '../components/Badge';
 import { Confirm } from '../components/Confirm';
 import { Empty } from '../components/Empty';
+import { ErrorNotice } from '../components/ErrorNotice';
 import { useApp } from '../state/app-state';
 import { MAX_MONITOR_EVENTS, useBridgeMonitor } from '../state/bridge-monitor';
 import { bridgeStatusName, fileSize, humanError, isolate, monitorEventName, monitorStateName, platformChannel, registrableTitle } from '../state/labels';
@@ -338,7 +339,7 @@ export function Monitoring(): ReactNode {
   const changed = (): void => { monitor.reload(); setChanges((value) => value + 1); };
   return (
     <div className="stack">
-      {monitor.error ? <p className="notice" role="alert">{t('common.error')} {monitor.error}</p> : null}
+      {monitor.error ? <ErrorNotice error={monitor.error} /> : null}
       <Monitors monitors={monitor.monitors} loading={loading} filter={filter} onFilter={setFilter} onChanged={changed} />
       <div className="split">
         <Events events={monitor.events} loaded={loaded} loading={loading} fresh={monitor.fresh} today={monitor.answeredAt} filter={filter} titles={titles} opened={opened}

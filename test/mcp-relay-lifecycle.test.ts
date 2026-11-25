@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { Ledger } from '../src/ledger.js';
 import { ExecutionPolicy } from '../src/policy.js';
-import { createNasMcpServer } from '../src/mcp-server.js';
+import { createNasMcpServer, memoizedShutdown } from '../src/mcp-server.js';
 import { DEVICE_TOKEN_FILE, answerRelayRpc, standardMcpHeaders, startRelayClient } from '../src/relay-client.js';
 import { HubHealth } from '../src/hub-health.js';
 import { startLocalMcpHttp, UI_EVENTS_TOKEN_FILE } from '../src/mcp-http.js';
@@ -307,10 +307,26 @@ test('SessionService rollback pre-checks blobs and withLock normalizes win32 wor
 
 test('mcp-server get_result handles non-JSON results, exposes skills/orchestrator flags, and workbench.close closes desktopCaller', async () => {
   const fx = fixture();
+  fx.config.computerUse = { enabled: true, allowedApps: ['notepad.exe'] };
   const ledger = new Ledger(fx.config.stateDir);
   const policy = new ExecutionPolicy(fx.config);
   const benches = createWorkbenches(fx.config, policy);
+  let benchesClosed = false;
   try {
+    assert.ok(benches.local.orchestrator, 'orchestrator created when computerUse is enabled');
+    // Force lazy creation of the desktopCaller in-process MCP client/server pair without launching DesktopHost.
+    const caller = (benches.local.orchestrator as unknown as { options: { caller: { tools(): Promise<string[]>; close?: () => Promise<void> } } }).options.caller;
+    let callerCloseCount = 0;
+    const origClose = caller.close?.bind(caller);
+    if (origClose) {
+      caller.close = async () => {
+        callerCloseCount += 1;
+        await origClose();
+      };
+    }
+    const offeredTools = await caller.tools();
+    assert.ok(offeredTools.includes('computer_windows'));
+
     const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config: fx.config, workbench: benches.local }));
     const id = ledger.submit({ kind: 'verify_file', source: join(fx.input, 'x.txt') });
     ledger.claim();
@@ -336,10 +352,113 @@ test('mcp-server get_result handles non-JSON results, exposes skills/orchestrato
     const caps = await call('tools/call', { name: 'get_capabilities', arguments: {} });
     const parsedCaps = JSON.parse(caps.result.content[0].text);
     assert.equal(parsedCaps.interactive.skills, true);
-    assert.equal(parsedCaps.interactive.orchestrator, false);
+    assert.equal(parsedCaps.interactive.orchestrator, true);
     await handler.close();
-  } finally {
+
     await benches.close();
+    benchesClosed = true;
+    assert.equal(callerCloseCount, 1, 'workbench.close invoked desktopCaller.close()');
+  } finally {
+    if (!benchesClosed) await benches.close();
+    ledger.close();
+    fx.cleanup();
+  }
+});
+
+test('memoizedShutdown awaits in-flight teardown on concurrent calls and startRelayClient catches rpc_result send errors', async () => {
+  // (a) Concurrent shutdown() calls share the same in-flight promise instead of returning early.
+  let runs = 0;
+  let finished = false;
+  let releaseTeardown: (() => void) | undefined;
+  const shutdown = memoizedShutdown(async () => {
+    runs += 1;
+    await new Promise<void>((resolve) => { releaseTeardown = resolve; });
+    finished = true;
+  });
+  const firstCall = shutdown();
+  const secondCall = shutdown();
+  assert.equal(runs, 1);
+  assert.equal(finished, false);
+  let secondSettledEarly = false;
+  void secondCall.then(() => { secondSettledEarly = !finished; });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(secondSettledEarly, false, 'concurrent caller must wait for in-flight teardown');
+  releaseTeardown?.();
+  await Promise.all([firstCall, secondCall]);
+  assert.equal(finished, true);
+  assert.equal(secondSettledEarly, false);
+
+  // (b) Throwing inside current.send() when delivering rpc_result triggers dropped() with zero unhandled rejections.
+  let unhandled = 0;
+  const onUnhandled = () => { unhandled += 1; };
+  process.on('unhandledRejection', onUnhandled);
+  const fx = fixture();
+  const ledger = new Ledger(fx.config.stateDir);
+  const policy = new ExecutionPolicy(fx.config);
+  writeFileSync(join(fx.config.stateDir, DEVICE_TOKEN_FILE), 'b'.repeat(64));
+  fx.config.remote = {
+    relayUrl: 'https://relay.example',
+    readRoots: [fx.input], writeRoots: [fx.output], allowedKinds: ['verify_file'],
+    interactive: { sessions: false, commands: [], git: false, memory: false, browser: false, computer: false, bridge: false },
+  };
+
+  const sockets: ThrowingSocket[] = [];
+  class ThrowingSocket extends EventTarget {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+    readonly CONNECTING = 0;
+    readonly OPEN = 1;
+    readonly CLOSING = 2;
+    readonly CLOSED = 3;
+    readyState = 0;
+    throwOnResult = true;
+
+    constructor() {
+      super();
+      if (sockets.length === 0) {
+        sockets.push(this);
+        setTimeout(() => {
+          if (this.readyState !== 0) return;
+          this.readyState = 1;
+          this.dispatchEvent(new Event('open'));
+        }, 5);
+      }
+    }
+
+    send(data: string): void {
+      if (this.throwOnResult && data.includes('"rpc_result"')) {
+        throw new Error('WebSocket broken mid-send');
+      }
+    }
+
+    close(): void {
+      if (this.readyState >= 2) return;
+      this.readyState = 3;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+
+  const states: boolean[] = [];
+  const client = startRelayClient(fx.config, ledger, policy, () => undefined, (c) => states.push(c), undefined, {
+    pingIntervalMs: 60_000,
+    WebSocketImpl: ThrowingSocket as unknown as typeof WebSocket,
+  });
+  try {
+    const deadline = Date.now() + 2_000;
+    while (!client.connected() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    sockets[0]!.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({ type: 'rpc', id: 'r1', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) }),
+    }));
+    while (client.connected() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(client.connected(), false, 'throwing send() transitioned socket to disconnected via dropped()');
+    assert.deepEqual(states.slice(0, 2), [true, false]);
+    assert.equal(unhandled, 0, 'no unhandled promise rejection on throwing send()');
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+    await client.close();
     ledger.close();
     fx.cleanup();
   }

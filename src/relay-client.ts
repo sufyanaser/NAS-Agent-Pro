@@ -249,9 +249,11 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
           body: JSON.stringify({ error: error instanceof Error ? error.message : String(error) }) }))
         .then((result) => {
           if (current.readyState === WsCtor.OPEN && !currentAbort.signal.aborted) {
-            current.send(JSON.stringify({ type: 'rpc_result', id: message.id, ...result }));
+            try { current.send(JSON.stringify({ type: 'rpc_result', id: message.id, ...result })); }
+            catch { dropped(); }
           }
-        });
+        })
+        .catch(() => undefined);
     });
     current.addEventListener('close', dropped);
     current.addEventListener('error', dropped);

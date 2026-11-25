@@ -463,6 +463,7 @@ function Invoke-Request($action, $a, $rid) {
     }
     'window' {
       $w = Get-AllowedWindow $a.window $a.allowedApps
+      Assert-NotStopped $a.stopFile
       switch ([string]$a.op) {
         'focus' { if (-not [NasMgr]::Focus($w.handle)) { throw 'The window could not be brought to the foreground' } }
         'minimize' { [void][NasMgr]::ShowWindow($w.handle, 6) }

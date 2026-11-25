@@ -263,23 +263,29 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
   return server;
 }
 
+/** Runs an async teardown once; concurrent callers await the same in-flight promise instead of returning early. */
+export function memoizedShutdown(task: () => Promise<void>): () => Promise<void> {
+  let closing: Promise<void> | undefined;
+  return () => {
+    closing ??= task();
+    return closing;
+  };
+}
+
 export async function runNasMcpServer(config: Config): Promise<void> {
   const ledger = new Ledger(config.stateDir, { maxAttempts: config.maxAttempts });
   const policy = new ExecutionPolicy(config);
   const hub = new McpHub(config.mcpServers, { policy });
   const benches = createWorkbenches(config, policy, config.remote ? remotePolicy(config) : undefined, undefined, hub);
-  let closed = false;
   let stdio: { close(): Promise<void> } | undefined;
   let finishWait: (() => void) | undefined;
-  const shutdown = async (): Promise<void> => {
-    if (closed) return;
-    closed = true;
+  const shutdown = memoizedShutdown(async () => {
     finishWait?.();
     await stdio?.close().catch(() => undefined);
     await hub.close().catch(() => undefined);
     await benches.close().catch(() => undefined);
     try { ledger.close(); } catch { /* already closed */ }
-  };
+  });
   const onSignal = (): void => { void shutdown(); };
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const) process.once(signal, onSignal);
   process.once('exit', () => { try { ledger.close(); } catch { /* already closed */ } });

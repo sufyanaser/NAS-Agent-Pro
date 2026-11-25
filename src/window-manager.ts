@@ -1,4 +1,5 @@
 import type { DesktopHost } from './desktop-host.js';
+import { stopFile } from './desktop-guard.js';
 import type { Config } from './types.js';
 import type { Display, Rect } from './vision.js';
 
@@ -41,6 +42,7 @@ export class WindowManager {
 
   private get allowedApps(): string[] { return this.config.computerUse?.enabled ? this.config.computerUse.allowedApps : []; }
   private get launchPaths(): Record<string, string> { return this.config.computerUse?.launchPaths ?? {}; }
+  private get stopFile(): string { return stopFile(this.config.stateDir); }
 
   async apps(allowed = this.allowedApps): Promise<{ apps: AppInfo[]; windows: WindowState[] }> {
     const answer = await this.host.request<{ apps: unknown; windows: unknown }>('apps', { allowedApps: allowed, launchPaths: this.launchPaths });
@@ -53,17 +55,17 @@ export class WindowManager {
   async launch(app: string, waitMs = 8_000, allowed = this.allowedApps): Promise<{ app: string; path: string; pid: number; window: WindowState | null }> {
     const name = app.toLowerCase();
     if (!allowed.includes(name)) throw new Error('The application is not permitted');
-    const answer = await this.host.request<Record<string, unknown>>('launch', { app: name, allowedApps: allowed, launchPaths: this.launchPaths, waitMs }, waitMs + 15_000);
+    const answer = await this.host.request<Record<string, unknown>>('launch', { app: name, allowedApps: allowed, launchPaths: this.launchPaths, waitMs, stopFile: this.stopFile }, waitMs + 15_000);
     const window = answer.window && typeof answer.window === 'object' && !Array.isArray(answer.window) && 'handle' in answer.window ? toWindowState(answer.window as Record<string, unknown>) : null;
     return { app: String(answer.app), path: String(answer.path), pid: Number(answer.pid), window };
   }
 
   async window(handle: number, op: WindowOp, allowed = this.allowedApps): Promise<WindowState> {
-    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: allowed, op }));
+    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: allowed, op, stopFile: this.stopFile }));
   }
 
   async place(handle: number, rect: Rect, allowed = this.allowedApps): Promise<WindowState> {
-    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: allowed, op: 'place', ...rect }));
+    return toWindowState(await this.host.request<Record<string, unknown>>('window', { window: handle, allowedApps: allowed, op: 'place', stopFile: this.stopFile, ...rect }));
   }
 
   /** Moves a window to another display, keeping its size where the display allows. */
@@ -77,7 +79,7 @@ export class WindowManager {
   async closeApp(app: string, window?: number, allowed = this.allowedApps): Promise<{ app: string; asked: number; stillOpen: WindowState[] }> {
     const name = app.toLowerCase();
     if (!allowed.includes(name)) throw new Error('The application is not permitted');
-    const answer = await this.host.request<Record<string, unknown>>('close_app', { app: name, allowedApps: allowed, ...(window !== undefined ? { window } : {}) }, 20_000);
+    const answer = await this.host.request<Record<string, unknown>>('close_app', { app: name, allowedApps: allowed, stopFile: this.stopFile, ...(window !== undefined ? { window } : {}) }, 20_000);
     return { app: String(answer.app), asked: Number(answer.asked ?? 0), stillOpen: list(answer.stillOpen).map(toWindowState) };
   }
 }

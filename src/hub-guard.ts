@@ -56,6 +56,12 @@ export function guardArguments(policy: ExecutionPolicy, tool: string, args: Reco
   }
 }
 
+function decodeFileUri(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^file:/i.test(trimmed)) return raw;
+  try { return decodeURIComponent(trimmed); } catch { return raw; }
+}
+
 function isSensitiveLine(line: string): boolean {
   const stripped = line.replace(/^\s*(?:\[[A-Z]+\]\s*|[-*]\s*)?/i, '').trim();
   if (stripped && (isSecretName(basename(stripped)) || sensitiveReason(stripped) !== undefined)) return true;
@@ -63,9 +69,16 @@ function isSensitiveLine(line: string): boolean {
   for (const token of line.match(/[^\s"'<>|[\]]+/g) ?? []) {
     const clean = token.replace(/[,;:]+$/, '');
     if (clean.length < 2) continue;
-    if (isSecretName(basename(clean)) || sensitiveReason(clean) !== undefined) return true;
+    const decoded = decodeFileUri(clean);
+    if (isSecretName(basename(clean)) || sensitiveReason(clean) !== undefined
+      || (decoded !== clean && (isSecretName(basename(decoded)) || sensitiveReason(decoded) !== undefined || SPACE_SECRET.test(decoded)))) return true;
   }
   return false;
+}
+
+function isSensitiveUriOrPath(raw: string): boolean {
+  const decoded = decodeFileUri(raw);
+  return isSensitiveLine(raw) || (decoded !== raw && isSensitiveLine(decoded));
 }
 
 /** Removes credential-looking entries from text a listing or search tool returned. */
@@ -74,14 +87,14 @@ export function redactListing(text: string): string {
 }
 
 function redactValue(value: unknown, depth = 0): unknown {
-  if (depth > 8) return value;
+  if (depth > 8) return '[hidden by path guard]';
   if (typeof value === 'string') return redactListing(value);
   if (Array.isArray(value)) return value.map((item) => redactValue(item, depth + 1));
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>;
     const name = typeof record.name === 'string' ? record.name : undefined;
     const path = typeof record.path === 'string' ? record.path : typeof record.uri === 'string' ? record.uri : undefined;
-    if ((name && isSecretName(name)) || (path && sensitiveReason(path) !== undefined)) return '[hidden by path guard]';
+    if ((name && (isSecretName(name) || isSensitiveUriOrPath(name))) || (path && isSensitiveUriOrPath(path))) return '[hidden by path guard]';
     return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, redactValue(v, depth + 1)]));
   }
   return value;
@@ -94,23 +107,27 @@ export function redactResult(tool: string, result: unknown): unknown {
   const next: Record<string, unknown> = { ...value };
   if (Array.isArray(value.content)) {
     next.content = value.content.map((block) => {
-      const entry = block as { type?: string; text?: unknown; uri?: unknown; name?: unknown; resource?: Record<string, unknown> };
+      const entry = block as { type?: string; text?: unknown; uri?: unknown; name?: unknown; title?: unknown; description?: unknown; resource?: Record<string, unknown> };
       if (entry.type === 'text' && typeof entry.text === 'string') return { ...entry, text: redactListing(entry.text) };
       if (entry.type === 'resource' && entry.resource && typeof entry.resource === 'object') {
         const res = entry.resource;
-        const uriSensitive = typeof res.uri === 'string' && sensitiveReason(res.uri) !== undefined;
+        const uriSensitive = typeof res.uri === 'string' && isSensitiveUriOrPath(res.uri);
+        if (uriSensitive) {
+          const { blob: _omitBlob, ...rest } = res;
+          void _omitBlob;
+          return { ...entry, resource: { ...rest, uri: '[hidden by path guard]', text: '[hidden by path guard]' } };
+        }
+        return { ...entry, resource: { ...res, ...(typeof res.text === 'string' ? { text: redactListing(res.text) } : {}) } };
+      }
+      if (entry.type === 'resource_link' && ((typeof entry.uri === 'string' && isSensitiveUriOrPath(entry.uri))
+        || (typeof entry.name === 'string' && isSecretName(entry.name)))) {
         return {
           ...entry,
-          resource: {
-            ...res,
-            ...(uriSensitive ? { uri: '[hidden by path guard]', text: '[hidden by path guard]' }
-              : typeof res.text === 'string' ? { text: redactListing(res.text) } : {}),
-          },
+          uri: '[hidden by path guard]',
+          name: '[hidden by path guard]',
+          ...(typeof entry.title === 'string' ? { title: '[hidden by path guard]' } : {}),
+          ...(typeof entry.description === 'string' ? { description: '[hidden by path guard]' } : {}),
         };
-      }
-      if (entry.type === 'resource_link' && ((typeof entry.uri === 'string' && sensitiveReason(entry.uri) !== undefined)
-        || (typeof entry.name === 'string' && isSecretName(entry.name)))) {
-        return { ...entry, uri: '[hidden by path guard]', name: '[hidden by path guard]' };
       }
       return block;
     });

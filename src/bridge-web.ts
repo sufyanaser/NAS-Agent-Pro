@@ -75,6 +75,19 @@ export interface WebChatOptions {
   browserExecutable?: string;
   /** Tests only: serve the platform from a local address and run without a signed-in profile. */
   testMode?: boolean;
+  /** Tests only: override network guard options (e.g. custom resolver for redirect tests). */
+  guard?: NetGuardOptions;
+}
+
+/** Caches public-URL checks keyed by protocol and host so non-HTTP/WS schemes cannot reuse a cached public host. */
+export function createUrlChecker(guard: NetGuardOptions): (target: URL) => Promise<void> {
+  const decisions = new Map<string, Promise<void>>();
+  return (target: URL): Promise<void> => {
+    const key = `${target.protocol}//${target.host}`;
+    let decision = decisions.get(key);
+    if (!decision) { decision = assertPublicUrl(target, guard); decisions.set(key, decision); }
+    return decision;
+  };
 }
 
 export interface ChatMessage { role: 'user' | 'assistant'; text: string }
@@ -101,12 +114,11 @@ export class WebChat {
     const profile = profileDirFor(this.options.stateDir, this.spec.platform);
     if (!this.options.testMode && !existsSync(profile)) throw new NeedsHuman(`no signed-in browser profile exists for ${this.spec.platform}`);
     mkdirSync(profile, { recursive: true });
-    const guard: NetGuardOptions = { allowPrivate: this.options.testMode === true, allowedHosts: [] };
+    const guard: NetGuardOptions = this.options.guard ?? { allowPrivate: this.options.testMode === true, allowedHosts: [] };
     this.proxy = await startGuardProxy(guard);
+    // In Chromium proxy syntax, `<-loopback>` subtracts the implicit loopback bypass so loopback/redirects go THROUGH the guard proxy.
     const network = {
-      proxy: this.options.testMode
-        ? { server: `http://127.0.0.1:${this.proxy.port}`, bypass: '<-loopback>' }
-        : { server: `http://127.0.0.1:${this.proxy.port}` },
+      proxy: { server: `http://127.0.0.1:${this.proxy.port}`, bypass: '<-loopback>' },
       args: [
         '--disable-quic',
         '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
@@ -116,12 +128,7 @@ export class WebChat {
     const launch = this.options.browserExecutable ? { executablePath: this.options.browserExecutable } : { channel: 'msedge' as const };
     this.context = await chromium.launchPersistentContext(profile, { ...launch, headless: this.options.headless, acceptDownloads: false, serviceWorkers: 'block', ...network });
     const allowed = new Set(this.spec.hosts);
-    const decisions = new Map<string, Promise<void>>();
-    const checkPublic = (target: URL): Promise<void> => {
-      let decision = decisions.get(target.host);
-      if (!decision) { decision = assertPublicUrl(target, guard); decisions.set(target.host, decision); }
-      return decision;
-    };
+    const checkPublic = createUrlChecker(guard);
     // Top-level navigation stays on the platform, and every subresource/frame/WebSocket must pass the public network guard.
     await this.context.route('**/*', async (route) => {
       const request = route.request();
