@@ -7,6 +7,7 @@ import type { ExecutionPolicy } from './policy.js';
 import { assertNotSensitive, isSecretName, sensitiveReason } from './path-guard.js';
 import { runCommand } from './terminal.js';
 import { applyHunks, parsePatch } from './patch.js';
+import { assertSafeRegex } from './orchestrator.js';
 import { now } from './store.js';
 
 /**
@@ -21,6 +22,9 @@ const MAX_FILE_BYTES = 5_000_000;
 const MAX_WRITE_CHARS = 1_000_000;
 const MAX_OPEN_SESSIONS = 20;
 const RUN_OUTPUT_CHARS = 30_000;
+const MAX_REGEX_LINE_CHARS = 4_000;
+const MAX_SEARCH_MS = 5_000;
+const MAX_GLOB_WILDCARDS = 6;
 
 export interface SessionRecord { id: string; origin: JobOrigin; workspace: string; label: string | null; workId: string | null; status: 'open' | 'closed'; createdAt: string; updatedAt: string }
 export interface RunRecord { id: string; sessionId: string; command: string; args: string[]; status: 'running' | 'succeeded' | 'failed' | 'timeout' | 'cancelled' | 'interrupted'; exitCode: number | null; startedAt: string; finishedAt: string | null; output: string; changeSeq: number }
@@ -31,7 +35,17 @@ const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 const looksBinary = (buffer: Buffer): boolean => buffer.subarray(0, 8_192).includes(0);
 
 function globToRegex(glob: string): RegExp {
-  const body = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '(?:.*/)?').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+  const normalized = glob.replace(/\*{3,}/g, '**');
+  const wildcards = normalized.match(/\*\*|\*|\?/g) ?? [];
+  if (wildcards.length > MAX_GLOB_WILDCARDS) throw new Error('Unsafe include glob pattern: too many wildcards');
+  const collapsed = normalized.replace(/(?:\*\*\/){2,}/g, '**/');
+  const body = collapsed.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (token) => {
+    if (token === '**/') return '(?:.*/)?';
+    if (token === '**') return '.*';
+    if (token === '*') return '[^/]*';
+    if (token === '?') return '[^/]';
+    return `\\${token}`;
+  });
   return new RegExp(`(?:^|/)${body}$`, 'i');
 }
 
@@ -200,26 +214,40 @@ export class SessionService {
     if (!input.text) throw new Error('text is required');
     const base = this.readTarget(record, input.path);
     const limit = Math.min(input.maxResults ?? 50, 200);
+    const isRegex = input.regex === true;
+    if (isRegex) assertSafeRegex(input.text);
     let pattern: RegExp;
-    try { pattern = new RegExp(input.regex ? input.text : input.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), input.ignoreCase ? 'i' : ''); }
+    try { pattern = new RegExp(isRegex ? input.text : input.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), input.ignoreCase ? 'i' : ''); }
     catch { throw new Error('Invalid regular expression'); }
     const include = input.include ? globToRegex(input.include) : undefined;
     const hits: { path: string; line: number; text: string }[] = [];
     let scanned = 0;
+    let timedOut = false;
+    const deadline = Date.now() + MAX_SEARCH_MS;
     const scanFile = (full: string): void => {
+      if (Date.now() > deadline) { timedOut = true; return; }
       const rel = relative(record.workspace, full).split(sep).join('/');
       if (include && !include.test(rel)) return;
       if (statSync(full).size > 1_000_000) return;
       const buffer = readFileSync(full);
       if (looksBinary(buffer)) return;
       scanned += 1;
-      buffer.toString('utf8').split(/\r?\n/).forEach((line, index) => { if (hits.length < limit && pattern.test(line)) hits.push({ path: rel, line: index + 1, text: line.trim().slice(0, 240) }); });
+      const lines = buffer.toString('utf8').split(/\r?\n/);
+      for (let index = 0; index < lines.length; index += 1) {
+        if (hits.length >= limit) break;
+        if ((index & 255) === 0 && Date.now() > deadline) { timedOut = true; break; }
+        const line = lines[index]!;
+        const candidate = isRegex && line.length > MAX_REGEX_LINE_CHARS ? line.slice(0, MAX_REGEX_LINE_CHARS) : line;
+        if (pattern.test(candidate)) hits.push({ path: rel, line: index + 1, text: line.trim().slice(0, 240) });
+      }
     };
     const walk = (dir: string): void => {
+      if (timedOut || Date.now() > deadline) { timedOut = true; return; }
       let entries: Dirent[];
       try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const entry of entries) {
         if (hits.length >= limit || scanned > 5_000) return;
+        if (timedOut || Date.now() > deadline) { timedOut = true; return; }
         const full = join(dir, entry.name);
         if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name) && !isSecretName(entry.name)) walk(full); continue; }
         if (!entry.isFile() || isSecretName(entry.name) || sensitiveReason(relative(record.workspace, full)) !== undefined) continue;
@@ -228,7 +256,7 @@ export class SessionService {
     };
     if (statSync(base).isDirectory()) walk(base); else scanFile(base);
     this.touch(id);
-    return { matches: hits, filesScanned: scanned, truncated: hits.length >= limit, contentTrust: 'untrusted' };
+    return { matches: hits, filesScanned: scanned, truncated: hits.length >= limit || timedOut, contentTrust: 'untrusted' };
   }
 
   // ---- journal --------------------------------------------------------------------------------------------------

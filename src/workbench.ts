@@ -14,7 +14,7 @@ import { WindowManager } from './window-manager.js';
 import { InputControl } from './input-control.js';
 import { hostDriver } from './host-driver.js';
 import type { ComputerDriver } from './computer-use.js';
-import { readStop } from './desktop-guard.js';
+import { assertNotEmergencyStopped, isEmergencyStopped } from './desktop-guard.js';
 import { Integrations } from './integrations.js';
 import { SkillsService } from './skills.js';
 import { TaskOrchestrator } from './orchestrator.js';
@@ -49,11 +49,16 @@ export interface Workbench {
 const callerClosers = new WeakMap<Workbench, () => Promise<void>>();
 
 /** Gives a workbench with the computer facade its orchestrator; plan steps call the same tools this origin's connections have. */
-export function attachOrchestrator(bench: Workbench, db: DatabaseSync): void {
+export function attachOrchestrator(bench: Workbench, db: DatabaseSync, isHalted?: () => boolean): void {
   if (!bench.computer) return;
   const caller = desktopCaller(bench);
   callerClosers.set(bench, () => caller.close());
-  bench.orchestrator = new TaskOrchestrator({ db, origin: bench.origin, stateDir: bench.config.stateDir, caller });
+  bench.orchestrator = new TaskOrchestrator({ db, origin: bench.origin, stateDir: bench.config.stateDir, caller, isHalted });
+}
+
+export interface WorkbenchOptions {
+  /** Returns true when the daemon halt switch is set. */
+  isHalted?: () => boolean;
 }
 
 export interface Workbenches {
@@ -74,21 +79,37 @@ export function featureNames(bench: Workbench | undefined): string[] {
   return bench ? [bench.browser && 'browser', bench.computer && 'computer', bench.bridge && 'bridge'].filter((name): name is string => Boolean(name)) : [];
 }
 
-export function createWorkbenches(config: Config, local: ExecutionPolicy, remote?: ExecutionPolicy, db: DatabaseSync = openStore(config.stateDir), hub?: McpHub): Workbenches {
+export function createWorkbenches(config: Config, local: ExecutionPolicy, remote?: ExecutionPolicy, db: DatabaseSync = openStore(config.stateDir), hub?: McpHub, options?: WorkbenchOptions): Workbenches {
   const gitReady = Boolean(config.gitExecutable);
+  const isHalted = options?.isHalted;
   // One browser and one desktop exist, so one facade each serves both connections; its lease keeps the two apart.
   const wantsBrowser = hub?.names().includes('playwright') === true;
   const wantsComputer = config.computerUse?.enabled === true && config.computerUse.allowedApps.length > 0;
   // One long-running desktop host serves both connections; it is started on first use, not here.
   const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? new DesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
-  const vision = host ? new VisionFacade(new Vision(host), host, db, config) : undefined;
-  // The emergency stop is a file, so the CLI and the companion can throw it; once it appears the desktop host is ended within a second.
-  const stopWatch = host ? setInterval(() => { if (host.telemetry().running && readStop(config.stateDir).stopped) host.stop(); }, 1_000) : undefined;
-  stopWatch?.unref();
-  const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision) : undefined;
+  const vision = host ? new VisionFacade(new Vision(host), host, db, config, isHalted) : undefined;
+  const activeBenches: { local?: Workbench; remote?: Workbench } = {};
+  const cancelActiveWork = (): void => {
+    browser?.cancelActive();
+    computer?.cancelActive();
+    hub?.cancelActive?.();
+    if (host?.telemetry().running) host.stop();
+    activeBenches.local?.sessions?.cancelAll();
+    activeBenches.remote?.sessions?.cancelAll();
+    activeBenches.local?.orchestrator?.cancelActive();
+    activeBenches.remote?.orchestrator?.cancelActive();
+  };
+  // Both owner switches invalidate queued work and request cancellation of active local calls within one polling interval.
+  const stopWatch = setInterval(() => {
+    if (isEmergencyStopped(config.stateDir, isHalted).stopped) cancelActiveWork();
+  }, 1_000);
+  stopWatch.unref();
+  const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision,
+    { assertRunning: () => assertNotEmergencyStopped(config.stateDir, isHalted) }) : undefined;
   // The computer_* steps run on the same host as the desktop tools; the old per-call driver remains only where no host exists.
   const computerDriver = host && wantsComputer ? hostDriver(host, config) : undefined;
-  const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined, host ? new InputControl(host, config) : undefined, host) : undefined;
+  const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined,
+    host ? new InputControl(host, config) : undefined, host, { isHalted, onEmergencyStop: cancelActiveWork }) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const monitor = bridgeOn ? new BridgeMonitor(db) : undefined;
   const localBench: Workbench = {
@@ -99,6 +120,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     integrations: new Integrations({ config, db, hub }),
     skills: new SkillsService({ config, db, policy: local, hub }),
   };
+  activeBenches.local = localBench;
   let remoteBench: Workbench | undefined;
   if (config.remote && remote) {
     const switches = config.remote.interactive;
@@ -112,9 +134,10 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       memory: switches.memory ? new MemoryService(db, 'remote') : undefined,
       bridge: bridgeOn && switches.bridge ? new BridgeService({ db, config, policy: remote, origin: 'remote', monitor }) : undefined,
     };
+    activeBenches.remote = remoteBench;
   }
-  attachOrchestrator(localBench, db);
-  if (remoteBench) attachOrchestrator(remoteBench, db);
+  attachOrchestrator(localBench, db, isHalted);
+  if (remoteBench) attachOrchestrator(remoteBench, db, isHalted);
   return {
     db, local: localBench, remote: remoteBench, monitor, computerDriver,
     close: async () => {
@@ -124,7 +147,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       // Commands still running at shutdown are stopped, then given a moment to record their end.
       localBench.sessions?.cancelAll(); remoteBench?.sessions?.cancelAll();
       monitor?.stop();
-      if (stopWatch) clearInterval(stopWatch);
+      clearInterval(stopWatch);
       host?.stop(true);
       await Promise.all([localBench.sessions?.idle(), remoteBench?.sessions?.idle()]);
       db.close();

@@ -59,7 +59,7 @@ export class Daemon {
     this.remote = config.remote ? remotePolicy(config) : undefined;
     // Every hosted MCP tool call passes the same path policy as a job does.
     this.hub = new McpHub(config.mcpServers, { policy: this.policy });
-    this.benches = createWorkbenches(config, this.policy, this.remote, undefined, this.hub);
+    this.benches = createWorkbenches(config, this.policy, this.remote, undefined, this.hub, { isHalted: () => this.ledger.halted() });
   }
 
   /** Graceful stop: the running job is aborted and returned to the queue, then the loop exits. */
@@ -116,6 +116,12 @@ export class Daemon {
       while (!this.stopping) {
         const halted = this.ledger.halted();
         if (halted !== this.lastHalted) {
+          if (halted) {
+            for (const bench of [this.benches.local, this.benches.remote]) {
+              bench?.sessions?.cancelAll();
+              bench?.orchestrator?.cancelActive();
+            }
+          }
           if (this.lastHalted !== undefined) this.events.emit({ type: 'halt.changed', at: new Date().toISOString(), halted });
           this.lastHalted = halted;
         }

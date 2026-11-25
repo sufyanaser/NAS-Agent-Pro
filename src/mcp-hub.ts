@@ -19,6 +19,7 @@ export class McpHub {
   private readonly servers: Map<string, McpServerConfig>;
   private readonly clients = new Map<string, Promise<Client>>();
   private readonly errors = new Map<string, string>();
+  private readonly activeCalls = new Map<AbortController, string>();
 
   private readonly policy?: ExecutionPolicy;
 
@@ -79,13 +80,21 @@ export class McpHub {
   }
 
   /** One reconnect on failure: a downstream server that was restarted is picked up without restarting the hub. */
-  private async use<T>(name: string, action: (client: Client) => Promise<T>): Promise<T> {
+  private async use<T>(name: string, action: (client: Client) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
+    const invoke = async (pending: Promise<Client>): Promise<T> => {
+      const client = await pending;
+      signal?.throwIfAborted();
+      return action(client);
+    };
     const first = this.open(name);
-    try { return await action(await first); }
+    try { return await invoke(first); }
     catch (error) {
+      signal?.throwIfAborted(); // Never reconnect or retry an interrupted tool call.
       if (error instanceof Error && /not permitted|not advertised|Unknown MCP server/.test(error.message)) throw error;
       await this.drop(name, first);
-      return action(await this.open(name));
+      signal?.throwIfAborted();
+      return invoke(this.open(name));
     }
   }
 
@@ -109,12 +118,28 @@ export class McpHub {
     if (!config || !config.allowedTools.includes(tool)) throw new Error('MCP tool is not permitted');
     // One path guard for every hosted server: refused before the call reaches it, whatever its own rules say.
     if (this.policy) guardArguments(this.policy, tool, args);
-    const result = await this.use(name, async (client) => {
-      const { tools } = await client.listTools(undefined, { timeout: 10_000 });
-      if (!tools.some((entry) => entry.name === tool)) throw new Error('MCP tool is not advertised');
-      return client.callTool({ name: tool, arguments: args }, { timeout: 60_000 });
-    });
-    return this.policy ? redactResult(tool, result) : result;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    this.activeCalls.set(controller, tool);
+    try {
+      const result = await this.use(name, async (client) => {
+        const { tools } = await client.listTools(undefined, { timeout: 10_000, signal });
+        signal.throwIfAborted();
+        if (!tools.some((entry) => entry.name === tool)) throw new Error('MCP tool is not advertised');
+        return client.callTool({ name: tool, arguments: args }, { timeout: 60_000, signal });
+      }, signal);
+      signal.throwIfAborted();
+      return this.policy ? redactResult(tool, result) : result;
+    } finally {
+      this.activeCalls.delete(controller);
+    }
+  }
+
+  /** Cancels local requests; an external server may already have performed the action. */
+  cancelActive(): void {
+    for (const [controller, tool] of this.activeCalls) {
+      if (tool !== 'browser_close') controller.abort(new Error('Execution is stopped by the emergency stop'));
+    }
   }
 
   async close(): Promise<void> { await Promise.all(this.names().map((name) => this.drop(name))); }

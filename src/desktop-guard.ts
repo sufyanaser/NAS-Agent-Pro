@@ -56,6 +56,34 @@ export function assertNotStopped(stateDir: string): void {
   if (state.stopped) throw new Error(`Desktop control is stopped by the emergency stop${state.at ? ` (since ${state.at}${state.by ? `, by ${state.by}` : ''})` : ''}. Only the owner can resume it on the PC.`);
 }
 
+export interface EmergencyStopState {
+  stopped: boolean;
+  halted: boolean;
+  desktopStopped: boolean;
+  desktop: StopState;
+}
+
+/** Combined view of both emergency stop switches: the daemon halt switch and the desktop emergency stop file. */
+export function isEmergencyStopped(stateDir?: string, isHalted?: () => boolean): EmergencyStopState {
+  const desktop: StopState = stateDir ? readStop(stateDir) : { stopped: false };
+  const halted = isHalted?.() === true;
+  const desktopStopped = desktop.stopped;
+  return { stopped: halted || desktopStopped, halted, desktopStopped, desktop };
+}
+
+/** Throws while either the daemon halt switch or the desktop emergency stop is active. */
+export function assertNotEmergencyStopped(stateDir?: string, isHalted?: () => boolean): void {
+  const state = isEmergencyStopped(stateDir, isHalted);
+  if (!state.stopped) return;
+  const detail = state.desktopStopped && state.desktop.at
+    ? ` (since ${state.desktop.at}${state.desktop.by ? `, by ${state.desktop.by}` : ''})`
+    : '';
+  const switches: string[] = [];
+  if (state.desktopStopped) switches.push(`desktop emergency stop${detail}`);
+  if (state.halted) switches.push('halt');
+  throw new Error(`Execution is stopped by the emergency stop (${switches.join(' and ')}). Only the owner can resume it on the PC.`);
+}
+
 export function setStop(stateDir: string, by: string, reason = ''): StopState {
   mkdirSync(stateDir, { recursive: true });
   const state = { at: new Date().toISOString(), by, reason: reason.slice(0, 200) };
@@ -144,11 +172,11 @@ export function tierOfStep(action: string): DesktopTier {
 }
 
 export class DesktopGuard {
-  constructor(private readonly config: Config, private readonly db: DatabaseSync) { ensureApprovalTable(db); }
+  constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly isHalted?: () => boolean) { ensureApprovalTable(db); }
 
   get stateDir(): string { return this.config.stateDir; }
   stop(): StopState { return readStop(this.config.stateDir); }
-  assertRunning(): void { assertNotStopped(this.config.stateDir); }
+  assertRunning(): void { assertNotEmergencyStopped(this.config.stateDir, this.isHalted); }
 
   tierFor(origin: JobOrigin, app: string): DesktopTier | undefined { return tierFor(this.config, origin, app); }
   appsAt(origin: JobOrigin, tier: DesktopTier): string[] { return appsAt(this.config, origin, tier); }

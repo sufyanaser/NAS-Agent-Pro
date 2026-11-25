@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import * as z from 'zod/v4';
 import type { JobOrigin } from './types.js';
-import { ensureApprovalTable, readStop } from './desktop-guard.js';
+import { assertNotEmergencyStopped, ensureApprovalTable, isEmergencyStopped } from './desktop-guard.js';
 import { now, recordAudit } from './store.js';
 
 /**
@@ -328,6 +328,8 @@ export interface OrchestratorOptions {
   origin: JobOrigin;
   stateDir: string;
   caller: DesktopCaller;
+  /** Returns true when the daemon halt switch is set. */
+  isHalted?: () => boolean;
   /** Pause between repeated checks of an expectation, and the granularity of waits. */
   pollMs?: number;
 }
@@ -443,6 +445,21 @@ export class TaskOrchestrator {
     return this.report(id);
   }
 
+  /** Immediately aborts every running plan on this orchestrator when emergency stop or daemon halt triggers. */
+  cancelActive(): number {
+    if (this.closed) return 0;
+    let count = 0;
+    for (const id of [...this.active.keys()]) {
+      if (this.endIfStopped(id)) {
+        count += 1;
+      } else {
+        this.db.prepare('UPDATE desktop_tasks SET cancel_requested = 1, updated_at = ? WHERE id = ?').run(now(), id);
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   list(): Record<string, unknown>[] {
     const rows = this.db.prepare('SELECT id, title, status, next_step, created_at, updated_at, finished_at, plan FROM desktop_tasks WHERE origin = ? ORDER BY created_at DESC LIMIT 20').all(this.origin) as Row[];
     return rows.map((row) => ({ taskId: row.id, title: row.title, status: row.status, steps: json<Plan>(row.plan, { steps: [] }).steps.length, nextStep: Number(row.next_step) + 1,
@@ -470,8 +487,8 @@ export class TaskOrchestrator {
     const first = Number(this.task(id).next_step);
     for (let index = first; index < plan.steps.length; index++) {
       if (this.closed) return;
-      if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
       if (this.endIfStopped(id)) return;
+      if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
       const outcome = await this.runStep(id, plan, index, index === first ? options.approvalId : undefined);
       if (this.closed) return;
       if (outcome === 'approval') return;
@@ -483,8 +500,10 @@ export class TaskOrchestrator {
           return;
         }
       }
+      if (this.endIfStopped(id)) return;
       this.setTask(id, { next_step: index + 1 });
     }
+    if (this.endIfStopped(id)) return;
     this.finish(id, 'succeeded');
   }
 
@@ -536,7 +555,7 @@ export class TaskOrchestrator {
         return 'approval';
       }
       const error = typeof value.error === 'string' ? value.error : 'The tool reported an error';
-      const evidence = evidenceOnFailure && !readStop(this.options.stateDir).stopped ? [await this.capture(id, step, args, value, undefined, context, 'failure', true)] : [];
+      const evidence = evidenceOnFailure && !this.emergencyStopped() ? [await this.capture(id, step, args, value, undefined, context, 'failure', true)] : [];
       save('failed', { args, result: storable(value), error, evidence: evidence.filter((item): item is EvidenceItem => item !== undefined) });
       return 'failed';
     }
@@ -552,7 +571,7 @@ export class TaskOrchestrator {
     if (step.evidence?.capture) {
       const item = await this.capture(id, step, args, value, window, own, 'requested', step.evidence.show === true);
       if (item) evidence.push(item);
-    } else if (failed && evidenceOnFailure) {
+    } else if (failed && evidenceOnFailure && !this.emergencyStopped()) {
       const item = await this.capture(id, step, args, value, window, own, 'failure', true);
       if (item) evidence.push(item);
     }
@@ -579,7 +598,7 @@ export class TaskOrchestrator {
         try { outcome = await this.evaluate(expectation, value, context, availableTools); } catch (error) {
           outcome = { type: expectation.type, passed: false, detail: error instanceof Error ? error.message : String(error) };
         }
-        if (outcome.passed || Date.now() >= deadline || this.closed || readStop(this.options.stateDir).stopped || Number(this.task(id).cancel_requested) === 1) break;
+        if (outcome.passed || Date.now() >= deadline || this.closed || this.emergencyStopped() || Number(this.task(id).cancel_requested) === 1) break;
         await this.sleep(id, Math.min(this.pollMs, Math.max(0, deadline - Date.now())));
       }
       const { window: matched, ...rest } = outcome;
@@ -688,19 +707,28 @@ export class TaskOrchestrator {
     recordAudit(this.db, this.origin, 'desktop:task', `${status} ${id}${error ? `: ${error}` : ''}`);
   }
 
-  /** The emergency stop ends a task that is not finished yet. */
+  private emergencyStopped(): boolean {
+    return isEmergencyStopped(this.options.stateDir, this.options.isHalted).stopped;
+  }
+
+  /** The emergency stop (desktop stop or daemon halt) ends a task that is not finished yet. */
   private endIfStopped(id: string): boolean {
-    const stop = readStop(this.options.stateDir);
-    if (!stop.stopped) return false;
+    const state = isEmergencyStopped(this.options.stateDir, this.options.isHalted);
+    if (!state.stopped) return false;
     const status = String(this.task(id).status) as TaskStatus;
     if (TERMINAL.includes(status)) return true;
-    this.finish(id, 'stopped', `Ended by the emergency stop${stop.at ? ` (${stop.at}${stop.by ? `, by ${stop.by}` : ''}${stop.reason ? `: ${stop.reason}` : ''})` : ''}. Only the owner can resume desktop control on the PC; start a new task afterwards.`);
+    const detail = state.desktopStopped && state.desktop.at
+      ? ` (${state.desktop.at}${state.desktop.by ? `, by ${state.desktop.by}` : ''}${state.desktop.reason ? `: ${state.desktop.reason}` : ''})`
+      : '';
+    const switches: string[] = [];
+    if (state.desktopStopped) switches.push(`desktop emergency stop${detail}`);
+    if (state.halted) switches.push('halt');
+    this.finish(id, 'stopped', `Ended by the emergency stop (${switches.join(' and ')}). Only the owner can resume on the PC; start a new task afterwards.`);
     return true;
   }
 
   private assertNotStopped(): void {
-    const stop = readStop(this.options.stateDir);
-    if (stop.stopped) throw new Error('Desktop control is stopped by the emergency stop. Only the owner can resume it on the PC.');
+    assertNotEmergencyStopped(this.options.stateDir, this.options.isHalted);
   }
 
   /** One running plan per connection: two plans must never interleave keystrokes. */
@@ -716,7 +744,7 @@ export class TaskOrchestrator {
 
   private async sleep(id: string, ms: number): Promise<void> {
     const until = Date.now() + ms;
-    while (Date.now() < until && !this.closed && Number(this.task(id).cancel_requested) !== 1 && !readStop(this.options.stateDir).stopped) {
+    while (Date.now() < until && !this.closed && Number(this.task(id).cancel_requested) !== 1 && !this.emergencyStopped()) {
       await new Promise((done) => setTimeout(done, Math.min(this.pollMs, until - Date.now())));
     }
   }

@@ -10,7 +10,7 @@ import { failure, response } from './mcp-workbench.js';
 import { IMAGE_BUDGET, MIN_BUDGET, type Vision } from './vision.js';
 import type { DesktopHost } from './desktop-host.js';
 import type { WindowManager } from './window-manager.js';
-import { ApprovalRequired, DesktopGuard, approvalAnswer, assertNotStopped, deniedApps, listApprovals, readStop, setStop, tierFor, tierOfStep, type ApprovalAction } from './desktop-guard.js';
+import { ApprovalRequired, DesktopGuard, approvalAnswer, assertNotEmergencyStopped, deniedApps, listApprovals, readStop, setStop, tierFor, tierOfStep, type ApprovalAction } from './desktop-guard.js';
 import { registerInputTools, type DesktopGate, type InputControl } from './input-control.js';
 
 /**
@@ -75,19 +75,33 @@ export function blocksFrom(result: unknown, maxText: number, maxImage: number): 
 export class BrowserFacade {
   private readonly lease: Lease;
   private chain: Promise<unknown> = Promise.resolve();
+  private generation = 0;
+  private readonly assertRunning?: () => void;
   constructor(private readonly hub: McpHub, private readonly db: DatabaseSync, readonly serverName = 'playwright', private readonly vision?: Vision,
-    options: { idleMs?: number; now?: () => number } = {}) {
+    options: { idleMs?: number; now?: () => number; assertRunning?: () => void } = {}) {
     this.lease = new Lease('browser', options.idleMs ?? 300_000, options.now ?? Date.now);
+    this.assertRunning = options.assertRunning;
   }
 
+  cancelActive(): void { this.generation += 1; }
+
   private call(origin: JobOrigin, tool: string, args: Record<string, unknown>, audit: string) {
+    const accepted = this.generation;
+    const check = (): void => {
+      if (tool === 'browser_close') return;
+      this.assertRunning?.();
+      if (accepted !== this.generation) throw new Error('Execution was interrupted by the emergency stop; start a new browser operation after resuming');
+    };
     const task = this.chain.then(async () => {
+      check();
       const reset = this.lease.take(origin);
       if (reset && tool !== 'browser_close') {
         await this.hub.callTool(this.serverName, 'browser_close', {}).catch(() => undefined);
       }
+      check();
       recordAudit(this.db, origin, `browser:${tool}`, audit);
       const result = await this.hub.callTool(this.serverName, tool, args);
+      check();
       if (tool === 'browser_close') this.lease.release(origin);
       if (!this.vision) return blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, imageLimit(origin));
       const out = blocksFrom(result, origin === 'remote' ? 20_000 : 40_000, Number.MAX_SAFE_INTEGER);
@@ -170,15 +184,33 @@ export class BrowserFacade {
 
 // ---- computer use --------------------------------------------------------------------------------------------------
 
+export interface ComputerFacadeOptions {
+  isHalted?: () => boolean;
+  onEmergencyStop?: () => void;
+}
+
 export class ComputerFacade implements DesktopGate {
   private readonly lease = new Lease('desktop', 120_000);
   private chain: Promise<unknown> = Promise.resolve();
+  private generation = 0;
+  private readonly activeRuns = new Set<AbortController>();
   private readonly guard: DesktopGuard;
   constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision,
-    private readonly windows?: WindowManager, private readonly input?: InputControl, private readonly host?: DesktopHost) { this.guard = new DesktopGuard(config, db); }
+    private readonly windows?: WindowManager, private readonly input?: InputControl, private readonly host?: DesktopHost,
+    private readonly options?: ComputerFacadeOptions) { this.guard = new DesktopGuard(config, db, options?.isHalted); }
+
+  cancelActive(): void {
+    this.generation += 1;
+    for (const controller of this.activeRuns) controller.abort(new Error('Execution is stopped by the emergency stop'));
+  }
 
   private serialize<T>(work: () => Promise<T>): Promise<T> {
-    const task = this.chain.then(work);
+    const accepted = this.generation;
+    const task = this.chain.then(() => {
+      this.guard.assertRunning();
+      if (accepted !== this.generation) throw new Error('Execution was interrupted by the emergency stop; start a new desktop operation after resuming');
+      return work();
+    });
     this.chain = task.catch(() => undefined);
     return task;
   }
@@ -251,7 +283,15 @@ export class ComputerFacade implements DesktopGate {
     const used = approvalAction ? this.approve(origin, approvalAction, audit, step, approvalId) : undefined;
     this.lease.take(origin);
     recordAudit(this.db, origin, `computer:${step.action}`, `${audit}${used ? ` approval ${used}` : ''}`);
-    return this.serialize(() => this.driver.run(step, apps, AbortSignal.timeout(35_000)));
+    return this.serialize(async () => {
+      const controller = new AbortController();
+      this.activeRuns.add(controller);
+      try {
+        return await this.driver.run(step, apps, AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]));
+      } finally {
+        this.activeRuns.delete(controller);
+      }
+    });
   }
 
   /** A picture of one permitted window, fitted for this connection, with a captureId for vision_view. */
@@ -363,7 +403,9 @@ export class ComputerFacade implements DesktopGate {
       inputSchema: z.object({ reason: z.string().max(200).optional() }), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, ({ reason }) => {
       const state = setStop(this.config.stateDir, origin === 'local' ? 'PC' : 'remote session', reason ?? '');
+      this.cancelActive();
       this.stopHost();
+      this.options?.onEmergencyStop?.();
       recordAudit(this.db, origin, 'desktop:stop', `emergency stop${reason ? `: ${reason}` : ''}`);
       return response({ ...state, resume: 'The owner resumes it on the PC: nas-agent desktop-resume' });
     });
@@ -441,7 +483,7 @@ export class ComputerFacade implements DesktopGate {
 
 /** Tools over captures from any source (desktop or browser); registered once per connection that has either. */
 export class VisionFacade {
-  constructor(readonly vision: Vision, readonly host: DesktopHost, private readonly db: DatabaseSync, private readonly config?: Config) {}
+  constructor(readonly vision: Vision, readonly host: DesktopHost, private readonly db: DatabaseSync, private readonly config?: Config, private readonly isHalted?: () => boolean) {}
 
   register(server: McpServer, origin: JobOrigin): void {
     server.registerTool('vision_view', {
@@ -454,7 +496,7 @@ export class VisionFacade {
       }), annotations: READ,
     }, async ({ captureId, tile, region, budget }) => {
       try {
-        if (this.config) assertNotStopped(this.config.stateDir);
+        if (this.config || this.isHalted) assertNotEmergencyStopped(this.config?.stateDir, this.isHalted);
         if (tile && region) throw new Error('Give a tile or a region, not both');
         const started = Date.now();
         const content = await this.vision.view(origin, captureId, { tile, region, budget }, NOTICE);
