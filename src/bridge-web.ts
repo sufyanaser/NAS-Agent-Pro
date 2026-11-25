@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
 import type { Config } from './types.js';
+import { assertPublicUrl, type NetGuardOptions } from './netguard.js';
 import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
 
 /**
@@ -100,24 +101,44 @@ export class WebChat {
     const profile = profileDirFor(this.options.stateDir, this.spec.platform);
     if (!this.options.testMode && !existsSync(profile)) throw new NeedsHuman(`no signed-in browser profile exists for ${this.spec.platform}`);
     mkdirSync(profile, { recursive: true });
-    this.proxy = await startGuardProxy({ allowPrivate: this.options.testMode === true, allowedHosts: [] });
+    const guard: NetGuardOptions = { allowPrivate: this.options.testMode === true, allowedHosts: [] };
+    this.proxy = await startGuardProxy(guard);
     const network = {
-      proxy: { server: `http://127.0.0.1:${this.proxy.port}`, bypass: '<-loopback>' },
-      args: ['--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
+      proxy: this.options.testMode
+        ? { server: `http://127.0.0.1:${this.proxy.port}`, bypass: '<-loopback>' }
+        : { server: `http://127.0.0.1:${this.proxy.port}` },
+      args: [
+        '--disable-quic',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        ...(this.options.testMode ? [] : ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1']),
+      ],
     };
     const launch = this.options.browserExecutable ? { executablePath: this.options.browserExecutable } : { channel: 'msedge' as const };
     this.context = await chromium.launchPersistentContext(profile, { ...launch, headless: this.options.headless, acceptDownloads: false, serviceWorkers: 'block', ...network });
     const allowed = new Set(this.spec.hosts);
-    // Top-level navigation stays on the platform. A page cannot send this browser somewhere else, whatever its content says.
+    const decisions = new Map<string, Promise<void>>();
+    const checkPublic = (target: URL): Promise<void> => {
+      let decision = decisions.get(target.host);
+      if (!decision) { decision = assertPublicUrl(target, guard); decisions.set(target.host, decision); }
+      return decision;
+    };
+    // Top-level navigation stays on the platform, and every subresource/frame/WebSocket must pass the public network guard.
     await this.context.route('**/*', async (route) => {
       const request = route.request();
+      let target: URL;
+      try { target = new URL(request.url()); } catch { await route.abort('blockedbyclient'); return; }
+      if (['data:', 'blob:', 'about:'].includes(target.protocol)) { await route.continue(); return; }
+      const host = target.hostname.toLowerCase();
       if (request.isNavigationRequest() && request.frame().parentFrame() === null) {
-        let host = '';
-        try { host = new URL(request.url()).hostname.toLowerCase(); } catch { await route.abort('blockedbyclient'); return; }
         const local = this.options.testMode === true && (host === '127.0.0.1' || host === 'localhost');
-        if (!local && !['about:blank'].includes(request.url()) && ![...allowed].some((entry) => host === entry || host.endsWith(`.${entry}`))) { await route.abort('blockedbyclient'); return; }
+        if (!local && ![...allowed].some((entry) => host === entry || host.endsWith(`.${entry}`))) { await route.abort('blockedbyclient'); return; }
       }
-      await route.continue();
+      try { await checkPublic(target); await route.continue(); }
+      catch { await route.abort('blockedbyclient'); }
+    });
+    await this.context.routeWebSocket(/.*/, async (socket) => {
+      try { await checkPublic(new URL(socket.url())); socket.connectToServer(); }
+      catch { await socket.close(); }
     });
     this.page = this.context.pages()[0] ?? await this.context.newPage();
     this.page.setDefaultTimeout(15_000);

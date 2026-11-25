@@ -8,10 +8,11 @@ import { isSecretName, sensitiveReason } from './path-guard.js';
  * and listings that come back are stripped of credential-looking entries.
  */
 
-const PATH_KEYS = /^(?:path|paths|file|files|filename|filepath|file_path|dir|dirs|directory|folder|cwd|root|source|sources|destination|from|to|workspace|output|output_path|outputpath|input_path|inputpath)$/i;
-const WRITE_TOOL = /(?:write|edit|create|move|rename|delete|remove|copy|save|upload|mkdir|patch|append|replace|download)/i;
+const PATH_KEYS = /^(?:path|paths|file|files|filename|filepath|file_path|dir|dirs|directory|folder|cwd|root|source|sources|destination|dest|dest_path|destpath|src|src_path|srcpath|old_path|oldpath|new_path|newpath|working_dir|workingdir|working_directory|workingdirectory|save_path|savepath|local_path|localpath|move_to|moveto|target_path|targetpath|from|to|workspace|output|output_path|outputpath|input_path|inputpath)$/i;
+const WRITE_TOOL = /(?:write|edit|create|move|rename|delete|remove|copy|save|upload|mkdir|patch|append|replace|download|put|set|extract|unzip|touch|link|symlink|truncate)/i;
 const LISTING_TOOL = /(?:list|search|find|tree|glob|dir|read_multiple|get_more_search)/i;
-const ABSOLUTE_LOOKING = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/;
+const ABSOLUTE_LOOKING = /^(?:[A-Za-z]:|\\\\|\/\/)/;
+const SPACE_SECRET = /(?:^|[\s"'\\/])(?:login data(?: for account)?|local state|web data)(?:$|[\s"'\\/])/i;
 
 export interface PathUse { tool: string; key: string; value: string; mode: 'read' | 'write' }
 
@@ -19,11 +20,13 @@ export interface PathUse { tool: string; key: string; value: string; mode: 'read
 export function pathsInArguments(tool: string, args: unknown): PathUse[] {
   const found: PathUse[] = [];
   const write = WRITE_TOOL.test(tool);
+  const browserSelectorTool = /^browser_(?:click|type|take_screenshot)$/i.test(tool);
   const walk = (value: unknown, key: string, depth: number): void => {
     if (depth > 6) throw new Error('Arguments are nested too deeply for the path guard');
     if (typeof value === 'string') {
       if (/^file:/i.test(value.trim())) throw new Error('file: URLs are not accepted by hosted tools');
-      if (PATH_KEYS.test(key) || ABSOLUTE_LOOKING.test(value)) {
+      const isTargetPath = key.toLowerCase() === 'target' && !browserSelectorTool;
+      if (PATH_KEYS.test(key) || isTargetPath || ABSOLUTE_LOOKING.test(value.trim())) {
         // Any path given to a tool that changes things needs write access, including the source of a move.
         found.push({ tool, key, value, mode: write ? 'write' : 'read' });
       }
@@ -53,25 +56,65 @@ export function guardArguments(policy: ExecutionPolicy, tool: string, args: Reco
   }
 }
 
-/** Removes credential-looking entries from text a listing or search tool returned. */
-export function redactListing(text: string): string {
-  return text.split('\n').map((line) => {
-    for (const token of line.match(/[^\s"'<>|[\]]+/g) ?? []) {
-      const clean = token.replace(/[,;:]+$/, '');
-      if (clean.length < 2) continue;
-      if (isSecretName(basename(clean)) || sensitiveReason(clean) !== undefined) return '[hidden by path guard]';
-    }
-    return line;
-  }).join('\n');
+function isSensitiveLine(line: string): boolean {
+  const stripped = line.replace(/^\s*(?:\[[A-Z]+\]\s*|[-*]\s*)?/i, '').trim();
+  if (stripped && (isSecretName(basename(stripped)) || sensitiveReason(stripped) !== undefined)) return true;
+  if (sensitiveReason(line) !== undefined || SPACE_SECRET.test(line)) return true;
+  for (const token of line.match(/[^\s"'<>|[\]]+/g) ?? []) {
+    const clean = token.replace(/[,;:]+$/, '');
+    if (clean.length < 2) continue;
+    if (isSecretName(basename(clean)) || sensitiveReason(clean) !== undefined) return true;
+  }
+  return false;
 }
 
-/** Applies `redactListing` to the text blocks of a tool result when the tool lists or searches. */
+/** Removes credential-looking entries from text a listing or search tool returned. */
+export function redactListing(text: string): string {
+  return text.split('\n').map((line) => (isSensitiveLine(line) ? '[hidden by path guard]' : line)).join('\n');
+}
+
+function redactValue(value: unknown, depth = 0): unknown {
+  if (depth > 8) return value;
+  if (typeof value === 'string') return redactListing(value);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, depth + 1));
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const name = typeof record.name === 'string' ? record.name : undefined;
+    const path = typeof record.path === 'string' ? record.path : typeof record.uri === 'string' ? record.uri : undefined;
+    if ((name && isSecretName(name)) || (path && sensitiveReason(path) !== undefined)) return '[hidden by path guard]';
+    return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, redactValue(v, depth + 1)]));
+  }
+  return value;
+}
+
+/** Applies `redactListing` to text, resource, and structuredContent blocks of a tool result when the tool lists or searches. */
 export function redactResult(tool: string, result: unknown): unknown {
   if (!LISTING_TOOL.test(tool) || !result || typeof result !== 'object') return result;
-  const value = result as { content?: unknown };
-  if (!Array.isArray(value.content)) return result;
-  return { ...value, content: value.content.map((block) => {
-    const entry = block as { type?: string; text?: unknown };
-    return entry.type === 'text' && typeof entry.text === 'string' ? { ...entry, text: redactListing(entry.text) } : block;
-  }) };
+  const value = result as { content?: unknown; structuredContent?: unknown };
+  const next: Record<string, unknown> = { ...value };
+  if (Array.isArray(value.content)) {
+    next.content = value.content.map((block) => {
+      const entry = block as { type?: string; text?: unknown; uri?: unknown; name?: unknown; resource?: Record<string, unknown> };
+      if (entry.type === 'text' && typeof entry.text === 'string') return { ...entry, text: redactListing(entry.text) };
+      if (entry.type === 'resource' && entry.resource && typeof entry.resource === 'object') {
+        const res = entry.resource;
+        const uriSensitive = typeof res.uri === 'string' && sensitiveReason(res.uri) !== undefined;
+        return {
+          ...entry,
+          resource: {
+            ...res,
+            ...(uriSensitive ? { uri: '[hidden by path guard]', text: '[hidden by path guard]' }
+              : typeof res.text === 'string' ? { text: redactListing(res.text) } : {}),
+          },
+        };
+      }
+      if (entry.type === 'resource_link' && ((typeof entry.uri === 'string' && sensitiveReason(entry.uri) !== undefined)
+        || (typeof entry.name === 'string' && isSecretName(entry.name)))) {
+        return { ...entry, uri: '[hidden by path guard]', name: '[hidden by path guard]' };
+      }
+      return block;
+    });
+  }
+  if (value.structuredContent !== undefined) next.structuredContent = redactValue(value.structuredContent);
+  return next;
 }
