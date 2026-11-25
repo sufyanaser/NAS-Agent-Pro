@@ -12,6 +12,8 @@ import { Vision } from './vision.js';
 import { WindowManager } from './window-manager.js';
 import { readStop } from './desktop-guard.js';
 import { Integrations } from './integrations.js';
+import { TaskOrchestrator } from './orchestrator.js';
+import { desktopCaller } from './mcp-orchestrator.js';
 
 /**
  * Everything the interactive tools need for one kind of connection. The PC (local) gets every configured feature; a
@@ -33,6 +35,13 @@ export interface Workbench {
   vision?: VisionFacade;
   /** Integration registry and MCP hub health (PC only: they name installed programs and the hosted servers). */
   integrations?: Integrations;
+  /** Task Orchestrator (multi-step desktop plans with evidence); present exactly when computer is, and runs through this connection's own desktop tools. */
+  orchestrator?: TaskOrchestrator;
+}
+
+/** Gives a workbench with the computer facade its orchestrator; plan steps call the same tools this origin's connections have. */
+export function attachOrchestrator(bench: Workbench, db: DatabaseSync): void {
+  if (bench.computer) bench.orchestrator = new TaskOrchestrator({ db, origin: bench.origin, stateDir: bench.config.stateDir, caller: desktopCaller(bench) });
 }
 
 export interface Workbenches {
@@ -84,9 +93,13 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       bridge: bridgeOn && switches.bridge ? new BridgeService({ db, config, policy: remote, origin: 'remote' }) : undefined,
     };
   }
+  attachOrchestrator(localBench, db);
+  if (remoteBench) attachOrchestrator(remoteBench, db);
   return {
     db, local: localBench, remote: remoteBench,
     close: async () => {
+      // Desktop plans still running become interrupted; they can be continued after the restart.
+      localBench.orchestrator?.close(); remoteBench?.orchestrator?.close();
       // Commands still running at shutdown are stopped, then given a moment to record their end.
       localBench.sessions?.cancelAll(); remoteBench?.sessions?.cancelAll();
       if (stopWatch) clearInterval(stopWatch);

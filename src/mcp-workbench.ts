@@ -4,6 +4,7 @@ import type { Workbench } from './workbench.js';
 import type { Ledger } from './ledger.js';
 import { GitOpSchema, runGit } from './git.js';
 import { registerSearchTools } from './mcp-search.js';
+import { registerOrchestratorTools } from './mcp-orchestrator.js';
 
 export const response = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 export const failure = (error: unknown) => ({ ...response({ error: error instanceof Error ? error.message : String(error) }), isError: true });
@@ -126,6 +127,7 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
   bench.browser?.register(server, bench.origin);
   bench.computer?.register(server, bench.origin);
   bench.vision?.register(server, bench.origin);
+  registerOrchestratorTools(server, bench);
   bench.bridge?.register(server, ledger);
   bench.integrations?.register(server);
 
