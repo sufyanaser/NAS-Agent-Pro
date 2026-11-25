@@ -362,3 +362,12 @@ Record each coherent development or modification task here. Use the date in Asia
 - Not done: session tools for ChatGPT, Git job kind, task memory, UFO/Cua runs, chained task, reboot check, real ChatGPT conversation. The intermittent relay failure was not reproduced and is not explained. The hub's Desktop Commander is not bound by `src/policy.ts` (found, not fixed).
 - The local model server was stopped after the measurements. Nothing pushed.
 
+
+## 2026-11-25 — Claude — release candidate RC1 package and handoff
+
+- Stopped further development and repeated suites, as asked. Used the existing verification results; no test was re-run for this step. The only build was the daemon's compile and the desktop window's Electron compile.
+- Bridge monitoring view completed in the UI (finished by the lead after the monitoring agent was stopped); typecheck and 65 targeted tests pass; capture of 140 views with 0 findings; app check 36/36 with the monitored rows equal to the daemon's own answer. Committed as `37c042a` on `ui-integration`.
+- Application icon: the owner's image as `ui\build\nas-agent-pro.ico`, applied to the main window only. Tray and in-app icons unchanged.
+- Release package `release\NAS-Agent-Pro-RC1\` built (108 files, no secrets), with `README.md` (install, launch, gates, known limits) and `NAS Agent Pro.lnk`. The package is a release candidate because gates remain open; see `PROJECT_STATUS.md`.
+- Connector check-in from this Claude conversation succeeded on the remote origin (`d3427c19-...`).
+- Nothing pushed. `release/` added to `.gitignore`.

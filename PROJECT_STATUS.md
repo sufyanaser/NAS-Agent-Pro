@@ -119,3 +119,14 @@ On the owner's instruction the connector was added in ChatGPT on the web (Chrome
 ## Next step
 
 Owner, in this order: (1) try a real task from ChatGPT with "NAS Agent Pro MCP" (`docs/CHATGPT-CONNECTOR.md`), starting read-only and then a small interactive session, and tell me what it asks for or refuses; (2) if the web channel is wanted, `npm run cli -- bridge-login chatgpt` (and `claude`), enable it in the config and verify against the real sites; (3) reboot check. Development: add a 2026-07-28 request to `verify-chatgpt-readiness.mjs`; a ChatGPT-driven chained task across hub, browser and computer use; idle close for the browser; session journal pruning; per-grant revocation if the owner wants it.
+
+## Release candidate RC1 and handoff (2026-11-25)
+
+- **Package:** `release\NAS-Agent-Pro-RC1\` (not committed; see its `README.md` for install and launch). Contents: compiled daemon, built desktop window, the application icon, the launch scripts, a config template without secrets, and the shortcut `NAS Agent Pro.lnk`.
+- **Status: RELEASE CANDIDATE.** Not a final release, because the final red-team review has not been run and the Claude side of the connector is only partly checked.
+- **Commits:** daemon `29dad18` (bridge monitoring, connector route, docs) and `f28cad6` (screenshot order); UI `37c042a` on `ui-integration` (Bridge monitoring view, application icon).
+- **Icon:** the owner's image rendered at 16, 32, 48 and 256 px with proportions kept, packed as `ui\build\nas-agent-pro.ico`. Used for the main window (taskbar). The tray, in-app and companion icons are unchanged. The `.exe` icon is not applied: there is no packaged executable.
+- **Remote record:** the development conversation is registered through the connector as `d3427c19-f65e-4fc4-a92b-dc08c3530e84` (remote origin), so ChatGPT can read it. The earlier local record `d042b00d-...` is local-origin and stays invisible to ChatGPT by design.
+- **Open for the final release:** the final red-team review (PENDING); the Claude side of the connector, two-way (PARTIAL); Figma typing and the ChatGPT-side emergency stop and approved launch (NOT VERIFIED); the Skills Manager with a real config (NOT VERIFIED); the emergency stop with the daemon down (NOT VERIFIED); a native Arabic reading (NOT VERIFIED); voice input (NOT VERIFIED).
+- **Not done:** nothing pushed; `develop` untouched; the UI branch is not merged into the daemon's feature branch.
+- **Next:** run the red-team review on the final UI, complete the Claude-side check, decide whether the remaining NOT VERIFIED items block the final release, then merge into `develop` and push only on the owner's instruction.
