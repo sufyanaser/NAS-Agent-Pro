@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { parseManifest, splitList } from '../src/skill-frontmatter.js';
-import { parseSkillsConfig } from '../src/skills-config.js';
+import { parseSkillsConfig, skillsConfigExample } from '../src/skills-config.js';
 import { SkillConflictError, SkillScriptsError, SkillsService, skillFolderName, toolRequirements, type SkillSummary } from '../src/skills.js';
 import { readZip, writeStoredZip } from '../src/zip-read.js';
 import { ExecutionPolicy, remotePolicy } from '../src/policy.js';
@@ -173,6 +173,12 @@ test('discovery: a missing root is reported; the feature off explains how to ena
     assert.match(String(answer.howToEnable), /never changed by this tool/);
     assert.ok((answer.example as { skills: { roots: unknown[] } }).skills.roots.length > 0);
     assert.throws(() => off.service.setEnabled('0123456789abcdef', false), /Skills Manager is off/);
+    // The example is filled in for this PC: the user's Claude Code folder, plus the project's .claude\skills when it exists.
+    const plain = skillsConfigExample(join(off.root, 'data', 'config.json'));
+    assert.deepEqual(plain, { skills: { roots: [{ path: join(homedir(), '.claude', 'skills'), writable: true, label: 'claude-user' }], importDir: join(homedir(), '.claude', 'skills') } });
+    mkdirSync(join(off.root, '.claude', 'skills'), { recursive: true });
+    assert.deepEqual(skillsConfigExample(join(off.root, 'data', 'config.json')).skills.roots[1], { path: join(off.root, '.claude', 'skills'), writable: false, label: 'project' });
+    assert.deepEqual(parseSkillsConfig(skillsConfigExample(join(off.root, 'data', 'config.json')).skills, { stateDir: join(off.root, 'data'), protectedPaths: [] })!.roots.length, 2, 'the example passes the strict parser');
   } finally { off.cleanup(); }
 });
 

@@ -1,4 +1,6 @@
-import { isAbsolute, relative, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { SkillsConfig } from './types.js';
 import { assertSafePathShape, sensitiveReason } from './path-guard.js';
 
@@ -12,16 +14,18 @@ export function isWithin(path: string, root: string): boolean {
 
 const overlaps = (a: string, b: string): boolean => isWithin(a, b) || isWithin(b, a);
 
-/** The example the skills tools show when the feature is off; the owner adds it to the config file by hand. */
-export const SKILLS_CONFIG_EXAMPLE = {
-  skills: {
-    roots: [
-      { path: 'C:\\Users\\<you>\\.claude\\skills', writable: true, label: 'claude-user' },
-      { path: 'G:\\PROJECTS\\<project>\\.claude\\skills', writable: false, label: 'project' },
-    ],
-    importDir: 'C:\\Users\\<you>\\.claude\\skills',
-  },
-};
+/**
+ * The section the skills tools show while the feature is off, filled in for this PC: the Windows user's Claude Code skills folder
+ * (writable, the import target) and, when it exists, the `.claude\skills` folder of the project that holds the config. The owner adds
+ * it to the config file by hand; nothing writes the config.
+ */
+export function skillsConfigExample(configPath?: string): { skills: { roots: { path: string; writable: boolean; label: string }[]; importDir: string } } {
+  const user = join(homedir(), '.claude', 'skills');
+  const roots = [{ path: user, writable: true, label: 'claude-user' }];
+  const project = configPath ? join(dirname(dirname(resolve(configPath))), '.claude', 'skills') : undefined;
+  if (project && existsSync(project) && !overlaps(project, user)) roots.push({ path: project, writable: false, label: 'project' });
+  return { skills: { roots, importDir: user } };
+}
 
 /**
  * `skills: { roots: [{ path, writable, label? }], importDir? }`. Strict: unknown keys are refused, every path is absolute, no root may

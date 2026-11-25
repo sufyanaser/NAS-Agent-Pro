@@ -9,7 +9,7 @@ import type { ExecutionPolicy } from './policy.js';
 import { assertSafePathShape, sensitiveReason } from './path-guard.js';
 import { now, recordAudit } from './store.js';
 import { MANIFEST_LIMIT, parseManifest, type FmValue } from './skill-frontmatter.js';
-import { SKILLS_CONFIG_EXAMPLE, isWithin } from './skills-config.js';
+import { isWithin, skillsConfigExample } from './skills-config.js';
 import { readZip } from './zip-read.js';
 import { failure, response } from './mcp-workbench.js';
 
@@ -207,7 +207,7 @@ export class SkillsService {
   off(): Record<string, unknown> {
     return { enabled: false, reason: 'The Skills Manager is off: the config has no "skills" section.',
       howToEnable: 'Add a "skills" section to the daemon config (roots: folders that hold skill folders; writable: whether they may be edited; importDir: one writable root), then restart the daemon. The config file is never changed by this tool.',
-      example: SKILLS_CONFIG_EXAMPLE };
+      example: skillsConfigExample(this.config.configPath) };
   }
 
   private requireOn(): NonNullable<Config['skills']> {
