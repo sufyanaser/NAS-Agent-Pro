@@ -1,8 +1,8 @@
 # Connecting ChatGPT to NAS Agent Pro
 
-Updated: 2026-11-24 (Asia/Baghdad), after the OAuth storage fix was deployed (Worker version `448f39d3-e233-4df3-9e7e-5fcef7adb568`). Everything that can be checked without a ChatGPT account has been checked against the live relay on that version (`node scripts/verify-chatgpt-readiness.mjs data\config.json`, 29 of 29; the full workflow 55 of 55). What remains needs you: adding the connector in ChatGPT and approving it on the PC.
+Updated: 2026-11-25 (Asia/Baghdad). Live Worker version: `7e1697f5-0403-4157-b4d4-ceb4e275cd25` (OAuth Durable Object storage + authorization-page `form-action` CSP fix). `node scripts/verify-chatgpt-readiness.mjs data\config.json` now passes **35 of 35** (including MCP `2026-07-28` `server/discover`, `tools/list`, and `tools/call` checks); the daemon exposes **79** remote tools (**94** local tools) with the current owner config. Note: `relay/src/index.ts` improvements on `integrate/stage-d-fixes` are not yet deployed (deployment requires owner authorization).
 
-> **Status (2026-11-24, night): connected.** The connector "NAS Agent Pro MCP" is authorized in the owner's ChatGPT (web) and a conversation with `@NAS Agent Pro MCP` called `get_capabilities` through the relay. Two defects had to be fixed first: the authorization page's `form-action` rule (Worker version `7e1697f5…`) and ChatGPT's newer MCP protocol revision 2026-07-28, whose `server/discover` request needs `Mcp-Method`/`Mcp-Name` headers (daemon, `src/relay-client.ts`). Details: `PROJECT_STATUS.md`, `docs/OAUTH-INVESTIGATION.md` section 11. Only the read-only call is verified from ChatGPT so far.
+> **Status (2026-11-25): connected and accepted.** The connector "NAS Agent Pro MCP" is authorized in the owner's ChatGPT (web). In ordinary ChatGPT conversations it has been verified for `get_capabilities`, interactive sessions (files, edits, `npm-test`, checkpoints, Git, rollback, memory), desktop control acceptance (7/7: status, discovery, Arabic input, fitted screenshots, multi-step task with evidence, long-page browser screenshot, approval gate), and the bridge connector route (7/7). See `PROJECT_STATUS.md` and `docs/DESKTOP-CONTROL.md` section 16 for exact verified vs `NOT VERIFIED` items.
 
 ## Setup card
 
@@ -29,7 +29,7 @@ Requirements are from OpenAI's "Authentication" page for MCP servers and the cus
 
 | Requirement | Status |
 |---|---|
-| Public HTTPS MCP endpoint, Streamable HTTP | `https://nas-agent-relay.sufianaser.workers.dev/mcp`. Initialize answered at protocol versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05; `notifications/initialized` returns 202; `ping`, unknown methods and `tools/list` behave; `GET /mcp` answers 405 (the optional server-to-client stream is not offered). |
+| Public HTTPS MCP endpoint, Streamable HTTP | `https://nas-agent-relay.sufianaser.workers.dev/mcp`. Initialize answered at protocol versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05; MCP `2026-07-28` (`server/discover`, `tools/list`, `tools/call`) verified by `verify-chatgpt-readiness.mjs` (35/35); `notifications/initialized` returns 202; `ping`, unknown methods and `tools/list` behave; `GET /mcp` answers 405 (the optional server-to-client stream is not offered). |
 | `401` with `WWW-Authenticate` pointing at the protected-resource metadata | Yes, with `resource_metadata`. |
 | Protected-resource metadata: `resource`, `authorization_servers` | Yes. |
 | Authorization-server metadata: `issuer` identical to the listed authorization server, endpoints, S256, `none` client auth | Yes (exact string match checked). |
@@ -38,7 +38,7 @@ Requirements are from OpenAI's "Authentication" page for MCP servers and the cus
 | Issuer identification (RFC 9207): `iss` in every authorization response, advertised with `authorization_response_iss_parameter_supported: true` | Yes, checked in the redirect. ChatGPT therefore uses its stable redirect URI `https://chatgpt.com/connector_platform_oauth_redirect`; the callback-id form `https://chatgpt.com/connector/oauth/{id}` also works. Both were run through the full flow. |
 | Redirect URIs | Only `chatgpt.com`, `claude.ai` and loopback hosts are accepted at authorization; anything else is refused. |
 | Refresh tokens | Issued, rotated, and accepted at once. Access tokens live 3600 seconds. |
-| Tool definitions | 54 tools; every name is valid, every tool has a real description and an object input schema, no `$ref` or `$defs`, one `tools/list` page of 39 KB. |
+| Tool definitions | 79 remote tools (94 local tools) with the current owner config; every name is valid, every tool has a real description and an object input schema, no `$ref` or `$defs`, one `tools/list` page. |
 | Tool hints | Every tool states `readOnlyHint`; every other tool states `destructiveHint`. ChatGPT decides confirmations from these, so routine reads, edits and checks inside the granted scope should not prompt. Rollback and memory deletion are marked destructive. |
 | Read-only pair `search` and `fetch` | Offered, read-only. They cover notes, work items and known conversations. |
 
@@ -98,4 +98,4 @@ Revocation is now exact and immediate: the grant count is right straight after a
 
 ## Not verified
 
-A real ChatGPT conversation, image results in ChatGPT, the number of tools your plan accepts, and ChatGPT's own confirmation behaviour. Everything above the line "Steps" was checked with scripts that behave like ChatGPT's client; they are not ChatGPT.
+Live ChatGPT write, interactive, and image tool calls against the `integrate/stage-d-fixes` (`2ddd1d0`) build (earlier interactive, desktop, and bridge connector runs passed on `feature/universal-desktop-control`), undeployed `relay/src/index.ts` changes (pending owner-authorized `wrangler deploy`), the Claude (`claude.ai`) side of the connector two-way, and plan-dependent limits across other ChatGPT tiers.

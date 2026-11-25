@@ -2,6 +2,32 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Antigravity Multi-Agent Swarm — Stage C/D/E hardening, UI integration & Red Team audit
+
+- **Tool/author:** Antigravity multi-agent swarm (Architect, Security, Desktop, MCP/Backend, QA, DevOps, Red Team).
+- **Branch:** `integrate/stage-d-fixes` (branched off `feature/universal-desktop-control` at `65febd5`; `develop` untouched; nothing pushed or deployed).
+- **Merged workstreams & commits:**
+  - `fix/ws1-security` (`157989c`, merged `1331615`): dangling symlink prevention in `src/policy.ts`, expanded path/write/redaction guards in `src/path-guard.ts` and `src/hub-guard.ts`, IPv6 private-range hardening in `src/netguard.ts`, `protectedPaths`/symlink checks in `src/skills.ts`, outbound/reply secret filtering and loopback subresource blocking in `src/bridge.ts` and `src/bridge-web.ts`, plus `test/security-hardening.test.ts`.
+  - `fix/ws3-mcp-relay` (`90d5d6a`, merged `a974690`): MCP `2026-07-28` header mirroring/forwarding and RPC timeout/abort + half-open WebSocket ping/pong handling in `src/relay-client.ts` and `relay/src/index.ts`, SSE/HTTP shutdown and `onerror` handling in `src/mcp-http.ts`, stdio cleanup in `src/mcp-server.ts`, `McpHub`/`HubHealth` concurrency/unhandled-rejection fixes in `src/mcp-hub.ts` and `src/hub-health.ts`, `SessionService` locking/rollback fixes in `src/sessions.ts`, `2026-07-28` readiness checks in `scripts/verify-chatgpt-readiness.mjs`, plus `test/mcp-relay-lifecycle.test.ts`.
+  - `fix/ws2-desktop` (`0374298`, merged `342cd58`): `close_window` enforced at `manage` tier and `close` approval in `src/desktop-guard.ts` / `src/interactive.ts`, lease-after-approval ordering, `DesktopHost` stdin EPIPE & spawn-error handling in `src/desktop-host.ts`, regex safety guard in `src/orchestrator.ts`, process/window checks in `scripts/desktop-host.ps1` and `src/integrations.ts`, plus `test/desktop-hardening.test.ts`.
+  - `fix/ws4-qa` (`46b4861`, merged `5a83cd3`): `.claude/**`, `ui/**`, `release/**` ignores in `eslint.config.mjs`, deterministic offsets in `test/bridge-monitor.test.ts`, new unit suites `test/guard-proxy.test.ts` and `test/cli.test.ts`.
+  - `fix/ws5-ui` (`09db688`, `ea18f3e`, merged `a4c13f4`): merged `ui-integration` RC1 packaging/readiness fixes (`ui/electron/daemon-cli.ts`, `ErrorNotice.tsx`) into the integrated repo, removed unused `join` in `ui/electron/desktop-api.ts`, narrowed `ErrorNotice` `isNotSetUp` to MCP `Tool <name> not found`, blocked companion `skills_*` in `ui/electron/local-api.ts`, hardened `ui/electron/main.ts` (`senderOf`, `showMain` routing, `companion.tray` lifecycle gating, optional `NAS_AGENT_UI_USER_DATA`), plus new UI unit tests (`daemon-cli.test.ts`, `local-api.test.ts`, `error-notice.test.tsx`).
+  - Stage D preservation & gate fixes (`4e447b5`, `a4c51dc`): preserved RC1 log/status and `relay/proposed/e2e-node.mjs` (`clientIdMetadataDocumentEnabled: false`), restored `eslint.config.mjs` `nodeGlobals`, and fixed async RTL `waitFor` in `ui/test/renderer/error-notice.test.tsx`.
+  - Stage E Red Team remediation (`2ddd1d0`): independent Red Team audit identified 14 findings (P0–P3) across `relay/src/index.ts`, `scripts/desktop-host.ps1`, `src/bridge-monitor.ts`, `src/bridge-web.ts`, `src/bridge.ts`, `src/browser.ts`, `src/daemon.ts`, `src/host-driver.ts`, `src/hub-guard.ts`, `src/interactive.ts`, `src/mcp-server.ts`, `src/orchestrator.ts`, `src/relay-client.ts`, `src/window-manager.ts`, `src/workbench.ts`, `ui/src/components/ErrorNotice.tsx` (`<bdi>` RTL wrapping), and `ui/src/screens/BridgeMonitoring.tsx`; all 14 closed with regression tests and re-audited to **`APPROVE WITH MINOR NOTES`**.
+- **Checks (actual results on `integrate/stage-d-fixes` @ `2ddd1d0`):**
+  - `npm run typecheck`: **PASS**
+  - `npm run lint`: **PASS** (0 errors, 0 warnings)
+  - `npm run build`: **PASS**
+  - `npm test`: **PASS** (**147/147** across 22 suites; `bridge-monitor.test.js` 5/5 flakiness check PASS)
+  - `npm --prefix relay run typecheck`: **PASS**
+  - `node relay/proposed/e2e-node.mjs`: **PASS** (16/16)
+  - `npm --prefix ui run verify`: **PASS** (lint + typecheck + **379/379** vitest across 36 files + assets/web/electron build)
+  - `node scripts/verify-remote.mjs data\config.json`: **PASS** (26/26; 79 remote tools, 0 leaks)
+  - `node scripts/verify-chatgpt-readiness.mjs data\config.json`: **PASS** (35/35; MCP `2026-07-28` discover/list/call PASS)
+  - `node scripts/verify-local.mjs data\config.json`: **15 PASS, 1 expected FAIL** (`bonsai-local` offline by design), **1 SKIP** (94 local tools)
+  - **NOT VERIFIED:** Cloudflare Worker live deploy (`relay/src/index.ts` changes require owner-authorized `wrangler deploy`), live PowerShell execution of `scripts/desktop-host.ps1`, live packaged Electron launch of `ui/electron/main.ts` IPC/tray/`userData` paths, live ChatGPT write/interactive/image calls against this build.
+- **Status & next:** Docs synced (uncommitted on `integrate/stage-d-fixes`); `develop` untouched; nothing pushed or deployed. Waiting on owner review/authorization before deploying `relay/` or merging into `develop`.
+
 
 ## 2026-11-25 — Claude — RC1 main window visibility (not resolved)
 

@@ -1,10 +1,40 @@
 # NAS Agent Pro — current status
 
-Updated: 2026-11-24, late evening (Asia/Baghdad)
+Updated: 2026-11-25 (Asia/Baghdad)
 Canonical path: `G:\PROJECTS\NAS Agent Pro` (the earlier `nas-agent`, `nas-agent-lab` and `nas-agent-remote` folders were merged into it: the repository at its root, experiments in `lab\`, remote clients' workspace in `remote\`; the last two are ignored by Git)
-Branch: `develop` (`feature/interactive-sessions` was merged into it at `1488b71`; the deployment work was done on `deploy/oauth-do-store`, then merged into `develop`). Rollback checkpoint tag: `rollback/pre-oauth-do-store` (repository state `1488b71`).
+Branch: `integrate/stage-d-fixes` (at `2ddd1d0`, staging branch off `feature/universal-desktop-control` with all 5 Stage C hardening/UI workstreams and Stage E Red Team remediation merged; `develop` remains untouched at `a1b1629`). Rollback checkpoint tags: `rollback/pre-oauth-do-store` (`1488b71`), `rollback/pre-desktop-control` (`a1b1629`).
 Remote: no Git remote configured; nothing pushed.
-Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`448f39d3-e233-4df3-9e7e-5fcef7adb568`** (OAuth storage moved from KV to the Durable Object, deployed 2026-11-24 on the owner's instruction). Previous version, the rollback target: `c8a167a6-6edf-4bcc-965a-0831ee7240e3`.
+Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`7e1697f5-0403-4157-b4d4-ceb4e275cd25`** (OAuth Durable Object storage + authorization-page `form-action` CSP fix, deployed 2026-11-24 on the owner's instruction; `relay/src/index.ts` changes on `integrate/stage-d-fixes` are **not deployed**). Earlier rollback targets: `448f39d3-e233-4df3-9e7e-5fcef7adb568`, `c8a167a6-6edf-4bcc-965a-0831ee7240e3`.
+
+## Stage C/D/E integration & Red Team audit (2026-11-25, branch `integrate/stage-d-fixes` @ `2ddd1d0`)
+
+- **Integrated state:** All 5 Stage C workstreams (`fix/ws1-security` `157989c`, `fix/ws3-mcp-relay` `90d5d6a`, `fix/ws2-desktop` `0374298`, `fix/ws4-qa` `46b4861`, `fix/ws5-ui` `ea18f3e` + RC1 packaging/readiness fixes `09db688`), RC1 state preservation (`4e447b5`), gate fixes (`a4c51dc`), and Stage E Red Team remediation (`2ddd1d0`) are merged onto `integrate/stage-d-fixes`. The Desktop UI (`ui/` + `docs/DESKTOP-UI.md`) and Skills Manager (`skills-daemon`, earlier merged at `ad438a7`) are now integrated alongside the backend on this branch.
+- **Red Team review:** Independent audit completed with final verdict **`APPROVE WITH MINOR NOTES`** — **14/14 findings (P0–P3) closed** and covered by regression tests (`test/security-hardening.test.ts`, `test/desktop-hardening.test.ts`, `test/mcp-relay-lifecycle.test.ts`, `ui/src/components/ErrorNotice.tsx`, `ui/src/screens/BridgeMonitoring.tsx`).
+- **Verification evidence (`integrate/stage-d-fixes` @ `2ddd1d0`):**
+  - `npm run typecheck`: **PASS**
+  - `npm run lint`: **PASS** (0 errors, 0 warnings)
+  - `npm run build`: **PASS**
+  - `npm test`: **PASS** (**147/147** across 22 suites; `bridge-monitor.test.js` 5/5 PASS)
+  - `npm --prefix relay run typecheck`: **PASS**
+  - `node relay/proposed/e2e-node.mjs`: **PASS** (16/16)
+  - `npm --prefix ui run verify`: **PASS** (lint + typecheck + **379/379** vitest across 36 files + assets/web/electron build)
+  - `node scripts/verify-remote.mjs data\config.json`: **PASS** (26/26; **79** remote tools, 0 leaks)
+  - `node scripts/verify-chatgpt-readiness.mjs data\config.json`: **PASS** (35/35; MCP `2026-07-28` `server/discover`, `tools/list`, `tools/call` PASS)
+  - `node scripts/verify-local.mjs data\config.json`: **15 PASS, 1 expected FAIL** (`bonsai-local` offline by design), **1 SKIP** (**94** local tools)
+- **NOT VERIFIED on `2ddd1d0`:**
+  - Live Cloudflare Worker deployment (`relay/src/index.ts` WebSocket/header-forwarding improvements require owner-authorized `wrangler deploy`).
+  - Live PowerShell execution of `scripts/desktop-host.ps1` changes after `2ddd1d0`.
+  - Live packaged Electron launch of `ui/electron/main.ts` IPC, `tray` lifecycle, and `NAS_AGENT_UI_USER_DATA` paths.
+  - Live ChatGPT write, interactive, and image tool calls against the `2ddd1d0` build (earlier acceptance passed on `feature/universal-desktop-control`).
+- **Remaining known limitations:**
+  - `halt` stops queued `Ledger` jobs only; active interactive workbench sessions are not halted by `halt` (desktop tools have their separate `desktop-stop`).
+  - `src/sessions.ts:204` (`fs_search`) regex matching remains unguarded (backlog outside Stage D/E scope); `assertSafeRegex` in `src/orchestrator.ts` conservatively rejects adjacent repeating quantifiers even on disjoint classes.
+  - `relay/` changes are undeployed; `develop` is untouched (`a1b1629`); nothing has been pushed.
+- **Next actionable steps (owner):**
+  1. Review `integrate/stage-d-fixes` (`2ddd1d0` + this docs sync).
+  2. Authorize `wrangler deploy` in `relay/` if you want the relay WebSocket cleanup and MCP `2026-07-28` header-forwarding improvements live.
+  3. Run a live ChatGPT check (and optional live `scripts/desktop-host.ps1` / packaged UI launch check) against the updated build.
+  4. Authorize merging `integrate/stage-d-fixes` into `develop` (and pushing if a Git remote is added).
 
 ## Current work: Universal Desktop Control (2026-11-25)
 
