@@ -358,3 +358,57 @@ Typecheck, lint, build and tests after each effective phase; no commit when they
   - After the fix, `verify-workflow` returned a 59 KB JPEG through the relay. The repeat from ChatGPT is **NOT VERIFIED**: the Chrome extension stopped answering, and the built-in browser is not signed in to ChatGPT.
 - **ChatGPT does not see the tools added since its last tool refresh** (`vision_view`, `desktop_status`). Its connector needs a "Refresh tools" in ChatGPT's settings, which is the owner's action.
 - **Desktop control from ChatGPT stays off.** `remote.interactive.computer` is false in the owner's config, so no desktop tool reaches ChatGPT. Turning it on, and choosing tiers and approvals, is the owner's decision.
+
+## 14. Legacy per-call driver replaced by the persistent host (2026-11-25, agent branch `legacy-driver-host`, merged bb24c9b)
+
+`computer_windows`, `computer_tree`, `computer_screenshot`, `computer_act` and `computer_task` jobs now run on the persistent desktop host through `hostDriver` (`src/host-driver.ts`). Before, each step started a new Windows PowerShell and compiled C#, taking about 4.2–4.5 s, with stalls of about 30 s.
+
+| Step | Host action(s) | Result (shape unchanged) |
+|---|---|---|
+| `list_windows` | `windows` (new) | `{ windows: [{ handle, title, app, pid, bounds }] }`, plus window state; dialogs now listed with `owner` |
+| `tree` | `window_bounds`, `uia_find` (up to 200) | `{ window, elements: [{ type, name, id, enabled, bounds }] }` |
+| `read_text` | `uia_find` (exact name), `uia_act read_text` (value, then text, then name) | `{ text }` |
+| `set_value`, `invoke` | `uia_find`, `uia_act` | `{ done }` |
+| `type_text` | `input type` (Unicode SendInput) | `{ done }` |
+| `press_key` | SendKeys notation translated to the `desktop_input` allowlist, then `input key` | `{ done }` |
+| `click` | `window_bounds` (inside check), `input click` | `{ done }` |
+| `close_window` | `close_app` for that window | `{ done }` |
+| `screenshot` | `window_bounds`, `capture` (denied applications blacked out), `png` (new), `drop` | `{ width, height, imageWidth, imageHeight, pngBase64 }` |
+
+- **Unchanged checks:** the per-window permission check, the foreground check, the point-inside and not-covered checks, the emergency stop (before every host call and between typed parts), and the facade's tiers, lease, approvals and audit. `computer_task` jobs use the daemon's shared host.
+- **`windowsDriver` and `scripts/computer-use.ps1`** remain only as the default for code without a host. Nothing in the daemon or the MCP servers uses them any more.
+- **Evidence:**
+  - Unit tests (`test/host-driver.test.ts`, 7); 101/101 in all.
+  - **Live on the final build, daemon restarted:**
+    - `verify-interactive-local` 8/8.
+    - `verify-local`: every computer-use check passes, including Ctrl+A and Delete emptying the editor (`""`); the one failure is `bonsai-local`, which is not started.
+    - `verify-input` 19/19, `verify-orchestrator` 10/10, `verify-guard` 16/16, `verify-windows` 16/16, `verify-vision` 12/12.
+  - **Gaps between `computer_*` calls** on the daemon after the switch: 0–2.7 s, including the verifier's own waits. Before: 4.2–4.5 s each.
+
+## 15. Real applications and owner configuration (2026-11-25)
+
+**Owner configuration** (on the owner's request; backup `data/config.backup-2026-11-25-pre-desktop.json`)
+
+- `computerUse`: `notepad.exe`, `figma.exe` and `photoshop.exe` permitted; `screenCapture` and `manage` on, on the PC.
+- `remote.interactive.computer` on, with `desktop`: Notepad at `manage`, Figma and Photoshop at `interact`. ChatGPT cannot launch or close them.
+- Approvals stay the default (launch and close). Remote display and region pictures stay refused.
+- Remote now offers 74 tools. `verify-workflow` checks desktop tools against this switch (43/43).
+
+**Photoshop 2027: VERIFIED (UI route), isolated document**
+
+1. Restored and focused.
+2. On the Home screen (a web view, which ignores Ctrl+N), clicked "New file".
+3. In the New Document dialog (a web view, which ignores Enter), clicked "Create": an isolated `Untitled-1` was created.
+4. Typed through the Type tool: the type layer was named exactly "اختبار NAS Agent Pro ١٢٣".
+5. Ctrl+W, then "No" in the native save dialog pressed through UI Automation (`desktop_find` + `desktop_element invoke`). The document closed unsaved, and Photoshop was minimised as it was.
+
+Recorded as evidence in the registry: visual window, capture, click, type_text, keys; UIA invoke.
+
+**Defect found and fixed** (52637f1): Photoshop's dialogs are windows owned by its main window and were not listed. Owned windows with a title are now listed with `owner`; the per-process permission check is unchanged.
+
+**Figma: PARTLY VERIFIED, stopped by the guard**
+
+- Focus, Ctrl+N (a new `Untitled` file in its own tab, confirmed by the window title) and pictures worked. Recorded as visual window and capture evidence.
+- Before typing, the active tab had switched back to the owner's document, while the Figwright plugin showed activity from another session on that file. The run stopped without input.
+- The empty `Untitled` tab created by the test is still open.
+- Typing in Figma remains NOT VERIFIED until Figma is free.

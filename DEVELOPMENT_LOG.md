@@ -2,6 +2,28 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude (lead) and one agent — desktop control enabled, real applications, legacy driver replaced
+
+- **Request (owner):** finish the ChatGPT acceptance tests before develop: refresh tools; enable authorised desktop control and screen capture under the existing policy; test Figma and Photoshop on isolated documents; replace the legacy driver; verify screenshots, Arabic and multi-step tasks; merge into develop only after the checks; then the Desktop UI and Mini & Pets.
+- **Owner config:** changed on request, backup kept (`data/config.backup-2026-11-25-pre-desktop.json`):
+  - `computerUse`: Notepad, Figma and Photoshop, with `screenCapture` and `manage`.
+  - Remote: `computer` on, with tiers Notepad=manage and Figma/Photoshop=interact; approvals default.
+  - Daemon restarted. Remote offers 74 tools. `verify-workflow` made config-aware (43/43).
+- **Photoshop:** VERIFIED through the NAS tools on an isolated `Untitled-1`, and recorded as registry evidence:
+  - a new document from the Home screen and the New Document dialog;
+  - an Arabic type layer named exactly "اختبار NAS Agent Pro ١٢٣";
+  - closed unsaved through UI Automation "No".
+  - Found and fixed (52637f1): owned dialogs were not listed.
+- **Figma:** partly verified (focus, new file, title check, pictures). The guard stopped before typing because the active tab returned to the owner's document while Figwright showed another session working on it. One empty `Untitled` tab is left open.
+- **Agent branch `legacy-driver-host` (d42ab88), merged bb24c9b:** `computer_*` and `computer_task` run on the persistent host.
+  - Live on the final build: `verify-interactive-local` 8/8; `verify-local` computer section all PASS, including Ctrl+A + Delete leaving `""`.
+  - `verify-input` 19/19, `verify-orchestrator` 10/10, `verify-guard` 16/16, `verify-windows` 16/16, `verify-vision` 12/12.
+  - Gaps between `computer_*` calls 0–2.7 s, against 4.2–4.5 s before.
+  - Tests 101/101, typecheck and lint PASS.
+- **Blocked:**
+  - The ChatGPT tool refresh and the ChatGPT acceptance run. The Chrome extension keeps reconnecting and loses its tab group (three browsers connected: SUFYAN, ALI, and a macOS one), and the built-in browser is not signed in.
+  - The develop merge waits for the ChatGPT run.
+
 ## 2026-11-25 — Claude (lead) and three Claude agents — phases 4–6 in parallel, merge, integration, ChatGPT check
 
 - **Request (owner):** "run more than one agent for the remaining work"; then: merge, remove the Ctrl+A and Arabic input defects, verify everything including from ChatGPT, and merge into develop only after the gates pass. No push.

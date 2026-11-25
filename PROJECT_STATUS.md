@@ -40,7 +40,13 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
   - The connector was used through the relay. It exposed a full-page screenshot timeout, now fixed (JPEG, plus a fallback to the visible part).
   - The repeat run from ChatGPT is NOT VERIFIED: the Chrome extension stopped answering, and the built-in browser is not signed in.
   - ChatGPT needs a connector "Refresh tools" to see `vision_view` and `desktop_status`.
-- **Owner decisions pending:**
+- **Later on 2026-11-25 (sections 14–15):**
+  - The legacy per-call driver is replaced by the persistent host (all live checks pass on the final build; tests 101/101).
+  - Desktop control is enabled in the owner config on request.
+  - Photoshop is VERIFIED on an isolated document.
+  - Figma is partly verified: stopped by the guard while another session used the owner's file.
+  - The ChatGPT acceptance run and the develop merge wait for browser access.
+- **Owner decisions pending (earlier list, partly done):**
   - Enable `remote.interactive.computer`, with tiers and approvals, for desktop control from ChatGPT.
   - Enable `computerUse.manage` and `screenCapture` locally.
   - Approve tests on the target applications.
