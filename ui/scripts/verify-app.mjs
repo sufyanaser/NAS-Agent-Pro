@@ -69,7 +69,7 @@ try {
   check('window title is the product name', (await win.title()).includes('NAS Agent Pro'), await win.title());
   const exposure = await win.evaluate(() => ({ require: typeof require, process: typeof process, nas: Object.keys(window.nas ?? {}).sort().join(',') }));
   check('renderer has no Node access (no require, no process)', exposure.require === 'undefined' && exposure.process === 'undefined', JSON.stringify(exposure));
-  check('the preload exposes exactly nine narrow members, none of them a generic tool call', exposure.nas === 'companion,control,getSnapshot,onEvent,onSettings,onState,openApp,request,setSettings', exposure.nas);
+  check('the preload exposes exactly ten narrow members (voice added for push-to-talk), none of them a generic tool call', exposure.nas === 'companion,control,getSnapshot,onEvent,onSettings,onState,openApp,request,setSettings,voice', exposure.nas);
   const refusedByMain = await win.evaluate(async () => { try { await window.nas.companion.drop(); return 'allowed'; } catch (error) { return String(error.message).includes('Refused') ? 'refused' : String(error.message); } });
   check('the main window is refused the companion window controls (the main process checks which window is asking)', refusedByMain === 'refused', refusedByMain);
 
