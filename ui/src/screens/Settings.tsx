@@ -3,6 +3,7 @@ import type { CompanionSettings, LanguageChoice, ThemeChoice } from '../../share
 import { useSpeechSupport } from '../companion/speech';
 import { Segmented } from '../components/Segmented';
 import { pillOf } from '../components/StatusPill';
+import { SetupCard } from '../setup/Wizard';
 import { useApp } from '../state/app-state';
 
 export function Settings(): ReactNode {
@@ -45,6 +46,7 @@ export function Settings(): ReactNode {
           <div><button type="button" className="btn" onClick={resetPosition}>{t('settings.companionReset')}</button></div>
         </div>
       </section>
+      <SetupCard />
       <section className="card" aria-labelledby="set-connection">
         <h2 id="set-connection">{t('settings.connection')}</h2>
         <p className="page-intro">{t('settings.connectionHint')}</p>

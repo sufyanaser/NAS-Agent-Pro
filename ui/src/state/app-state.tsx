@@ -20,6 +20,8 @@ export interface AppValue {
   request: NasBridge['request'];
   /** The main-process bridge, or undefined outside the desktop shell. Components use it for the companion window and the halt switch only. */
   bridge: NasBridge | undefined;
+  /** The main process says the setup wizard has never been completed (the main window opens it once). */
+  firstRun: boolean;
 }
 
 const NOT_IN_ELECTRON: DaemonState = {
@@ -43,6 +45,7 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
   const [settings, setSettingsState] = useState<UiSettings>(DEFAULT_SETTINGS);
   const [systemLanguage, setSystemLanguage] = useState('en');
   const [systemDark, setSystemDark] = useState(systemPrefersDark);
+  const [firstRun, setFirstRun] = useState(false);
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -57,7 +60,7 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
     let active = true;
     void bridge.getSnapshot().then((snapshot) => {
       if (!active) return;
-      setState(snapshot.state); setFeed(snapshot.feed); setSettingsState(snapshot.settings); setSystemLanguage(snapshot.systemLanguage);
+      setState(snapshot.state); setFeed(snapshot.feed); setSettingsState(snapshot.settings); setSystemLanguage(snapshot.systemLanguage); setFirstRun(snapshot.firstRun === true);
     });
     const offState = bridge.onState((next) => setState(next));
     const offEvent = bridge.onEvent((entry) => setFeed((current) => [...current.slice(-499), entry]));
@@ -85,9 +88,9 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
     num: (n) => formatNumber(lang, n),
     time: (iso) => formatTime(lang, iso),
     dateTime: (iso) => formatDateTime(lang, iso),
-    bridge,
+    bridge, firstRun,
     request: (req) => (bridge ? bridge.request(req) : Promise.resolve({ ok: false as const, error: 'This window has no connection to the daemon.' })),
-  }), [state, feed, settings, setSettings, lang, dir, theme, bridge]);
+  }), [state, feed, settings, setSettings, lang, dir, theme, bridge, firstRun]);
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

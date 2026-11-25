@@ -1,3 +1,6 @@
+import { wizardEn } from './wizard.en';
+import { workspaceEn } from './workspace.en';
+
 export const en = {
   'app.name': 'NAS Agent Pro',
   'app.tagline': 'Execution platform for ChatGPT',
@@ -249,6 +252,7 @@ export const en = {
   'settings.voiceState': 'Voice output: {n} Windows voices installed. Arabic voice: {arabic}.',
   'settings.voiceNone': 'No Windows voice is available, so spoken status cannot work.',
   'settings.voiceInput': 'Voice input is not built. It needs a speech engine that the owner has not chosen yet.',
+  ...wizardEn, ...workspaceEn, // setup wizard and agent workspace (own files)
 } as const;
 
 export type MessageKey = keyof typeof en;

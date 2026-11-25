@@ -1,6 +1,7 @@
 // The only requests the renderer may make of the daemon. They are fixed, validated in the main process, and each result is re-validated
 // before it is handed back. Every one maps to one existing tool of the daemon's local MCP endpoint (names in comments).
 import { JOB_STATUSES, type JobOrigin, type JobStatus } from './contracts.js';
+import type { WorkbenchRequest, WorkbenchResults } from './api-workbench.js';
 
 export interface TaskSummary {
   id: string; kind: string; origin: JobOrigin; status: JobStatus; source: string; destination: string | null; engine: string | null; expectedSha256: string | null;
@@ -23,9 +24,10 @@ export type ApiRequest =
   | { method: 'hub.tools'; server: string }                        // hub_list_tools (starts the server if it is not running)
   | { method: 'memory.search'; query?: string }                    // memory_search
   | { method: 'memory.get'; id: string }                           // memory_get
-  | { method: 'work.list'; status?: WorkStatus };                  // work_list
+  | { method: 'work.list'; status?: WorkStatus }                   // work_list
+  | WorkbenchRequest;                                              // setup wizard and agent workspace (shared/api-workbench.ts)
 
-export interface ApiResults {
+export interface ApiResults extends WorkbenchResults {
   'tasks.list': TaskSummary[]; 'tasks.detail': TaskDetail; 'tasks.cancel': { cancelled: boolean }; 'hub.servers': HubServer[]; 'hub.tools': HubTool[];
   'memory.search': NoteSummary[]; 'memory.get': Note | null; 'work.list': WorkItem[];
 }

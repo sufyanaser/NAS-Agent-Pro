@@ -1,7 +1,7 @@
 import type { IconName } from '../components/Icon';
 import type { MessageKey } from '../i18n';
 
-export type RouteId = 'overview' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings';
+export type RouteId = 'overview' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings' | 'setup';
 
 export interface RouteSpec {
   id: RouteId;
@@ -15,7 +15,7 @@ export interface RouteSpec {
 
 export const ROUTES: RouteSpec[] = [
   { id: 'overview', icon: 'overview', title: 'nav.overview', built: true },
-  { id: 'workspace', icon: 'workspace', title: 'nav.workspace', built: false, planned: { about: 'planned.workspace', tools: ['session_open', 'fs_list', 'fs_read', 'fs_edit', 'run_command', 'verify'] } },
+  { id: 'workspace', icon: 'workspace', title: 'nav.workspace', built: true },
   { id: 'tasks', icon: 'tasks', title: 'nav.tasks', built: true },
   { id: 'mcp', icon: 'mcp', title: 'nav.mcp', built: true },
   { id: 'bridge', icon: 'bridge', title: 'nav.bridge', built: false, planned: { about: 'planned.bridge', tools: ['bridge_status', 'bridge_conversations', 'bridge_messages', 'bridge_handoff'] } },
@@ -26,7 +26,11 @@ export const ROUTES: RouteSpec[] = [
   { id: 'settings', icon: 'settings', title: 'nav.settings', built: true },
 ];
 
+/** The setup wizard: opened on the first run and from Settings, not listed in the navigation. */
+export const SETUP_ROUTE: RouteSpec = { id: 'setup', icon: 'settings', title: 'nav.setup', built: true };
+
 export function routeFromHash(hash: string): RouteSpec {
   const id = hash.replace(/^#\/?/, '');
+  if (id === 'setup') return SETUP_ROUTE;
   return ROUTES.find((route) => route.id === id) ?? ROUTES[0]!;
 }

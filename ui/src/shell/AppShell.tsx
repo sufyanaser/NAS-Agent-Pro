@@ -9,6 +9,8 @@ import { Overview } from '../screens/Overview';
 import { Planned } from '../screens/Planned';
 import { Settings } from '../screens/Settings';
 import { Tasks } from '../screens/Tasks';
+import { Wizard, useFirstRunWizard } from '../setup/Wizard';
+import { Workspace } from '../workspace/Workspace';
 import { useApp } from '../state/app-state';
 import { ROUTES, routeFromHash, type RouteSpec } from './routes';
 import type { ThemeChoice } from '../../shared/contracts';
@@ -24,6 +26,8 @@ function Screen({ route }: { route: RouteSpec }): ReactNode {
     case 'tasks': return <Tasks />;
     case 'mcp': return <Mcp />;
     case 'memory': return <Memory />;
+    case 'workspace': return <Workspace />;
+    case 'setup': return <Wizard />;
     default: return <Planned route={route} />;
   }
 }
@@ -41,6 +45,7 @@ function useHashRoute(): RouteSpec {
 export function AppShell(): ReactNode {
   const { t, lang, dir, settings, setSettings } = useApp();
   const route = useHashRoute();
+  useFirstRunWizard();
   const nav = useRef<HTMLElement>(null);
   const indicator = useRef<HTMLSpanElement>(null);
   const page = useRef<HTMLDivElement>(null);

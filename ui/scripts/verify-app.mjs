@@ -5,7 +5,7 @@
 // The only change it makes to the daemon is that one harmless task (it hashes package.json and compares it with itself).
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -47,6 +47,8 @@ async function daemonTool(name, args = {}) {
 }
 
 const profile = mkdtempSync(join(tmpdir(), 'nas-ui-verify-'));
+// A fresh profile would open the setup wizard first (first run); these checks start from a completed setup.
+writeFileSync(join(profile, 'ui-settings.json'), JSON.stringify({ setup: { completedAt: new Date().toISOString() } }));
 // Playwright's own Electron launcher does not cope with an ES-module main process, so the real app is started normally and driven over the
 // Chrome DevTools protocol, which reaches the same window and the same page.
 const debugPort = 9400 + Math.floor(Math.random() * 400);

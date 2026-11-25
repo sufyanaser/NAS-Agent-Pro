@@ -119,7 +119,7 @@ const pageOf = (session, companion) => session.browser.contexts()[0]?.pages().fi
 
 const profile = mkdtempSync(join(tmpdir(), 'nas-ui-companion-'));
 const START = { x: 400, y: 300 };
-writeFileSync(join(profile, 'ui-settings.json'), JSON.stringify({ theme: 'dark', language: 'en', companion: { enabled: false, speak: false, tray: true, x: START.x, y: START.y, docked: null } }));
+writeFileSync(join(profile, 'ui-settings.json'), JSON.stringify({ theme: 'dark', language: 'en', companion: { enabled: false, speak: false, tray: true, x: START.x, y: START.y, docked: null }, setup: { completedAt: new Date().toISOString() } }));
 let halted = false;
 let app;
 try {
