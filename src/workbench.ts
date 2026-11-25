@@ -10,6 +10,7 @@ import { BridgeService } from './bridge.js';
 import { DesktopHost } from './desktop-host.js';
 import { Vision } from './vision.js';
 import { WindowManager } from './window-manager.js';
+import { InputControl } from './input-control.js';
 import { readStop } from './desktop-guard.js';
 
 /**
@@ -58,7 +59,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const stopWatch = host ? setInterval(() => { if (host.telemetry().running && readStop(config.stateDir).stopped) host.stop(); }, 1_000) : undefined;
   stopWatch?.unref();
   const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision) : undefined;
-  const computer = wantsComputer ? new ComputerFacade(config, db, undefined, vision?.vision, host ? new WindowManager(host, config) : undefined) : undefined;
+  const computer = wantsComputer ? new ComputerFacade(config, db, undefined, vision?.vision, host ? new WindowManager(host, config) : undefined, host ? new InputControl(host, config) : undefined) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const localBench: Workbench = {
     origin: 'local', config, policy: local, git: gitReady, browser, computer, vision,

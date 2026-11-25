@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { DatabaseSync } from 'node:sqlite';
 import * as z from 'zod/v4';
-import type { Config, JobOrigin } from './types.js';
+import type { Config, DesktopTier, JobOrigin } from './types.js';
 import type { McpHub } from './mcp-hub.js';
 import { assertPublicUrl } from './netguard.js';
 import { parseComputerSteps, windowsDriver, type ComputerAction, type ComputerDriver } from './computer-use.js';
@@ -11,6 +11,7 @@ import { IMAGE_BUDGET, MIN_BUDGET, type Vision } from './vision.js';
 import type { DesktopHost } from './desktop-host.js';
 import type { WindowManager } from './window-manager.js';
 import { ApprovalRequired, DesktopGuard, approvalAnswer, assertNotStopped, deniedApps, listApprovals, readStop, setStop, tierFor, tierOfStep, type ApprovalAction } from './desktop-guard.js';
+import { registerInputTools, type DesktopGate, type InputControl } from './input-control.js';
 
 /**
  * Interactive browser and desktop tools for ChatGPT, built on components that already exist: the hosted Playwright MCP
@@ -137,12 +138,37 @@ export class BrowserFacade {
 
 // ---- computer use --------------------------------------------------------------------------------------------------
 
-export class ComputerFacade {
+export class ComputerFacade implements DesktopGate {
   private readonly lease = new Lease('desktop', 120_000);
   private chain: Promise<unknown> = Promise.resolve();
   private readonly guard: DesktopGuard;
   constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision,
-    private readonly windows?: WindowManager) { this.guard = new DesktopGuard(config, db); }
+    private readonly windows?: WindowManager, private readonly input?: InputControl) { this.guard = new DesktopGuard(config, db); }
+
+  appsAt(origin: JobOrigin, tier: DesktopTier): string[] { return this.guard.appsAt(origin, tier); }
+
+  /**
+   * The gate for the UI Automation and input tools (src/input-control.ts): the stop and the tier, the lease, the owner's approval for
+   * `act` when configured, one call at a time with the driver's steps, and an audit record of the outcome either way.
+   */
+  async guarded<T>(origin: JobOrigin, tier: DesktopTier, action: string, detail: string, work: (apps: string[]) => Promise<T>, approval?: { args: unknown; id?: string }): Promise<T> {
+    const started = Date.now();
+    let used: string | undefined;
+    try {
+      const apps = this.appsFor(origin, tier);
+      this.lease.take(origin);
+      if (approval && tier !== 'observe') used = this.approve(origin, 'act', detail, approval.args, approval.id);
+      const task = this.chain.then(() => work(apps));
+      this.chain = task.catch(() => undefined);
+      const value = await task;
+      recordAudit(this.db, origin, `desktop:${action}`, `${detail}${used ? ` approval ${used}` : ''} ok ${Date.now() - started} ms`);
+      return value;
+    } catch (error) {
+      const outcome = error instanceof ApprovalRequired ? 'waiting for approval' : 'refused or failed';
+      recordAudit(this.db, origin, `desktop:${action}`, `${detail} ${outcome} ${Date.now() - started} ms: ${error instanceof Error ? error.message.slice(0, 120) : 'error'}`);
+      throw error;
+    }
+  }
 
   get apps(): string[] { return this.config.computerUse?.enabled ? this.config.computerUse.allowedApps : []; }
 
@@ -231,6 +257,7 @@ export class ComputerFacade {
     }));
     if (this.vision) this.registerDesktop(server, origin, this.vision);
     if (this.windows && this.vision) this.registerWindows(server, origin, this.windows, this.vision);
+    if (this.input) registerInputTools(server, origin, this, this.input, NOTICE);
   }
 
   private registerDesktop(server: McpServer, origin: JobOrigin, vision: Vision): void {
