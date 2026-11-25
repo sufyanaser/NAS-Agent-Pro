@@ -78,7 +78,11 @@ function createMainWindow(): void {
   });
   mainWindow = window;
   window.setMenuBarVisibility(false);
-  window.once('ready-to-show', () => window.show());
+  // The window is revealed by the first of three events: ready to show, page loaded, or page failed to load. A single event that never fires must not leave it hidden.
+  const reveal = (): void => { if (!window.isDestroyed() && !window.isVisible()) window.show(); };
+  window.once('ready-to-show', reveal);
+  window.webContents.once('did-finish-load', reveal);
+  window.webContents.once('did-fail-load', reveal);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   // Every permission is refused; the only exception is the voice rule (microphone, own window, during its push-to-talk session), see electron/voice.ts.
