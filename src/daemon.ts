@@ -11,6 +11,7 @@ import { McpHub } from './mcp-hub.js';
 import { AgentEvents } from './events.js';
 import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
 import { createWorkbenches, type Workbenches } from './workbench.js';
+import { readStop } from './desktop-guard.js';
 
 function acquireLock(stateDir: string): () => void {
   const path = join(stateDir, 'daemon.lock');
@@ -69,20 +70,29 @@ export class Daemon {
     const controller = new AbortController();
     this.active = controller;
     if (this.stopping) controller.abort();
-    let interruption: 'cancel' | 'halt' | undefined;
-    const watch = setInterval(() => {
+    let interruption: 'cancel' | 'halt' | 'desktop-stop' | undefined;
+    const checkStop = (): void => {
       if (this.ledger.get(job.id)?.cancelRequested) { interruption = 'cancel'; controller.abort(); }
+      else if (readStop(this.config.stateDir).stopped) { interruption = 'desktop-stop'; controller.abort(); }
       else if (this.ledger.halted()) { interruption ??= 'halt'; controller.abort(); }
-    }, Math.min(this.config.pollMs, 250));
+    };
+    const watch = setInterval(checkStop, Math.min(this.config.pollMs, 250));
     try {
+      checkStop();
+      controller.signal.throwIfAborted();
       const policy = job.origin === 'remote' ? this.remote : this.policy;
       if (!policy) throw new Error('Remote control is not configured');
       this.events.emit({ type: 'task.started', at: new Date().toISOString(), id: job.id, kind: job.kind, origin: job.origin ?? 'local', attempt: job.attempts });
       const result = await this.executor(job, policy, controller.signal, this.config,
         { bridge: (job.origin === 'remote' ? this.benches.remote : this.benches.local)?.bridge, computer: this.benches.computerDriver });
+      checkStop();
+      // A completed external action cannot be rolled back by cancellation.
+      // Never report a job as successful once the emergency stop was observed.
+      controller.signal.throwIfAborted();
       this.ledger.finish(job.id, 'succeeded', result, null);
     } catch (error) {
       if (this.ledger.get(job.id)?.cancelRequested || interruption === 'cancel') this.ledger.finish(job.id, 'cancelled', null, 'Cancelled');
+      else if (interruption === 'desktop-stop') this.ledger.finish(job.id, 'cancelled', null, 'Cancelled by desktop emergency stop; inspect any external side effects before retrying');
       else if (controller.signal.aborted) {
         const reason = this.stopping ? 'Daemon stopping' : 'Halt switch set';
         const status = this.ledger.requeue(job.id, reason);
@@ -126,7 +136,7 @@ export class Daemon {
           this.lastHalted = halted;
         }
         let job: Job | null = null;
-        try { job = this.ledger.claim(); }
+        try { if (!readStop(this.config.stateDir).stopped) job = this.ledger.claim(); }
         catch (error) { this.options.log?.(`claim failed: ${error instanceof Error ? error.message : String(error)}`); }
         if (!job) { await new Promise((resolve) => setTimeout(resolve, this.config.pollMs)); continue; }
         try { await this.runJob(job); }

@@ -5,6 +5,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { Daemon } from '../src/daemon.js';
 import { Ledger } from '../src/ledger.js';
+import { clearStop, setStop } from '../src/desktop-guard.js';
 import type { Config, Job } from '../src/types.js';
 
 function fixture(extra: Partial<Config> = {}): { root: string; config: Config; cleanup: () => void } {
@@ -159,4 +160,57 @@ test('an execution error fails the job once and the daemon keeps serving', async
     assert.equal(ledger.get(bad)?.status, 'failed');
     assert.equal(ledger.get(bad)?.attempts, 1);
   } finally { ledger.close(); fx.cleanup(); }
+});
+
+
+test('desktop emergency stop blocks queued jobs until both owner stop switches are cleared', async () => {
+  const fx = fixture();
+  const ledger = new Ledger(fx.config.stateDir);
+  let calls = 0;
+  const daemon = new Daemon(fx.config, { handleSignals: false, execute: async () => { calls += 1; return '{}'; } });
+  setStop(fx.config.stateDir, 'PC', 'test stop');
+  const id = ledger.submit({ kind: 'verify_file', source: join(fx.config.readRoots[0]!, 'x') });
+  const running = daemon.run();
+  try {
+    await new Promise((done) => setTimeout(done, 180));
+    assert.equal(ledger.get(id)?.status, 'queued');
+    assert.equal(calls, 0);
+    ledger.setHalted(true);
+    clearStop(fx.config.stateDir);
+    await new Promise((done) => setTimeout(done, 180));
+    assert.equal(ledger.get(id)?.status, 'queued');
+    assert.equal(calls, 0);
+    ledger.setHalted(false);
+    await until(() => ledger.get(id)?.status === 'succeeded', 'job after owner resume');
+    assert.equal(calls, 1);
+  } finally {
+    daemon.stop();
+    await running;
+    ledger.close();
+    fx.cleanup();
+  }
+});
+
+test('desktop emergency stop cancels an active queued job without automatically retrying it on resume', async () => {
+  const fx = fixture();
+  const ledger = new Ledger(fx.config.stateDir);
+  let calls = 0;
+  const daemon = new Daemon(fx.config, { handleSignals: false, execute: (job, policy, signal) => { calls += 1; return blocking(job, policy, signal); } });
+  const id = ledger.submit({ kind: 'verify_file', source: join(fx.config.readRoots[0]!, 'x') });
+  const running = daemon.run();
+  try {
+    await until(() => calls === 1, 'job execution');
+    setStop(fx.config.stateDir, 'PC', 'test active stop');
+    await until(() => ledger.get(id)?.status === 'cancelled', 'desktop stop cancellation');
+    assert.match(ledger.get(id)?.error ?? '', /desktop emergency stop/);
+    clearStop(fx.config.stateDir);
+    await new Promise((done) => setTimeout(done, 180));
+    assert.equal(ledger.get(id)?.status, 'cancelled');
+    assert.equal(calls, 1);
+  } finally {
+    daemon.stop();
+    await running;
+    ledger.close();
+    fx.cleanup();
+  }
 });
