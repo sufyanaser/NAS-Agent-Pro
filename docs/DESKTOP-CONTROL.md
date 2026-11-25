@@ -201,3 +201,160 @@ Typecheck, lint, build and tests after each effective phase; no commit when they
 - Approvals in the companion UI; the CLI only for now.
 - Masking of owned or child windows of denied applications (only top-level windows are blacked out).
 - Remote desktop enablement in the owner's config, which is the owner's decision.
+
+## 10. Phase 4 result: UI Automation and Input Control (2026-11-25, agent branch `phase4-input`, merged)
+
+**What was built** (`src/input-control.ts`, `scripts/desktop-input.cs`, `scripts/desktop-uia.cs`, and new actions `uia_find`, `uia_act` and `input` in the persistent host)
+
+- **`desktop_find` (observe).**
+  - Searches a window's controls with UI Automation. Name and text match as parts, ignoring case; automationId and controlType match exactly.
+  - Each element comes with an id, screen bounds, patterns, state and `center`, its click point in window coordinates.
+  - Ids last ten minutes. Every use checks again that the element exists and belongs to that window's process.
+- **`desktop_element`.**
+  - `read` needs observe.
+  - `invoke`, `toggle`, `select`, `expand`, `collapse`, `set_value` and `scroll_into_view` need interact and count as the `act` approval action.
+  - The state is read back after each operation. A pattern call that hangs because of a modal dialog is answered as pending after 5 s.
+- **`desktop_input` (interact, `act` approval).**
+  - Actions: click, double click and right click at window coordinates or on an element; drag; scroll; type; key combinations.
+  - Everything goes through SendInput:
+    - **Text** is sent as Unicode (`KEYEVENTF_UNICODE`; surrogate pairs as two units; newline as Enter, tab as Tab), so any text arrives exactly, **Arabic included, whatever the keyboard layout**.
+    - **Shortcuts** are fixed virtual-key codes with the modifiers pressed and released around them, so **Ctrl+A stays Ctrl+A under an Arabic layout**.
+  - Keys are an allowlist checked by both the daemon and the host: Ctrl, Shift and Alt with letters, digits, F1–F12 and the navigation and editing keys. Never the Windows key, any Ctrl+Alt, Alt+F4, Alt+Tab, Alt+Esc, Alt+Space or Ctrl+Esc.
+- **Checks in the host on every input call.**
+  - The window belongs to a permitted application at interact.
+  - It is in the foreground after a keyless focus.
+  - Every point is inside the window and not covered by another application's window.
+  - Text goes in parts of 64 characters, with the foreground and the emergency stop checked again between parts.
+- **The phase 1 defect.** `computer_act` and `computer_task` keep their per-call driver, which now uses the same SendInput helper (`^a` is Ctrl+A), focuses without a key tap, and reads and writes UTF-8 so Arabic survives.
+
+**Evidence**
+
+- Unit tests (`test/input-control.test.ts`, 6).
+- Live (`node scripts/verify-input.mjs`, **19/19**, run again on the merged build):
+  - Notepad: type, Ctrl+A, Delete, then "مرحبا بالعالم 123 NAS" plus a mixed line, read back exactly.
+  - `computer_act ^a` selects all, and its typed Arabic reads back.
+  - In the test window, under its own Arabic layout (04010801) and again under English (04090409): Ctrl+A arrived as Control+A and the retyped Arabic and mixed text read back exactly; the layout was restored.
+  - Toggle, select, double and right click, scroll, and a drag of exactly (150,100) were all read back.
+  - Refused: a point outside the window, five forbidden combinations, a non-permitted application, an observe-tier application, the emergency stop before a call and in the middle of typing.
+  - Host latency p50 about 0.12–0.17 s.
+- **The two defects carried since phase 1 are gone on the daemon.**
+  - `verify-interactive-local` passed 8/8 on three runs. A fourth, the first after a restart, failed once because the old per-call driver stalled for about 30 s on one `list_windows`; the audit log shows the same stalls before phase 4 (see section 13).
+  - `verify-local`: the keyboard read-back now passes (22/23; the one failure is the optional local model `bonsai-local`, which is started by hand).
+
+**Not verified**
+
+- Remote input approval through the relay.
+- A point covered by another application's window, live.
+- Swapped mouse buttons.
+- Elevated target windows (Windows may drop their input silently).
+- Applications other than Notepad and the test window.
+
+## 11. Phase 5 result: integration registry and MCP hub health (2026-11-25, agent branch `phase5-integrations`, merged)
+
+**What was built** (`src/integrations.ts`, `src/app-probe.ts`, `src/hub-health.ts`, and `McpHub.advertisedTools()`)
+
+- **Registry.**
+  - Covers the owner's ten target applications plus Notepad.
+  - For each application, the routes in the required order: native API → MCP → UI Automation → visual. Each route shows whether it is available on this PC now (and why) and its status from evidence: VERIFIED, PARTLY VERIFIED, FAILED or NOT VERIFIED.
+  - The recommended route is the first verified available one; otherwise a labelled unverified one.
+  - Evidence is stored in `integration_evidence`. **No MCP tool can write evidence:** an AI saying something works is not a test.
+- **Read-only detection.**
+  - Sources: uninstall keys, App Paths, packaged applications, processes with their paths, known folders, and the configured paths.
+  - It also notes which hub servers relate to each application and the PC and remote tiers.
+- **Hub health.** Per hosted server: reachable, tools advertised, permitted tools missing, tools/list latency, cold start, last error, last healthy time. Results are cached for 30 s.
+- **Tools.** `desktop_integrations` and `mcp_hub_status`, both read-only and **on the PC connection only**. They name installed programs and the hosted servers, and the hub is never exposed through the relay.
+
+**Evidence**
+
+- Unit tests (`test/integrations.test.ts`, 8).
+- Live (`node scripts/verify-integrations.mjs`, **11/11**, run again on the merged build):
+  - Hub: `dc` 25 tools, 16 ms warm; `playwright` 25 tools, 2 ms warm. A deliberately stopped server was reported UNREACHABLE.
+  - **Installed:** Figma 126.12.7, Photoshop, Illustrator, Premiere Pro and After Effects 2027, Claude Desktop, Codex (CLI and the packaged app), Notepad.
+  - **Not found:** DaVinci Resolve, Cubase, VS Code.
+  - Every target route is **NOT VERIFIED**. Notepad recommends UI Automation (VERIFIED).
+
+**Not done**
+
+- Testing the target applications, which needs the owner's approval.
+- A CLI to record evidence.
+- Native API adapters.
+- Figwright in the hub configuration.
+
+## 12. Phase 6 result: Task Orchestrator (2026-11-25, agent branch `phase6-orchestrator`, merged)
+
+**What was built** (`src/orchestrator.ts`, `src/mcp-orchestrator.ts`)
+
+- **Tools:** `desktop_task_start`, `desktop_task_status` (read-only), `desktop_task_continue` and `desktop_task_cancel`. They exist only where the computer facade exists, so remote gets them only with `remote.interactive.computer`, and then at the remote tiers.
+- **Plans.**
+  - Up to 40 steps. Each step names one desktop tool of the connection with its arguments; any argument can refer to an earlier result with `{"fromStep": "<id>.result.<path>"}`.
+  - Expectations per step:
+    - `window`: a window of an application exists or does not, its title contains or matches a pattern;
+    - `result`: a result field equals, contains, matches or exists;
+    - `text`: a control's text equals, contains or matches; `withinMs` keeps checking.
+  - Evidence per step: a picture kept as a captureId.
+- **Steps run through the real tools.** An in-process MCP client calls the same tools a direct call would, so tiers, the emergency stop, approvals, the lease and the audit all apply with no second path. Only desktop tools are allowed in plans, and the orchestrator cannot call itself or `desktop_stop`.
+- **Running in the background.** A call waits at most 18 s (the relay allows about 25 s), then answers `running`. Only one running plan per connection.
+- **Approvals.** A step that needs one pauses the plan with its `approvalId`; `desktop_task_continue` resumes it once the owner has approved.
+- **Emergency stop.** It ends the plan.
+- **Restarts.** Tasks are kept in the workbench database. A task that was running when its process ended becomes `interrupted` and continues with `resume: retry` or `skip`.
+
+**Integration change after the merge (lead).** Text expectations read through `desktop_element read` in the persistent host when the connection has it. The old route, `computer_act read_text`, starts PowerShell for each read and failed a live plan once by stalling.
+
+**Evidence**
+
+- Unit tests (`test/orchestrator.test.ts`, 11).
+- Live (`node scripts/verify-orchestrator.mjs`, **10/10**, real host, real Notepad and the input test window):
+  - **Two applications:** a plan launched Notepad, typed Arabic, placed the window, found and typed into the second application, cleared and closed. 6/6 expectations met, 2 evidence pictures.
+  - **Remote approvals:** a remote plan paused for two CLI approvals (launch, then close) and finished.
+  - **Emergency stop:** thrown with the CLI, it ended a running plan after 1 of 6 steps; no plan starts while the stop is on.
+  - **Recovery:** a task running when its workbench closed (a simulated daemon restart) was reported `interrupted` and completed with `resume: retry`.
+
+**Not verified**
+
+- The orchestrator from inside ChatGPT: whether ChatGPT fills the nested plan schema.
+- A real daemon restart in the middle of a task.
+
+## 13. Integration, ChatGPT and readiness (2026-11-25)
+
+**Merge**
+
+- `phase5-integrations`, `phase6-orchestrator` and `phase4-input` were merged into `feature/universal-desktop-control`.
+- One conflict, additive, in `src/workbench.ts`.
+- The Phase 4 input tools are registered inside `ComputerFacade.register`, so plans can use them; the orchestrator's reachability test confirms it.
+
+**Gates on the merged build**
+
+- Typecheck, lint, build and relay typecheck: PASS.
+- Tests: **93/93**.
+- Live:
+
+  | Check | Result |
+  |---|---|
+  | `verify-vision` | 12/12 |
+  | `verify-windows` | 16/16 |
+  | `verify-guard` | 16/16 |
+  | `verify-input` | 19/19 |
+  | `verify-orchestrator` | 10/10 |
+  | `verify-integrations` | 11/11 |
+  | `verify-interactive-local` | 8/8 on three of four runs |
+  | `verify-local` | 22/23; `bonsai-local` not started |
+  | `verify-remote` | 25/25 |
+  | `verify-workflow --skip-bridge` | 41/41 |
+
+- Remote still offers 56 tools and no desktop tool.
+
+**Known limit of the old per-call driver**
+
+- `computer_*` steps start PowerShell and compile C# for every call: about 4.2–4.5 s each, with rare stalls of about 30 s. The stalls were seen before phase 4 too (31 s at 23:18 the previous day).
+- The new tools in the persistent host avoid it, and the orchestrator now reads text through them.
+
+**From an ordinary ChatGPT conversation (Chrome, the owner's account)**
+
+- ChatGPT used the NAS Agent Pro connector by itself: it opened en.wikipedia.org/wiki/Baghdad through the relay and took two full-page screenshots. The audit log shows the remote `browser_navigate` and two `browser_take_screenshot` calls.
+- **Defect found and fixed:**
+  - Both full-page captures hit Playwright's 5 s action limit, so no picture arrived.
+  - Measured: full page times out as PNG and as JPEG; the visible part takes 3.3 s as PNG and 45 ms as JPEG.
+  - Fix: the browser is asked for JPEG again, and a full page that cannot be captured returns the visible part with a note (commit 56a16ad).
+  - After the fix, `verify-workflow` returned a 59 KB JPEG through the relay. The repeat from ChatGPT is **NOT VERIFIED**: the Chrome extension stopped answering, and the built-in browser is not signed in to ChatGPT.
+- **ChatGPT does not see the tools added since its last tool refresh** (`vision_view`, `desktop_status`). Its connector needs a "Refresh tools" in ChatGPT's settings, which is the owner's action.
+- **Desktop control from ChatGPT stays off.** `remote.interactive.computer` is false in the owner's config, so no desktop tool reaches ChatGPT. Turning it on, and choosing tiers and approvals, is the owner's decision.

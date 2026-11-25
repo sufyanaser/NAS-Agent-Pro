@@ -2,6 +2,32 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude (lead) and three Claude agents — phases 4–6 in parallel, merge, integration, ChatGPT check
+
+- **Request (owner):** "run more than one agent for the remaining work"; then: merge, remove the Ctrl+A and Arabic input defects, verify everything including from ChatGPT, and merge into develop only after the gates pass. No push.
+- **Agents:** one per phase, each in its own git worktree and branch from `7f37c7b`.
+  - `phase4-input` `f972e5e` was the only one allowed to drive the desktop. The Arabic requirement was added to its brief.
+  - `phase5-integrations` `7108643`.
+  - `phase6-orchestrator` `cd9466c`.
+- **Merged into `feature/universal-desktop-control`:** 482e9e7, afd460e (one additive conflict in `src/workbench.ts`), a95bda2.
+- **Lead fixes after the merge:**
+  - `91f2176`: orchestrator text checks read through `desktop_element read` in the persistent host. The per-call driver stalled a live plan once. Added `scripts/verify-orchestrator.mjs`.
+  - `56a16ad`: browser screenshots are JPEG again, with a visible-part fallback when a full page cannot be captured in Playwright's 5 s. Found from ChatGPT; measured PNG at 3.3 s against JPEG at 45 ms. Added `test/browser-shot.test.ts`.
+- **Checks (actual, merged build, daemon restarted on it):**
+  - Typecheck, lint, build and relay typecheck PASS; tests 93/93.
+  - `verify-vision` 12/12, `verify-windows` 16/16, `verify-guard` 16/16, `verify-input` 19/19, `verify-orchestrator` 10/10, `verify-integrations` 11/11.
+  - `verify-interactive-local` 8/8 on three runs. One earlier run failed once on a 30 s stall of the old per-call driver; the same stalls appear in the audit before phase 4.
+  - `verify-local` 22/23: `bonsai-local` was not started.
+  - `verify-remote` 25/25, `verify-workflow --skip-bridge` 41/41.
+- **ChatGPT, ordinary conversation in the owner's Chrome:**
+  - ChatGPT called the connector: a remote navigate and two full-page screenshots, both of which timed out (now fixed).
+  - It reported that `vision_view` and `desktop_status` are not in its tool list. That needs a connector "Refresh tools", the owner's action.
+  - The repeat run after the fix is NOT VERIFIED: the Chrome extension became unreliable (tabs "not in group", then no answer), and the built-in browser is not signed in.
+- **Cleanup:**
+  - A Notepad that a failed orchestrator run left with test text was emptied and politely closed through NAS Agent Pro's own tools (`desktop_input`, then `desktop_close_app`), not force-killed.
+  - A ChatGPT tab or two may be left in the owner's Chrome; the extension cannot close them.
+- **Not merged into `develop` yet:** see PROJECT_STATUS and the final report for what still waits for the owner.
+
 ## 2026-11-25 — Claude — Universal Desktop Control, phase 3: permission tiers, approvals, emergency stop, denied applications
 
 - **Tool/author:** Claude.

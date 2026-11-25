@@ -27,9 +27,24 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
   - **Done:** see section 9: tiers, denied applications blacked out of pictures, emergency stop (`desktop-stop` / `desktop-resume`, owner only), remote approvals with the CLI, audit, and no elevated host.
   - **VERIFIED:** `verify-guard` 16/16 live; 67/67 tests; no regression.
   - Approvals in the companion UI: PENDING.
-- **Pending:**
-  - Phases 4–7: input, integration registry, orchestrator, and ChatGPT acceptance on test applications, then on target applications after approval. No target application is claimed as supported.
-- **Daemon:** restarted on 2026-11-25 to load this build (scheduled task, no reboot). `remote.interactive.computer` is still off.
+- **Phases 4–6** were built in parallel agents and merged (sections 10–13).
+  - **Phase 4 (UI Automation and input, SendInput):**
+    - The Ctrl+A and Arabic input defects are fixed and verified live (`verify-input` 19/19, including Ctrl+A under an Arabic layout and Arabic text read back exactly).
+    - `verify-interactive-local` is 8/8 on three of four runs.
+  - **Phase 5 (integration registry, hub health):** `verify-integrations` 11/11. Every target application's route is NOT VERIFIED.
+  - **Phase 6 (task orchestrator):** `verify-orchestrator` 10/10, covering a two-application plan with Arabic text, remote approvals, the stop, and recovery after a simulated restart.
+- **Gates on the merged build:**
+  - Typecheck, lint, build: PASS. Tests 93/93.
+  - Live: vision 12/12, windows 16/16, guard 16/16, input 19/19, orchestrator 10/10, integrations 11/11, relay 25/25, workflow 41/41, local 22/23 (`bonsai-local` not started).
+- **ChatGPT (ordinary conversation):**
+  - The connector was used through the relay. It exposed a full-page screenshot timeout, now fixed (JPEG, plus a fallback to the visible part).
+  - The repeat run from ChatGPT is NOT VERIFIED: the Chrome extension stopped answering, and the built-in browser is not signed in.
+  - ChatGPT needs a connector "Refresh tools" to see `vision_view` and `desktop_status`.
+- **Owner decisions pending:**
+  - Enable `remote.interactive.computer`, with tiers and approvals, for desktop control from ChatGPT.
+  - Enable `computerUse.manage` and `screenCapture` locally.
+  - Approve tests on the target applications.
+- **Daemon:** restarted on 2026-11-25 onto the final build (scheduled task, no reboot). `remote.interactive.computer` is still off.
 
 ## Direction (owner, 2026-11-24)
 
