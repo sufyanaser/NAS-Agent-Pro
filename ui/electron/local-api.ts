@@ -20,6 +20,7 @@ const SERVER_NAME = /^[\w.-]{1,64}$/;
 export function mainWindowOnly(request: unknown): string | null {
   if (isWorkbenchRequest(request)) return 'Only the main window may use the workspace and setup requests.';
   if (isMainWindowBridgeRequest(request)) return 'Only the main window may list sessions or change what the bridge watches.';
+  if (isSkillsRequest(request)) return 'Only the main window may manage skills.';
   return null;
 }
 

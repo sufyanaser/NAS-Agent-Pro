@@ -20,6 +20,9 @@ const devServer = process.env.VITE_DEV_SERVER_URL;
 const BACKGROUND = { dark: '#080b10', light: '#f4f7f6' } as const;
 const preload = join(here, 'preload.cjs');
 
+const userDataOverride = process.env.NAS_AGENT_UI_USER_DATA?.trim();
+if (userDataOverride) app.setPath('userData', resolve(userDataOverride));
+
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const settings = new SettingsStore(join(app.getPath('userData'), 'ui-settings.json'));
@@ -28,6 +31,8 @@ let link: DaemonLink;
 let mainWindow: BrowserWindow | undefined;
 let companion: Companion;
 let tray: Tray | undefined;
+let trayStateListener: (() => void) | undefined;
+let pendingScreen: ScreenId | undefined;
 let quitting = false;
 let voice: VoiceGlue | undefined;
 
@@ -40,11 +45,27 @@ function startLink(): DaemonLink {
 
 type Sender = 'main' | 'companion' | null;
 
-/** Only our own two windows may call the main process; anything else (a frame that navigated away, a webview) is refused. */
+const mainIndexHtml = resolve(root, 'dist', 'index.html');
+
+function isSameFile(url: string, targetPath: string): boolean {
+  try {
+    const filePath = resolve(fileURLToPath(url));
+    return process.platform === 'win32' ? filePath.toLowerCase() === targetPath.toLowerCase() : filePath === targetPath;
+  } catch { return false; }
+}
+
+function isAllowedUrl(url: string): boolean {
+  if (devServer) {
+    try { return new URL(url).origin === new URL(devServer).origin; } catch { return false; }
+  }
+  return url.startsWith('file://') && isSameFile(url, mainIndexHtml);
+}
+
+/** Only our own two windows' main frames may call the main process; anything else (a subframe, a navigated frame, a webview) is refused. */
 function senderOf(event: IpcMainInvokeEvent | IpcMainEvent): Sender {
-  const url = event.senderFrame?.url ?? '';
-  const ours = devServer ? url.startsWith(devServer) : url.startsWith('file://');
-  if (!ours) return null;
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
+  const url = event.senderFrame.url ?? '';
+  if (!isAllowedUrl(url)) return null;
   if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) return 'main';
   if (companion?.isSender(event.sender)) return 'companion';
   return null;
@@ -54,15 +75,25 @@ function broadcast(channel: string, payload: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(channel, payload);
 }
 
+function setScreenHash(window: BrowserWindow, screen: ScreenId): void {
+  if (window.isDestroyed()) return;
+  void window.webContents.executeJavaScript(`window.location.hash = ${JSON.stringify(`#/${screen}`)}`);
+}
+
 function showMain(screen?: ScreenId): void {
-  if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+  const validScreen = screen && (SCREEN_IDS as readonly string[]).includes(screen) ? screen : undefined;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (validScreen) pendingScreen = validScreen;
+    createMainWindow();
+  }
   const window = mainWindow;
   if (!window) return;
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
-  // The screen id is checked against the fixed list before it is put in the script.
-  if (screen && (SCREEN_IDS as readonly string[]).includes(screen)) void window.webContents.executeJavaScript(`window.location.hash = ${JSON.stringify(`#/${screen}`)}`);
+  if (!validScreen) return;
+  if (window.webContents.isLoadingMainFrame()) pendingScreen = validScreen;
+  else setScreenHash(window, validScreen);
 }
 
 function createMainWindow(): void {
@@ -81,7 +112,14 @@ function createMainWindow(): void {
   // The window is revealed by the first of three events: ready to show, page loaded, or page failed to load. A single event that never fires must not leave it hidden.
   const reveal = (): void => { if (!window.isDestroyed() && !window.isVisible()) window.show(); };
   window.once('ready-to-show', reveal);
-  window.webContents.once('did-finish-load', reveal);
+  window.webContents.on('did-finish-load', () => {
+    reveal();
+    if (pendingScreen && !window.isDestroyed()) {
+      const target = pendingScreen;
+      pendingScreen = undefined;
+      setScreenHash(window, target);
+    }
+  });
   window.webContents.once('did-fail-load', reveal);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -96,7 +134,14 @@ function createMainWindow(): void {
   else void window.loadFile(join(root, 'dist', 'index.html'));
 }
 
+function destroyTray(): void {
+  if (trayStateListener) { link?.off('state', trayStateListener); trayStateListener = undefined; }
+  tray?.destroy();
+  tray = undefined;
+}
+
 function buildTray(): void {
+  if (tray) return;
   const icon = join(root, 'public', 'nasai', 'nasai-app-icon.png');
   if (!existsSync(icon)) return;
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 16, height: 16 }));
@@ -113,6 +158,7 @@ function buildTray(): void {
   };
   tray.on('click', () => showMain());
   refresh();
+  trayStateListener = refresh;
   link.on('state', refresh);
 }
 
@@ -136,6 +182,8 @@ app.whenReady().then(() => {
     const saved: UiSettings = settings.save(value);
     nativeTheme.themeSource = saved.theme;
     companion.apply(saved.companion);
+    if (saved.companion.tray) buildTray();
+    else destroyTray();
     broadcast(IPC.settings, saved);
     return saved;
   });
@@ -175,11 +223,11 @@ app.whenReady().then(() => {
   link.start();
   createMainWindow();
   const initial = parseSettings(settings.load());
-  buildTray();
+  if (initial.companion.tray) buildTray();
   if (initial.companion.enabled) companion.show();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); else showMain(); });
 });
 
 app.on('second-instance', () => showMain());
-app.on('before-quit', () => { quitting = true; link?.stop(); companion?.destroy(); tray?.destroy(); });
+app.on('before-quit', () => { quitting = true; link?.stop(); companion?.destroy(); destroyTray(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin' && (quitting || !tray)) app.quit(); });

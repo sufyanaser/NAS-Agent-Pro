@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { handleApi, validateRequest } from '../../electron/local-api';
+import { handleApi, mainWindowOnly, validateRequest } from '../../electron/local-api';
 
 const ID = '7ba3711d-3fdc-48e4-955e-afd9d06e10a5';
 const task = (over: Record<string, unknown> = {}) => ({ id: ID, kind: 'verify_file', source: 'G:\\a.json', destination: null, expectedSha256: null, engine: null, origin: 'local', status: 'succeeded',
@@ -77,5 +77,16 @@ describe('handleApi', () => {
 
   it('turns a daemon error into a plain failure reply instead of throwing', async () => {
     expect(await handleApi({ method: 'hub.servers' }, async () => { throw new Error('The daemon refused the local access token.'); })).toEqual({ ok: false, error: 'The daemon refused the local access token.' });
+  });
+});
+
+describe('mainWindowOnly', () => {
+  it('blocks skills, workbench, and write-bridge requests from the companion window', () => {
+    expect(mainWindowOnly({ method: 'skills.list' })).toMatch(/skills/i);
+    expect(mainWindowOnly({ method: 'skills.import', source: 'G:\\x' })).toMatch(/skills/i);
+    expect(mainWindowOnly({ method: 'ws.sessions' })).toMatch(/workspace/i);
+    expect(mainWindowOnly({ method: 'bridge.watch', id: ID })).toMatch(/bridge/i);
+    expect(mainWindowOnly({ method: 'tasks.list' })).toBeNull();
+    expect(mainWindowOnly({ method: 'desktop.status' })).toBeNull();
   });
 });

@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import {
   type DesktopRequest, type DesktopResults, type ToolBlock, MONITOR_EVENT_LIMIT, SESSION_LIMIT, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopTask,
   parseDesktopTasks, parseDisplays, parseIntegrations, parseMonitorReport, parseRegistered, parseSessions, parseWatch, parseWindowPicture, readableError, validateControl,
