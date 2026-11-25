@@ -4,7 +4,7 @@ export const skillsEn = {
   'skills.offTitle': 'The Skills Manager is off',
   'skills.offText': 'The daemon config has no "skills" section. To turn this on, add a section like the one below to the daemon config file (data\\config.json) and restart the daemon. This window never changes the config.',
   'skills.offDaemon': 'What the daemon says',
-  'skills.offExample': 'Example from the daemon. Replace the folders in angle brackets with your own.',
+  'skills.offExample': 'Suggested by the daemon for this PC. Check the folders and the writable choice before adding it.',
   'skills.roots': 'Skill folders',
   'skills.rootWritable': 'writable',
   'skills.rootReadOnly': 'read-only',

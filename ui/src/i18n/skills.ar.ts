@@ -6,7 +6,7 @@ export const skillsAr: Record<keyof typeof skillsEn, string> = {
   'skills.offTitle': 'إدارة المهارات متوقفة',
   'skills.offText': 'لا يوجد قسم "skills" في إعدادات الخدمة. لتشغيلها أضف قسماً مثل المثال أدناه إلى ملف الإعدادات (data\\config.json) ثم أعد تشغيل الخدمة. هذه النافذة لا تغيّر الإعدادات أبداً.',
   'skills.offDaemon': 'ما تقوله الخدمة',
-  'skills.offExample': 'مثال من الخدمة. استبدل المجلدات بين علامتي < > بمجلداتك.',
+  'skills.offExample': 'اقتراح من الخدمة لهذا الجهاز. راجع المجلدات وخيار الكتابة قبل إضافته.',
   'skills.roots': 'مجلدات المهارات',
   'skills.rootWritable': 'قابل للكتابة',
   'skills.rootReadOnly': 'للقراءة فقط',
