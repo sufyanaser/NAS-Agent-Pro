@@ -8,6 +8,8 @@ import { runControl } from './control.js';
 import { DaemonLink, loadConnection } from './daemon-link.js';
 import { ownerControlSpec } from './desktop-api.js';
 import { handleApi } from './local-api.js';
+import { createProbes } from './setup-probes.js';
+import { isWorkbenchRequest } from './workbench-api.js';
 import { SettingsStore } from './settings-store.js';
 import { trayLabels } from './tray-labels.js';
 
@@ -21,6 +23,7 @@ const preload = join(here, 'preload.cjs');
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const settings = new SettingsStore(join(app.getPath('userData'), 'ui-settings.json'));
+const probes = createProbes(projectRoot, () => configPath());
 let link: DaemonLink;
 let mainWindow: BrowserWindow | undefined;
 let companion: Companion;
@@ -117,7 +120,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle(IPC.snapshot, (event) => {
     if (!senderOf(event)) throw new Error('Refused');
-    return { state: link.state, feed: link.feed, settings: settings.load(), systemLanguage: app.getLocale() };
+    const current = settings.load();
+    return { state: link.state, feed: link.feed, settings: current, systemLanguage: app.getLocale(), firstRun: current.setup.completedAt === null };
   });
   ipcMain.handle(IPC.setSettings, (event, value: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
@@ -129,7 +133,8 @@ app.whenReady().then(() => {
   });
   ipcMain.handle(IPC.api, (event, request: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
-    return handleApi(request, (name, args, timeout) => link.callTool(name, args, timeout), (name, args, timeout) => link.callToolBlocks(name, args, timeout));
+    if (senderOf(event) !== 'main' && isWorkbenchRequest(request)) return { ok: false, error: 'Only the main window may use the workspace and setup requests.' };
+    return handleApi(request, (name, args, timeout) => link.callTool(name, args, timeout), (name, args, timeout) => link.callToolBlocks(name, args, timeout), probes);
   });
   ipcMain.handle(IPC.control, (event, method: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');

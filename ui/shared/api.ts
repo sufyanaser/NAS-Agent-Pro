@@ -2,6 +2,7 @@
 // before it is handed back. Every one maps to one existing tool of the daemon's local MCP endpoint (names in comments).
 import { JOB_STATUSES, type JobOrigin, type JobStatus } from './contracts.js';
 import type { DesktopRequest, DesktopResults } from './desktop-api.js';
+import type { WorkbenchRequest, WorkbenchResults } from './api-workbench.js';
 
 export interface TaskSummary {
   id: string; kind: string; origin: JobOrigin; status: JobStatus; source: string; destination: string | null; engine: string | null; expectedSha256: string | null;
@@ -25,9 +26,10 @@ export type ApiRequest =
   | { method: 'memory.search'; query?: string }                    // memory_search
   | { method: 'memory.get'; id: string }                           // memory_get
   | { method: 'work.list'; status?: WorkStatus }                   // work_list
-  | DesktopRequest;                                                // computer control and bridge: shared/desktop-api.ts
+  | DesktopRequest                                                 // computer control and bridge: shared/desktop-api.ts
+  | WorkbenchRequest;                                              // setup wizard and agent workspace: shared/api-workbench.ts
 
-export interface ApiResults extends DesktopResults {
+export interface ApiResults extends DesktopResults, WorkbenchResults {
   'tasks.list': TaskSummary[]; 'tasks.detail': TaskDetail; 'tasks.cancel': { cancelled: boolean }; 'hub.servers': HubServer[]; 'hub.tools': HubTool[];
   'memory.search': NoteSummary[]; 'memory.get': Note | null; 'work.list': WorkItem[];
 }

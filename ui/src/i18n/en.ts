@@ -1,5 +1,7 @@
 import { bridgeEn } from './bridge.en';
 import { computerEn } from './computer.en';
+import { wizardEn } from './wizard.en';
+import { workspaceEn } from './workspace.en';
 
 export const en = {
   'app.name': 'NAS Agent Pro',
@@ -252,7 +254,7 @@ export const en = {
   'settings.voiceState': 'Voice output: {n} Windows voices installed. Arabic voice: {arabic}.',
   'settings.voiceNone': 'No Windows voice is available, so spoken status cannot work.',
   'settings.voiceInput': 'Voice input is not built. It needs a speech engine that the owner has not chosen yet.',
-  ...computerEn, ...bridgeEn,
+  ...computerEn, ...bridgeEn, ...wizardEn, ...workspaceEn,
 } as const;
 
 export type MessageKey = keyof typeof en;

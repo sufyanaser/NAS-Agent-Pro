@@ -1,8 +1,11 @@
 import {
   type ApiReply, type ApiRequest, type ApiResults, UUID, WORK_STATUSES, parseHubServers, parseHubTools, parseNote, parseNotes, parseTaskDetail, parseTasks, parseWorkItems,
 } from '../shared/api.js';
-import { validateDesktopRequest } from '../shared/desktop-api.js';
+import { validateDesktopRequest, type DesktopRequest } from '../shared/desktop-api.js';
 import { handleDesktopRequest, type CallBlocks } from './desktop-api.js';
+import { handleWorkbenchApi, isWorkbenchRequest, validateWorkbenchRequest } from './workbench-api.js';
+import type { WorkbenchRequest } from '../shared/api-workbench.js';
+import type { SetupProbes } from './setup-probes.js';
 
 export type CallTool = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
 
@@ -26,12 +29,13 @@ export function validateRequest(value: unknown): ApiRequest | null {
     case 'work.list':
       if (raw.status === undefined) return { method: 'work.list' };
       return (WORK_STATUSES as readonly unknown[]).includes(raw.status) ? { method: 'work.list', status: raw.status as 'open' | 'blocked' | 'done' } : null;
-    default: return validateDesktopRequest(raw) ?? null;
+    // Computer control and bridge (shared/desktop-api.ts), then the setup wizard and agent workspace (electron/workbench-api.ts).
+    default: return validateDesktopRequest(raw) ?? validateWorkbenchRequest(value);
   }
 }
 
 /** Runs one allowed request through the daemon's own tools and returns a validated result, or the reason it failed. */
-export async function handleApi(value: unknown, call: CallTool, blocks?: CallBlocks): Promise<ApiReply<ApiResults[keyof ApiResults]>> {
+export async function handleApi(value: unknown, call: CallTool, blocks?: CallBlocks, probes?: SetupProbes): Promise<ApiReply<ApiResults[keyof ApiResults]>> {
   const request = validateRequest(value);
   if (!request) return { ok: false, error: 'This request is not one the desktop window is allowed to make.' };
   try {
@@ -50,7 +54,9 @@ export async function handleApi(value: unknown, call: CallTool, blocks?: CallBlo
       case 'memory.search': return { ok: true, value: parseNotes(await call('memory_search', request.query ? { query: request.query } : {})) };
       case 'memory.get': return { ok: true, value: parseNote(await call('memory_get', { id: request.id })) };
       case 'work.list': return { ok: true, value: parseWorkItems(await call('work_list', request.status ? { status: request.status } : {})) };
-      default: return { ok: true, value: await handleDesktopRequest(request, call, blocks) };
+      default:
+        if (isWorkbenchRequest(request)) return handleWorkbenchApi(request as WorkbenchRequest, call, probes);
+        return { ok: true, value: await handleDesktopRequest(request as DesktopRequest, call, blocks) };
     }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message.slice(0, 400) : String(error) };

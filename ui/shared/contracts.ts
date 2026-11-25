@@ -121,9 +121,11 @@ export const DOCK_EDGES: readonly DockEdge[] = ['left', 'right', 'top', 'bottom'
 
 /** The floating Mini & Pets companion. Position is remembered between runs; speak is spoken status through the Windows voices (no cloud). */
 export interface CompanionSettings { enabled: boolean; speak: boolean; tray: boolean; x?: number; y?: number; docked: DockEdge | null }
-export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings }
+export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings; setup: SetupSettings }
+/** The setup wizard: when it was last completed (ISO time), or null before the first completion. */
+export interface SetupSettings { completedAt: string | null }
 export const DEFAULT_COMPANION: CompanionSettings = { enabled: true, speak: false, tray: true, docked: null };
-export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION };
+export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION, setup: { completedAt: null } };
 
 export interface CompanionLayout { mode: CompanionMode; edge: DockEdge | null }
 
@@ -140,18 +142,25 @@ export function parseCompanion(value: unknown): CompanionSettings {
   return { enabled: flag('enabled'), speak: flag('speak'), tray: flag('tray'), docked: (DOCK_EDGES as readonly unknown[]).includes(raw.docked) ? (raw.docked as DockEdge) : null, ...(x !== undefined && y !== undefined ? { x, y } : {}) };
 }
 
+export function parseSetup(value: unknown): SetupSettings {
+  const raw = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  return { completedAt: typeof raw.completedAt === 'string' && raw.completedAt.length < 40 && !Number.isNaN(Date.parse(raw.completedAt)) ? raw.completedAt : null };
+}
+
 export function parseSettings(value: unknown): UiSettings {
   const raw = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   return {
     theme: (THEMES as readonly unknown[]).includes(raw.theme) ? (raw.theme as ThemeChoice) : DEFAULT_SETTINGS.theme,
     language: (LANGUAGES as readonly unknown[]).includes(raw.language) ? (raw.language as LanguageChoice) : DEFAULT_SETTINGS.language,
     companion: parseCompanion(raw.companion),
+    setup: parseSetup(raw.setup),
   };
 }
 
 /** The only surface the renderer gets from the main process (exposed by the preload script as window.nas). */
 export interface NasBridge {
-  getSnapshot(): Promise<{ state: DaemonState; feed: FeedEntry[]; settings: UiSettings; systemLanguage: string }>;
+  /** firstRun: the setup wizard has never been completed, so the main window opens it once. */
+  getSnapshot(): Promise<{ state: DaemonState; feed: FeedEntry[]; settings: UiSettings; systemLanguage: string; firstRun?: boolean }>;
   onState(listener: (state: DaemonState) => void): () => void;
   onEvent(listener: (entry: FeedEntry) => void): () => void;
   /** Settings saved from either window, so both always agree. */

@@ -90,10 +90,10 @@ describe('application shell', () => {
   });
 
   it('routes by hash and renders planned screens honestly: a badge, the real tool names, no controls', async () => {
-    await mount(harness(ONLINE), '#/workspace');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent workspace');
+    // The agent workspace is built now; Skills stays planned until the owner defines what a skill is.
+    await mount(harness(ONLINE), '#/skills');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
     expect(screen.getByText('Not built yet')).toBeInTheDocument();
-    for (const tool of ['session_open', 'fs_list', 'fs_read', 'run_command']) expect(screen.getByText(tool)).toBeInTheDocument();
     const content = screen.getByRole('main');
     expect(within(content).queryAllByRole('button')).toHaveLength(0);
     expect(within(content).queryAllByRole('textbox')).toHaveLength(0);

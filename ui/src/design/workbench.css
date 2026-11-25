@@ -1,0 +1,58 @@
+/* Setup wizard and agent workspace. Same tokens as components.css; logical properties so Arabic mirrors the layout. */
+
+.btn-primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
+.btn-primary:hover { filter: brightness(1.08); }
+a.btn { text-decoration: none; }
+.textarea { min-height: auto; padding: var(--space-2) var(--space-3); width: 100%; min-width: 0; resize: vertical; line-height: 1.5; }
+select.input { min-width: 160px; }
+.chip-button { cursor: pointer; color: var(--color-text); }
+.chip-button:hover { border-color: var(--color-accent); }
+
+/* Wizard */
+.wizard { display: flex; flex-direction: column; gap: var(--space-4); }
+.wizard-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.wizard-step {
+  display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--target-min); padding: 0 var(--space-3);
+  border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-text-muted); font: inherit; font-weight: 600; cursor: pointer;
+}
+.wizard-step:hover { border-color: var(--color-accent); color: var(--color-text); }
+.wizard-step:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.wizard-step[aria-current="step"] { background: var(--color-accent-soft); color: var(--color-text); border-color: var(--color-accent); }
+.wizard-step-number { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--color-text-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.wizard-step[data-tone="ok"] .wizard-step-number { border-color: var(--color-accent); color: var(--color-accent); }
+.wizard-step[data-tone="warn"] .wizard-step-number { border-color: var(--color-warning); color: var(--color-warning); }
+.wizard-step[data-tone="bad"] .wizard-step-number { border-color: var(--color-danger); color: var(--color-danger); }
+.wizard-panel { display: flex; flex-direction: column; gap: var(--space-3); }
+.wizard-head { display: flex; align-items: center; gap: var(--space-4); }
+.wizard-head h2 { font-size: var(--text-xl); margin: 0; }
+.wizard-head h2:focus { outline: none; }
+.wizard-head h2:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
+.wizard-head .mascot { width: 120px; height: 120px; }
+.wizard-head .mascot img { width: 108px; height: 108px; }
+.wizard-facts { grid-template-columns: max-content minmax(0, 1fr); }
+.wizard-fact { display: contents; }
+.wizard-fact[data-tone="bad"] dd { color: var(--color-danger); }
+.wizard-fact[data-tone="warn"] dd { color: var(--color-warning); }
+.wizard-fixes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.wizard-fixes li { display: flex; flex-direction: column; gap: var(--space-2); }
+.wizard-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); padding-block-start: var(--space-3); border-block-start: 1px solid var(--color-border); }
+.command-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.command-text {
+  flex: 1 1 320px; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-canvas); overflow-wrap: anywhere; user-select: all; direction: ltr; text-align: left;
+}
+@media (max-width: 720px) { .wizard-head { flex-direction: column; align-items: flex-start; } }
+
+/* Workspace */
+.plain-list > li[data-selected="true"] { background: var(--color-accent-soft); border-radius: var(--radius-sm); padding-inline: var(--space-2); }
+.ws-files { display: grid; grid-template-columns: minmax(220px, 0.8fr) minmax(0, 2fr); gap: var(--space-4); align-items: start; }
+@media (max-width: 1180px) { .ws-files { grid-template-columns: minmax(0, 1fr); } }
+.ws-entries { max-height: 480px; overflow: auto; }
+.ws-entries > li { padding: var(--space-1) 0; }
+.ws-crumbs { gap: var(--space-1); }
+.ws-file .code { max-height: 480px; }
+.ws-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-4); }
+.ws-checks { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ws-hits { max-height: 320px; overflow: auto; }
+.ws-hit-text { flex-basis: 100%; overflow-wrap: anywhere; font-size: var(--text-sm); }
+.ws-run { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); }

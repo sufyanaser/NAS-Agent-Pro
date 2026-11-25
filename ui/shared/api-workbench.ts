@@ -1,0 +1,244 @@
+// Requests for the setup wizard and the agent workspace. Like shared/api.ts they are fixed, validated in the main process
+// (electron/workbench-api.ts) and each answer is re-validated here before the renderer sees it. Every workspace request maps to one
+// existing tool of the daemon's local MCP endpoint, so the daemon's own execution policy, path guard, journal and audit apply unchanged.
+// Setup requests read the same endpoint, the daemon's own command line (remote-status, read-only) and the Windows task scheduler (read-only).
+import type { HubServer } from './api.js';
+
+export type DesktopTier = 'observe' | 'interact' | 'manage';
+export const DESKTOP_TIERS: readonly DesktopTier[] = ['observe', 'interact', 'manage'];
+
+// ---- workspace -------------------------------------------------------------------------------------------------------
+
+export interface SessionRecord { id: string; origin: 'local' | 'remote'; workspace: string; label: string | null; workId: string | null; status: 'open' | 'closed'; createdAt: string; updatedAt: string }
+export interface SessionList { sessions: SessionRecord[]; commands: string[]; git: boolean }
+export interface ChangeEntry { seq: number; path: string; op: string; at: string; undone: boolean }
+export interface Checkpoint { id: number; name: string; seq: number; at: string }
+export interface RunSummary { id: string; command: string; status: string; exitCode: number | null; startedAt: string; finishedAt: string | null }
+export interface Verification { at: string; passed: boolean; detail: string; coversCurrentState: boolean }
+export interface SessionInfo { session: SessionRecord; changeCount: number; recentChanges: ChangeEntry[]; checkpoints: Checkpoint[]; recentRuns: RunSummary[]; lastVerification: Verification | null; verified: boolean }
+export interface DirEntry { name: string; type: 'dir' | 'file'; bytes: number | null }
+export interface DirListing { path: string; entries: DirEntry[] }
+export interface FileText { path: string; sha256: string; bytes: number; lineCount: number; startLine: number; endLine: number; lineEnding: 'crlf' | 'lf'; truncated: boolean; text: string }
+export interface SearchHit { path: string; line: number; text: string }
+export interface SearchResult { matches: SearchHit[]; filesScanned: number; truncated: boolean }
+export interface RunRecord { id: string; sessionId: string; command: string; args: string[]; status: string; exitCode: number | null; startedAt: string; finishedAt: string | null; output: string; changeSeq: number }
+/** What a changing tool answered, exactly as the daemon returned it (shown verbatim). */
+export interface DaemonAnswer { answer: unknown }
+
+export type GitOperation =
+  | { op: 'init' } | { op: 'status' }
+  | { op: 'diff'; path?: string; staged?: boolean; stat?: boolean }
+  | { op: 'log'; limit?: number; path?: string }
+  | { op: 'show'; rev: string }
+  | { op: 'branch'; name?: string; create?: boolean }
+  | { op: 'add'; paths: string[] }
+  | { op: 'commit'; message: string };
+export interface GitResult { op: string; ok: boolean; exitCode: number | null; output: string; refused: string[] }
+
+// ---- setup -------------------------------------------------------------------------------------------------------------
+
+export interface LocalCapabilities {
+  name: string; version: string; connection: string; readRoots: string[]; writeRoots: string[]; computerUse: string[]; hubServers: string[]; commands: string[];
+  interactive: { sessions: boolean; memory: boolean; git: boolean; commands: string[]; features: string[] }; halted: boolean | null; latencyMs: number;
+}
+export type RemoteSwitch = 'sessions' | 'git' | 'memory' | 'browser' | 'computer' | 'bridge';
+export const REMOTE_SWITCHES: readonly RemoteSwitch[] = ['sessions', 'git', 'memory', 'browser', 'computer', 'bridge'];
+/** A fixed handful of non-secret switches read from the daemon's configuration file by the main process. */
+export interface ConfigFlags {
+  configPath: string; projectRoot: string; cliPath: string; cliBuilt: boolean;
+  remote: { configured: boolean; relayHost: string | null; interactive: Record<RemoteSwitch, boolean>; commands: string[]; desktop: Record<string, DesktopTier> };
+  computerUse: { enabled: boolean; allowedApps: string[]; screenCapture: boolean; manage: boolean; apps: Record<string, DesktopTier> };
+}
+export interface RemoteStatus { deviceConnected: boolean; grants: number; origin: string | null }
+export interface HubHealthEntry { name: string; transport: string; reachable: boolean; toolCount: number | null; permittedAdvertised: number | null; missingTools: string[]; latencyMs: number | null; coldStart: boolean; lastError: string | null; checkedAt: string | null }
+export type HubReport =
+  | { kind: 'health'; servers: HubHealthEntry[]; checkedAt: string | null; cached: boolean }
+  | { kind: 'list'; servers: HubServer[]; healthUnavailable: string | null };
+export type DesktopStatus =
+  | { available: true; hostRunning: boolean; elevated: boolean; starts: number; restarts: number; stop: { stopped: boolean; at: string | null; by: string | null; reason: string | null }; tiers: Record<string, string>; pendingApprovals: number; imageBudget: number | null }
+  | { available: false; reason: string };
+export interface TaskTrigger { kind: string; enabled: boolean; interval: string | null }
+export type ScheduledTask =
+  | { found: true; name: string; state: string; enabled: boolean; runLevel: string; triggers: TaskTrigger[]; lastRunTime: string | null; lastTaskResult: number | null; nextRunTime: string | null; multipleInstances: string }
+  | { found: false; reason: string };
+
+export type WorkbenchRequest =
+  | { method: 'ws.sessions' }                                                                                   // session_info {}
+  | { method: 'ws.session'; sessionId: string }                                                                 // session_info
+  | { method: 'ws.open'; workspace: string; label?: string }                                                    // session_open
+  | { method: 'ws.close'; sessionId: string }                                                                   // session_close
+  | { method: 'ws.list'; sessionId: string; path?: string }                                                     // fs_list
+  | { method: 'ws.read'; sessionId: string; path: string; startLine?: number; endLine?: number }                // fs_read
+  | { method: 'ws.search'; sessionId: string; text: string; regex?: boolean; ignoreCase?: boolean; path?: string; include?: string } // fs_search
+  | { method: 'ws.write'; sessionId: string; path: string; content: string; expectedSha256?: string }           // fs_write
+  | { method: 'ws.edit'; sessionId: string; path: string; oldText: string; newText: string; replaceAll?: boolean } // fs_edit
+  | { method: 'ws.patch'; sessionId: string; patch: string }                                                    // fs_patch
+  | { method: 'ws.delete'; sessionId: string; path: string }                                                    // fs_delete
+  | { method: 'ws.run'; sessionId: string; command: string; args: string[]; waitSeconds: number }               // run_command
+  | { method: 'ws.verify'; sessionId: string; checks: string[]; waitSeconds: number }                           // verify
+  | { method: 'ws.runStatus'; runId: string; waitSeconds: number }                                              // run_status
+  | { method: 'ws.runCancel'; runId: string }                                                                   // run_cancel
+  | { method: 'ws.checkpoint'; sessionId: string; name: string }                                                // checkpoint_create
+  | { method: 'ws.rollback'; sessionId: string; checkpointId?: number; all?: boolean; force?: boolean }         // rollback
+  | { method: 'ws.git'; sessionId: string; operation: GitOperation }                                            // git
+  | { method: 'setup.local' }                                                                                   // get_capabilities, timed
+  | { method: 'setup.config' }                                                                                  // fixed switches from the daemon configuration file
+  | { method: 'setup.remote' }                                                                                  // cli.js remote-status (read-only)
+  | { method: 'setup.hub'; health: boolean }                                                                    // hub_list_servers, or mcp_hub_status when health
+  | { method: 'setup.desktop' }                                                                                 // desktop_status
+  | { method: 'setup.task' };                                                                                   // Get-ScheduledTask, read-only
+
+export interface WorkbenchResults {
+  'ws.sessions': SessionList; 'ws.session': SessionInfo; 'ws.open': SessionRecord; 'ws.close': SessionRecord; 'ws.list': DirListing; 'ws.read': FileText; 'ws.search': SearchResult;
+  'ws.write': DaemonAnswer; 'ws.edit': DaemonAnswer; 'ws.patch': DaemonAnswer; 'ws.delete': DaemonAnswer; 'ws.run': RunRecord; 'ws.verify': RunRecord; 'ws.runStatus': RunRecord;
+  'ws.runCancel': { cancelled: boolean }; 'ws.checkpoint': DaemonAnswer; 'ws.rollback': DaemonAnswer; 'ws.git': GitResult;
+  'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': DesktopStatus; 'setup.task': ScheduledTask;
+}
+export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
+  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task'] as const satisfies readonly (keyof WorkbenchResults)[];
+
+// ---- parsing helpers ---------------------------------------------------------------------------------------------------
+
+type Raw = Record<string, unknown>;
+const isObject = (value: unknown): value is Raw => value !== null && typeof value === 'object' && !Array.isArray(value);
+const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+const strOrNull = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
+const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const strings = (value: unknown): string[] => asList(value).filter((entry): entry is string => typeof entry === 'string');
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * A list as Windows PowerShell's ConvertTo-Json writes it: a real array; a lone object where a one-element list was meant (a function
+ * returning one item hands back the item itself); `{}` or nothing where the list was empty. Anything else counts as no list.
+ */
+export function asList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (value === null || value === undefined || value === '') return [];
+  if (isObject(value)) return Object.keys(value).length === 0 ? [] : [value];
+  return [];
+}
+
+/** PowerShell 5.1 writes a DateTime as "/Date(milliseconds)/"; the probe script converts to ISO, this accepts both. */
+export function psDate(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0) return null;
+  const legacy = /^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/.exec(value);
+  if (legacy) return new Date(Number(legacy[1])).toISOString();
+  return Number.isNaN(Date.parse(value)) ? null : value;
+}
+
+const fail = (tool: string): never => { throw new Error(`The daemon answered ${tool} with something this window does not understand.`); };
+
+export function parseSession(value: unknown): SessionRecord | null {
+  if (!isObject(value)) return null;
+  const id = str(value.id); const workspace = str(value.workspace); const createdAt = str(value.createdAt); const updatedAt = str(value.updatedAt);
+  if (!id || !UUID.test(id) || !workspace || !createdAt || !updatedAt) return null;
+  if (value.status !== 'open' && value.status !== 'closed') return null;
+  return { id, origin: value.origin === 'remote' ? 'remote' : 'local', workspace, label: strOrNull(value.label), workId: strOrNull(value.workId), status: value.status, createdAt, updatedAt };
+}
+
+export function parseSessionList(value: unknown): SessionList {
+  if (!isObject(value) || !Array.isArray(value.sessions)) return fail('session_info');
+  return { sessions: value.sessions.map(parseSession).filter((entry): entry is SessionRecord => entry !== null), commands: strings(value.commands), git: value.git === true };
+}
+
+export function parseSessionInfo(value: unknown): SessionInfo {
+  if (!isObject(value)) return fail('session_info');
+  const session = parseSession(value.session);
+  if (!session) return fail('session_info');
+  const changes = asList(value.recentChanges).flatMap((row) => (isObject(row) && typeof row.seq === 'number' && typeof row.path === 'string'
+    ? [{ seq: row.seq, path: row.path, op: str(row.op) ?? '', at: str(row.at) ?? '', undone: row.undone === true }] : []));
+  const checkpoints = asList(value.checkpoints).flatMap((row) => (isObject(row) && typeof row.id === 'number' && typeof row.name === 'string'
+    ? [{ id: row.id, name: row.name, seq: num(row.seq) ?? 0, at: str(row.at) ?? '' }] : []));
+  // Recent runs come straight from the daemon's database rows (snake_case).
+  const runs = asList(value.recentRuns).flatMap((row) => (isObject(row) && typeof row.id === 'string' && UUID.test(row.id)
+    ? [{ id: row.id, command: str(row.command) ?? '', status: str(row.status) ?? 'unknown', exitCode: num(row.exit_code ?? row.exitCode), startedAt: str(row.started_at ?? row.startedAt) ?? '', finishedAt: strOrNull(row.finished_at ?? row.finishedAt) }] : []));
+  const last = isObject(value.lastVerification) ? value.lastVerification : null;
+  return {
+    session, changeCount: num(value.changeCount) ?? 0, recentChanges: changes, checkpoints, recentRuns: runs, verified: value.verified === true,
+    lastVerification: last ? { at: str(last.at) ?? '', passed: last.passed === true, detail: str(last.detail) ?? '', coversCurrentState: last.coversCurrentState === true } : null,
+  };
+}
+
+export function parseListing(value: unknown): DirListing {
+  if (!isObject(value) || typeof value.path !== 'string') return fail('fs_list');
+  const entries = asList(value.entries).flatMap((entry): DirEntry[] => (isObject(entry) && typeof entry.name === 'string' && (entry.type === 'dir' || entry.type === 'file')
+    ? [{ name: entry.name, type: entry.type, bytes: num(entry.bytes) }] : []));
+  return { path: value.path, entries };
+}
+
+export function parseFileText(value: unknown): FileText {
+  if (!isObject(value) || typeof value.path !== 'string' || typeof value.text !== 'string' || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.sha256)) return fail('fs_read');
+  return { path: value.path, sha256: value.sha256.toLowerCase(), bytes: num(value.bytes) ?? 0, lineCount: num(value.lineCount) ?? 0, startLine: num(value.startLine) ?? 1, endLine: num(value.endLine) ?? 0,
+    lineEnding: value.lineEnding === 'crlf' ? 'crlf' : 'lf', truncated: value.truncated === true, text: value.text };
+}
+
+export function parseSearch(value: unknown): SearchResult {
+  if (!isObject(value)) return fail('fs_search');
+  const matches = asList(value.matches).flatMap((hit) => (isObject(hit) && typeof hit.path === 'string' && typeof hit.line === 'number' ? [{ path: hit.path, line: hit.line, text: str(hit.text) ?? '' }] : []));
+  return { matches, filesScanned: num(value.filesScanned) ?? 0, truncated: value.truncated === true };
+}
+
+export function parseRun(value: unknown): RunRecord {
+  if (!isObject(value) || typeof value.id !== 'string' || !UUID.test(value.id) || typeof value.status !== 'string') return fail('run_status');
+  return { id: value.id, sessionId: str(value.sessionId) ?? '', command: str(value.command) ?? '', args: strings(value.args), status: value.status, exitCode: num(value.exitCode),
+    startedAt: str(value.startedAt) ?? '', finishedAt: strOrNull(value.finishedAt), output: str(value.output) ?? '', changeSeq: num(value.changeSeq) ?? 0 };
+}
+
+export function parseGit(value: unknown): GitResult {
+  if (!isObject(value) || typeof value.op !== 'string') return fail('git');
+  return { op: value.op, ok: value.ok === true, exitCode: num(value.exitCode), output: str(value.output) ?? '', refused: strings(value.refused) };
+}
+
+const tierOf = (value: unknown): DesktopTier | null => ((DESKTOP_TIERS as readonly unknown[]).includes(value) ? value as DesktopTier : null);
+export function tierMap(value: unknown): Record<string, DesktopTier> {
+  if (!isObject(value)) return {};
+  return Object.fromEntries(Object.entries(value).flatMap(([app, tier]) => { const ok = tierOf(tier); return ok ? [[app, ok]] : []; }));
+}
+
+export function parseLocalCapabilities(value: unknown, latencyMs: number): LocalCapabilities {
+  if (!isObject(value) || typeof value.name !== 'string' || typeof value.version !== 'string') return fail('get_capabilities');
+  const interactive = isObject(value.interactive) ? value.interactive : {};
+  return {
+    name: value.name, version: value.version, connection: str(value.connection) ?? 'unknown', readRoots: strings(value.readRoots), writeRoots: strings(value.writeRoots),
+    computerUse: strings(value.computerUse), hubServers: strings(value.hubServers), commands: strings(value.commands),
+    interactive: { sessions: interactive.sessions === true, memory: interactive.memory === true, git: interactive.git === true, commands: strings(interactive.commands), features: strings(interactive.features) },
+    halted: typeof value.halted === 'boolean' ? value.halted : null, latencyMs: Math.max(0, Math.round(latencyMs)),
+  };
+}
+
+export function parseRemoteStatus(output: string): RemoteStatus {
+  let value: unknown;
+  try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('remote-status'); }
+  if (!isObject(value) || typeof value.deviceConnected !== 'boolean') return fail('remote-status');
+  return { deviceConnected: value.deviceConnected, grants: num(value.grants) ?? 0, origin: strOrNull(value.origin) };
+}
+
+export function parseHubHealth(value: unknown): HubReport {
+  if (!isObject(value)) return fail('mcp_hub_status');
+  const servers = asList(value.servers).flatMap((entry): HubHealthEntry[] => (isObject(entry) && typeof entry.name === 'string' ? [{
+    name: entry.name, transport: str(entry.transport) ?? 'unknown', reachable: entry.reachable === true, toolCount: num(entry.toolCount), permittedAdvertised: num(entry.permittedAdvertised),
+    missingTools: strings(entry.missingTools), latencyMs: num(entry.latencyMs), coldStart: entry.coldStart === true, lastError: strOrNull(entry.lastError), checkedAt: strOrNull(entry.checkedAt),
+  }] : []));
+  return { kind: 'health', servers, checkedAt: strOrNull(value.checkedAt), cached: value.cached === true };
+}
+
+export function parseDesktopStatus(value: unknown): DesktopStatus {
+  if (!isObject(value)) return fail('desktop_status');
+  const host = isObject(value.host) ? value.host : {};
+  const stop = isObject(value.stop) ? value.stop : {};
+  const tiers = isObject(value.tiers) ? Object.fromEntries(Object.entries(value.tiers).filter(([, tier]) => typeof tier === 'string')) as Record<string, string> : {};
+  return { available: true, hostRunning: host.running === true, elevated: host.elevated === true, starts: num(host.starts) ?? 0, restarts: num(host.restarts) ?? 0,
+    stop: { stopped: stop.stopped === true, at: strOrNull(stop.at), by: strOrNull(stop.by), reason: strOrNull(stop.reason) }, tiers,
+    pendingApprovals: asList(value.pendingApprovals).length, imageBudget: num(value.imageBudget) };
+}
+
+export function parseScheduledTask(output: string): ScheduledTask {
+  let value: unknown;
+  try { value = JSON.parse(output.trim()); } catch { return fail('Get-ScheduledTask'); }
+  const first = asList(value)[0];
+  if (!isObject(first)) return fail('Get-ScheduledTask');
+  if (first.found !== true) return { found: false, reason: str(first.reason) ?? '' };
+  const triggers = asList(first.triggers).flatMap((entry): TaskTrigger[] => (isObject(entry) ? [{ kind: str(entry.kind) ?? 'unknown', enabled: entry.enabled !== false, interval: strOrNull(entry.interval) }] : []));
+  return { found: true, name: str(first.name) ?? '', state: str(first.state) ?? 'Unknown', enabled: first.enabled === true, runLevel: str(first.runLevel) ?? '', triggers,
+    lastRunTime: psDate(first.lastRunTime), lastTaskResult: num(first.lastTaskResult), nextRunTime: psDate(first.nextRunTime), multipleInstances: str(first.multipleInstances) ?? '' };
+}
