@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ApiReply, ApiRequest, TaskSummary } from '../../shared/api';
+import type { ApiReply, ApiRequest } from '../../shared/api';
 import { DEFAULT_SETTINGS, type DaemonState, type NasBridge } from '../../shared/contracts';
 import type { AppsInfo, ControlRequest, DesktopStatus, DesktopTaskReport, HubHealthReport, IntegrationsReport } from '../../shared/desktop-api';
 import { bridgeAr } from '../../src/i18n/bridge.ar';
@@ -39,8 +39,6 @@ const integrations: IntegrationsReport = { checkedAt: '2026-11-25T00:00:00.000Z'
 const hub: HubHealthReport = { checkedAt: '2026-11-25T00:00:00.000Z', cached: false, cacheSeconds: 30, notes: [], servers: [
   { name: 'dc', transport: 'stdio', reachable: true, toolCount: 25, permittedAdvertised: 20, missingTools: [], latencyMs: 16, coldStart: false, lastError: null, checkedAt: null, lastHealthyAt: null },
   { name: 'playwright', transport: 'stdio', reachable: false, toolCount: null, permittedAdvertised: null, missingTools: ['browser_click'], latencyMs: 15_000, coldStart: true, lastError: 'timeout', checkedAt: null, lastHealthyAt: null }] };
-const bridgeTask = (id: string, status: TaskSummary['status'], kind = 'bridge_task'): TaskSummary => ({ id, kind, origin: 'local', status, source: 'bridge', destination: null, engine: null, expectedSha256: null,
-  createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z', error: status === 'failed' ? 'needs_human: sign-in page' : null, cancelRequested: false, attempts: 1 });
 
 interface Fake { requests: ApiRequest[]; controls: ControlRequest[]; bridge: NasBridge; stopped: { value: boolean } }
 
@@ -262,15 +260,15 @@ describe('Conversation bridge screen', () => {
     status: 'active', messageCount: 2, createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z', lastSeenAt: null };
   const handler = (request: ApiRequest): ApiReply<unknown> => {
     switch (request.method) {
-      case 'bridge.status': return ok({ claudeCode: { enabled: true, installed: true, mode: 'read-only tools' }, web: [{ platform: 'chatgpt', enabled: false, profileExists: false, note: 'n' }], headless: false, limits: { messageCharacters: 60_000, minActionDelayMs: 1500, responseTimeoutMs: 180_000 } });
+      case 'bridge.status': return ok({ claudeCode: { enabled: true, installed: true, mode: 'read-only tools' }, web: [{ platform: 'chatgpt', enabled: false, profileExists: false, note: 'n' }], headless: false, limits: { messageCharacters: 60_000, minActionDelayMs: 1500, responseTimeoutMs: 180_000 },
+        connector: { enabled: true, how: 'The conversation calls bridge_checkin itself.' }, monitoring: { available: true, readOnly: true, sources: ['claude-code', 'connector', 'web'], watched: 1 } });
       case 'bridge.conversations': return ok(request.query === 'zzz' ? [] : [conversation]);
       case 'bridge.messages': return ok({ conversation, untrusted: true, messages: [{ id: 1, direction: 'sent', role: 'user', text: '<script>alert(1)</script> please review', at: '2026-11-25T00:00:00.000Z' }, { id: 2, direction: 'received', role: 'assistant', text: 'Looks fine.', at: '2026-11-25T00:00:01.000Z' }] });
-      case 'tasks.list': return ok([bridgeTask(TASK, 'failed'), bridgeTask(AP, 'succeeded', 'verify_file')]);
       default: return { ok: false, error: 'unexpected' };
     }
   };
 
-  it('shows channels, conversations, plain-text messages with the untrusted notice, and bridge tasks; nothing that sends', async () => {
+  it('shows channels, conversations and plain-text messages with the untrusted notice; nothing that sends', async () => {
     const f = fake(handler);
     await open(f, '#/bridge');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Conversation bridge');
@@ -279,13 +277,23 @@ describe('Conversation bridge screen', () => {
     expect(await screen.findByText('<script>alert(1)</script> please review')).toBeInTheDocument();
     expect(screen.getByText(/produced outside the daemon/)).toBeInTheDocument();
     expect(f.requests).toContainEqual({ method: 'bridge.messages', id: CONV });
-    const handoffs = screen.getByRole('table', { name: 'Hand-offs' });
-    expect(within(handoffs).getAllByRole('row')).toHaveLength(2); // header + the one bridge_task
-    expect(within(handoffs).getByText('Needs a person: sign-in page')).toBeInTheDocument(); // needs_human said in words
     expect(screen.getByRole('heading', { name: 'Conversation' })).toHaveFocus();
+    // Where a conversation lives is said in words, not as the daemon's identifiers.
+    expect(within(screen.getByRole('table', { name: 'Conversations' })).getByText('Claude · Claude Code session')).toBeInTheDocument();
     // "Enabled" is a status word, not a pill that looks like a switch.
     const channels = screen.getByRole('table', { name: 'Channels' });
-    expect(within(channels).getByText('On').closest('.pill')).toBeNull();
+    expect(within(channels).getAllByText('On')[0]!.closest('.pill')).toBeNull();
+    // The connector route and live monitoring from bridge_status, in words.
+    const connector = within(channels).getByRole('row', { name: /Connector \(ordinary ChatGPT and Claude conversations\)/ });
+    expect(connector).toHaveTextContent('The conversation takes part itself');
+    expect(connector).toHaveTextContent('The conversation calls bridge_checkin itself.');
+    const monitoring = within(channels).getByRole('row', { name: /Live monitoring/ });
+    expect(monitoring).toHaveTextContent('Watching now: 1');
+    expect(monitoring).toHaveTextContent('Read-only. It follows: Claude Code session transcripts, what connector conversations report, what each page extraction finds.');
+    expect(channels.textContent).not.toMatch(/[{}]/); // never raw JSON
+    // The hand-off list is the bridge's own (Monitoring section), not a filter over the task list.
+    expect(screen.queryByRole('table', { name: 'Hand-offs' })).toBeNull();
+    expect(f.requests.some((request) => request.method === 'tasks.list' || request.method === 'bridge.monitor')).toBe(false);
     expect(screen.queryByRole('button', { name: /send|hand off|discover|extract/i })).toBeNull();
   });
 

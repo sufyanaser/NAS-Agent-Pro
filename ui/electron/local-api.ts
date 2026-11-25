@@ -1,7 +1,7 @@
 import {
   type ApiReply, type ApiRequest, type ApiResults, UUID, WORK_STATUSES, parseHubTools, parseNote, parseNotes, parseTaskDetail, parseTasks, parseWorkItems,
 } from '../shared/api.js';
-import { validateDesktopRequest, type DesktopRequest } from '../shared/desktop-api.js';
+import { isMainWindowBridgeRequest, validateDesktopRequest, type DesktopRequest } from '../shared/desktop-api.js';
 import { readHubServers } from './daemon-reads.js';
 import { handleDesktopRequest, type CallBlocks } from './desktop-api.js';
 import { handleWorkbenchApi, isWorkbenchRequest, validateWorkbenchRequest } from './workbench-api.js';
@@ -12,6 +12,16 @@ import { handleSkillsApi, isSkillsRequest } from './skills-api.js';
 export type CallTool = (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
 
 const SERVER_NAME = /^[\w.-]{1,64}$/;
+
+/**
+ * What only the main window may ask, and why the companion is refused it: the workspace and setup requests, and the bridge requests that
+ * take a folder or change something (listing sessions, registering one, starting or stopping a watch). Null: either window may ask.
+ */
+export function mainWindowOnly(request: unknown): string | null {
+  if (isWorkbenchRequest(request)) return 'Only the main window may use the workspace and setup requests.';
+  if (isMainWindowBridgeRequest(request)) return 'Only the main window may list sessions or change what the bridge watches.';
+  return null;
+}
 
 /** Checks an untrusted request (it came from the renderer) against the fixed list. Returns null when it is not exactly one of the allowed shapes. */
 export function validateRequest(value: unknown): ApiRequest | null {

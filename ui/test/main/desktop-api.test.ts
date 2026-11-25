@@ -183,7 +183,8 @@ describe('parsers', () => {
     expect(parseHubHealth({ checkedAt: 'now', cached: true, cacheSeconds: 30, notes: ['a'], servers: { name: 'dc', transport: 'stdio', reachable: true, toolCount: 25, permittedAdvertised: 20, latencyMs: 16 } }))
       .toMatchObject({ cached: true, servers: [{ name: 'dc', reachable: true, toolCount: 25, missingTools: [], latencyMs: 16, coldStart: false, lastError: null }] });
     expect(parseBridgeStatus({ claudeCode: { enabled: true, installed: false, mode: 'read-only' }, web: { chatgpt: { enabled: true, profileExists: false, note: 'x' } }, headless: false, limits: { messageCharacters: 60_000 } }))
-      .toEqual({ claudeCode: { enabled: true, installed: false, mode: 'read-only' }, web: [{ platform: 'chatgpt', enabled: true, profileExists: false, note: 'x' }], headless: false, limits: { messageCharacters: 60_000, minActionDelayMs: null, responseTimeoutMs: null } });
+      .toEqual({ claudeCode: { enabled: true, installed: false, mode: 'read-only' }, web: [{ platform: 'chatgpt', enabled: true, profileExists: false, note: 'x' }], headless: false, limits: { messageCharacters: 60_000, minActionDelayMs: null, responseTimeoutMs: null },
+        connector: null, monitoring: null }); // an older daemon reports neither: not reported, never assumed
     const conversation = { id: ID, platform: 'chatgpt', channel: 'web', externalId: 'abc12345', url: 'https://chatgpt.com/c/abc12345', title: '<b>x</b>', createdAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-25T00:00:00.000Z', messageCount: 2 };
     expect(parseConversations({ conversations: [conversation, { id: 'nope' }] })).toHaveLength(1);
     const messages = parseConversationMessages({ conversation, contentTrust: 'untrusted', messages: [{ id: 1, direction: 'sent', role: 'user', text: 'hello', at: 'x' }, { id: 2, text: 5 }] });

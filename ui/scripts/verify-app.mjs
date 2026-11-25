@@ -184,6 +184,41 @@ try {
   check('after the daemon deletes the note it is gone from the window', gone === true);
   check('the scope note says PC-origin only', (await win.getByText(/saved from this PC/).count()) > 0);
 
+  // 3e. Conversation bridge, Monitoring section: the table is the daemon's own bridge_monitor, and discovery lists real Claude Code sessions.
+  // Read-only: nothing is watched, stopped or registered here (the watch on this project's own session stays as it is).
+  const STATE_WORDS = { idle: 'Idle', running: 'Running', waiting: 'Waiting on a tool', waiting_approval: 'Waiting for approval', completed: 'Finished', failed: 'Failed', interrupted: 'Interrupted', stalled: 'Stalled' };
+  await win.evaluate(() => { window.location.hash = '#/bridge'; });
+  await win.locator('.segmented label', { hasText: 'Monitoring' }).click();
+  const monitorsCard = win.locator('section[aria-labelledby=monitors-title]');
+  await monitorsCard.waitFor({ timeout: 15_000 });
+  // The state of a running session changes by the second, so the two readings are compared until they agree (or the time is up).
+  const monitorsMatch = await until(async () => {
+    const report = await daemonTool('bridge_monitor', { limit: 1 });
+    const rows = monitorsCard.locator('tbody tr');
+    const count = await rows.count();
+    if (count !== report.monitors.length) return null;
+    if (count === 0) return (await monitorsCard.getByText('No conversation from this PC is monitored yet.').count()) > 0 ? { count, state: 'none', title: '' } : null;
+    const first = report.monitors[0];
+    const shownState = (await rows.first().locator('.pill-text').innerText()).trim();
+    const rowText = await rows.first().innerText();
+    return shownState === (STATE_WORDS[first.state] ?? first.state) && rowText.includes(first.title ?? first.conversationId.slice(0, 8)) ? { count, state: first.state, title: first.title ?? '' } : null;
+  }, 20_000);
+  check('the monitored conversations equal bridge_monitor from the daemon (row count, and the title and state of the first row)', !!monitorsMatch, monitorsMatch ? `${monitorsMatch.count} rows, first: ${monitorsMatch.title || 'untitled'} is ${monitorsMatch.state}` : 'no agreement within 20 s');
+  check('the read-only line is shown', (await win.getByText('Read-only: monitoring never writes into a conversation.').count()) === 1);
+  const daemonHandoffs = (await daemonTool('bridge_monitor', { limit: 1 })).handoffs.length;
+  const shownHandoffs = await until(async () => { const rows = await win.locator('section[aria-labelledby=handoffs-title] tbody tr').count(); return rows === daemonHandoffs ? rows : null; }, 8_000);
+  check('the hand-offs equal bridge_monitor.handoffs', shownHandoffs === daemonHandoffs || (daemonHandoffs === 0 && (await win.getByText('No hand-off from this PC is recorded.').count()) > 0), `${shownHandoffs} vs ${daemonHandoffs}`);
+  await win.screenshot({ path: join(shots, '13-bridge-monitoring.png') });
+  // Discovery for the canonical project folder (the folder of the configuration in use).
+  const projectFolder = resolve(dirname(configPath), '..');
+  const daemonSessions = await daemonTool('bridge_sessions', { workspace: projectFolder, limit: 50 });
+  await win.getByRole('textbox', { name: 'Workspace folder (full path)' }).fill(projectFolder);
+  await win.getByRole('button', { name: 'List sessions' }).click();
+  const sessionRows = await until(async () => { const rows = await win.locator('section[aria-labelledby=discover-title] tbody tr').count(); return rows > 0 ? rows : null; }, 20_000);
+  check(`discovery for ${projectFolder} lists the Claude Code sessions bridge_sessions reports (at least one)`, !!sessionRows && sessionRows >= 1 && sessionRows === daemonSessions.sessions.length, `${sessionRows} vs ${daemonSessions.sessions?.length}`);
+  await win.locator('section[aria-labelledby=discover-title]').scrollIntoViewIfNeeded();
+  await win.screenshot({ path: join(shots, '14-bridge-discovery.png') });
+
   // 4. Language, direction and theme.
   await win.evaluate(() => { window.location.hash = '#/overview'; });
   await sleep(400);

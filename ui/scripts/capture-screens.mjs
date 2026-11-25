@@ -86,6 +86,48 @@ try {
           await win.screenshot({ path: join(out, selectedFile) });
           report.push({ view: `${route} selected ${theme} ${language} ${width}`, file: selectedFile, ...placed, detailProblem: !placed.found || !placed.inView || !placed.focused, ...(await inspect()), errors: [...errors] });
         }
+        // Conversation bridge, Monitoring section: the monitored conversations, the live events, a message event opened, the hand-offs
+        // and a real discovery of Claude Code sessions. Read-only: nothing is watched or stopped here.
+        if (route === 'bridge') {
+          errors.length = 0;
+          await win.locator('.segmented label:has(input[value="monitoring"])').click();
+          await win.waitForSelector('#monitors-title');
+          await win.waitForTimeout(width === 1280 ? 1800 : 1200);
+          const counts = () => win.evaluate(() => Object.fromEntries(['monitors', 'events', 'handoffs', 'discover'].map((id) => [id, document.querySelectorAll(`section[aria-labelledby="${id}-title"] tbody tr`).length])));
+          const shot = async (name, extra = {}) => {
+            const file = `bridge-${name}-${theme}-${language}-${width}.png`;
+            await win.screenshot({ path: join(out, file), fullPage: width === 1280 && name === 'monitoring' });
+            report.push({ view: `bridge ${name} ${theme} ${language} ${width}`, file, ...(await counts()), ...extra, ...(await inspect()), errors: [...errors] });
+          };
+          await shot('monitoring');
+          // A message event opens the recorded messages of its conversation: the detail heading must be in view and have the focus.
+          const message = win.locator('section[aria-labelledby="events-title"] .row-button');
+          if ((await message.count()) > 0) {
+            errors.length = 0;
+            await message.first().click();
+            await win.waitForTimeout(900);
+            const placed = await win.evaluate(() => {
+              const heading = document.querySelector('#monitor-conversation-title'); const area = document.querySelector('.content');
+              if (!heading || !area) return { found: false };
+              const box = heading.getBoundingClientRect(); const view = area.getBoundingClientRect();
+              return { found: true, inView: box.top >= view.top - 1 && box.bottom <= view.bottom + 1, focused: document.activeElement === heading };
+            });
+            await shot('monitoring-message', { ...placed, detailProblem: !placed.found || !placed.inView || !placed.focused });
+          }
+          errors.length = 0;
+          await win.locator('#handoffs-title').scrollIntoViewIfNeeded();
+          await win.evaluate(() => document.querySelector('#handoffs-title')?.scrollIntoView({ block: 'start' }));
+          await win.waitForTimeout(300);
+          await shot('monitoring-handoffs');
+          // Discovery for the canonical project folder (the folder of the configuration in use).
+          errors.length = 0;
+          await win.locator('#discover-path').fill(resolve(dirname(configPath), '..'));
+          await win.locator('section[aria-labelledby="discover-title"] button[type=submit]').click();
+          await win.waitForSelector('section[aria-labelledby="discover-title"] :is(tbody tr, [role=alert], .empty)', { timeout: 20_000 }).catch(() => undefined);
+          await win.evaluate(() => document.querySelector('#discover-title')?.scrollIntoView({ block: 'start' }));
+          await win.waitForTimeout(400);
+          await shot('monitoring-discover');
+        }
       }
     }
   }

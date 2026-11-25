@@ -7,9 +7,8 @@ import { Companion } from './companion.js';
 import { runControl } from './control.js';
 import { DaemonLink, loadConnection } from './daemon-link.js';
 import { ownerControlSpec } from './desktop-api.js';
-import { handleApi } from './local-api.js';
+import { handleApi, mainWindowOnly } from './local-api.js';
 import { createProbes } from './setup-probes.js';
-import { isWorkbenchRequest } from './workbench-api.js';
 import { SettingsStore } from './settings-store.js';
 import { trayLabels } from './tray-labels.js';
 import { registerVoice, type VoiceGlue } from './voice.js';
@@ -69,7 +68,8 @@ function showMain(screen?: ScreenId): void {
 function createMainWindow(): void {
   const current = settings.load();
   nativeTheme.themeSource = current.theme;
-  const icon = join(root, 'public', 'nasai', 'nasai-app-icon.png');
+  // The application icon (taskbar and window): the NAS Agent Pro ICO, built from the owner's image. The tray and in-app icons are unchanged.
+  const icon = join(root, 'build', 'nas-agent-pro.ico');
   const window = new BrowserWindow({
     width: 1280, height: 800, minWidth: 1040, minHeight: 680, show: false, title: 'NAS Agent Pro',
     backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
@@ -137,7 +137,8 @@ app.whenReady().then(() => {
   });
   ipcMain.handle(IPC.api, (event, request: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
-    if (senderOf(event) !== 'main' && isWorkbenchRequest(request)) return { ok: false, error: 'Only the main window may use the workspace and setup requests.' };
+    const refusal = senderOf(event) === 'main' ? null : mainWindowOnly(request);
+    if (refusal) return { ok: false, error: refusal };
     return handleApi(request, (name, args, timeout) => link.callTool(name, args, timeout), (name, args, timeout) => link.callToolBlocks(name, args, timeout), probes);
   });
   ipcMain.handle(IPC.control, (event, method: unknown) => {

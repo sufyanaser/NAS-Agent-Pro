@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import {
-  type DesktopRequest, type DesktopResults, type ToolBlock, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopTask,
-  parseDesktopTasks, parseDisplays, parseIntegrations, parseWindowPicture, readableError, validateControl,
+  type DesktopRequest, type DesktopResults, type ToolBlock, MONITOR_EVENT_LIMIT, SESSION_LIMIT, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopTask,
+  parseDesktopTasks, parseDisplays, parseIntegrations, parseMonitorReport, parseRegistered, parseSessions, parseWatch, parseWindowPicture, readableError, validateControl,
 } from '../shared/desktop-api.js';
 import { controlSpec, type ControlSpec } from './control.js';
 import { readDesktopStatus, readHubHealth } from './daemon-reads.js';
@@ -15,7 +15,7 @@ export type CallBlocks = (name: string, args: Record<string, unknown>, timeoutMs
 const SLOW_MS = 60_000;
 const CAPTURE_MS = 30_000;
 
-/** Runs one computer-control or bridge request through the daemon's own read-only tools and validates the answer. */
+/** Runs one computer-control or bridge request through the daemon's own tool for it (read-only, except bridge_register and bridge_watch) and validates the answer. */
 export async function handleDesktopRequest(request: DesktopRequest, call: CallTool, blocks?: CallBlocks): Promise<DesktopResults[keyof DesktopResults]> {
   const read = async (name: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<unknown> => {
     try { return await call(name, args, timeoutMs); } catch (error) { throw new Error(readableError(error instanceof Error ? error.message : String(error))); }
@@ -36,6 +36,12 @@ export async function handleDesktopRequest(request: DesktopRequest, call: CallTo
     case 'bridge.status': return parseBridgeStatus(await read('bridge_status'));
     case 'bridge.conversations': return parseConversations(await read('bridge_conversations', { ...(request.query ? { query: request.query } : {}), ...(request.platform ? { platform: request.platform } : {}), limit: 100 }));
     case 'bridge.messages': return parseConversationMessages(await read('bridge_messages', { conversationId: request.id, limit: 200 }));
+    // Never with waitSeconds: the window polls, so one request never holds the endpoint. Without `after` the daemon answers with its latest events.
+    case 'bridge.monitor': return parseMonitorReport(await read('bridge_monitor', { ...(request.after !== undefined ? { after: request.after } : {}), limit: MONITOR_EVENT_LIMIT }));
+    case 'bridge.sessions': return parseSessions(await read('bridge_sessions', { workspace: request.workspace, limit: SESSION_LIMIT }));
+    // The two bridge requests that change something: a Claude Code session enters the registry, and read-only monitoring starts or stops.
+    case 'bridge.register': return parseRegistered(await read('bridge_register', { sessionId: request.sessionId, workspace: request.workspace, ...(request.title ? { title: request.title } : {}) }));
+    case 'bridge.watch': return parseWatch(await read('bridge_watch', { conversationId: request.id, ...(request.stop ? { stop: true } : {}) }));
   }
 }
 

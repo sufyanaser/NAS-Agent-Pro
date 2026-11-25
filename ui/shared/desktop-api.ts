@@ -1,6 +1,8 @@
 // Computer control and conversation bridge (desktop UI stage 2b): the fixed requests, the owner's desktop commands, and the validators for
-// every answer. Each request maps to one existing read-only tool of the daemon's local MCP endpoint (names in comments). The owner's
-// commands (emergency stop, resume, approve, deny) never go through MCP: they are the daemon's own command line, like halt and resume.
+// every answer. Each request maps to one existing tool of the daemon's local MCP endpoint (names in comments). All of them only read,
+// except two of the bridge: bridge.register adds a Claude Code session to the registry and bridge.watch starts or stops read-only
+// monitoring of a registry conversation (neither writes into a conversation). The owner's commands (emergency stop, resume, approve,
+// deny) never go through MCP: they are the daemon's own command line, like halt and resume.
 import { UUID } from './api.js';
 
 // ---- requests --------------------------------------------------------------------------------------------------------------------------
@@ -19,16 +21,41 @@ export type DesktopRequest =
   | { method: 'hub.health'; refresh?: boolean }                     // mcp_hub_status (connects a server that is not connected)
   | { method: 'bridge.status' }                                     // bridge_status
   | { method: 'bridge.conversations'; query?: string; platform?: BridgePlatform } // bridge_conversations
-  | { method: 'bridge.messages'; id: string };                      // bridge_messages
+  | { method: 'bridge.messages'; id: string }                       // bridge_messages
+  | { method: 'bridge.monitor'; after?: number }                    // bridge_monitor, never with waitSeconds: monitors, events after the cursor, hand-offs
+  | { method: 'bridge.sessions'; workspace: string }                // bridge_sessions: the Claude Code sessions kept for one folder
+  | { method: 'bridge.register'; sessionId: string; workspace: string; title?: string } // bridge_register, a Claude Code session only (never an address)
+  | { method: 'bridge.watch'; id: string; stop?: boolean };         // bridge_watch: start or stop read-only monitoring of a registry conversation
 
 export interface DesktopResults {
   'desktop.status': DesktopStatus; 'desktop.displays': DisplaysInfo; 'desktop.apps': AppsInfo; 'desktop.capture': WindowPicture;
   'desktop.tasks': DesktopTaskSummary[]; 'desktop.task': DesktopTaskReport; 'desktop.integrations': IntegrationsReport; 'hub.health': HubHealthReport;
   'bridge.status': BridgeStatus; 'bridge.conversations': Conversation[]; 'bridge.messages': ConversationMessages;
+  'bridge.monitor': MonitorReport; 'bridge.sessions': SessionList; 'bridge.register': Conversation; 'bridge.watch': WatchResult;
 }
+
+/** The bridge requests that change something (the registry, what is watched) or take a folder: the main window's only, like the workspace requests. */
+export const MAIN_WINDOW_BRIDGE_METHODS = ['bridge.sessions', 'bridge.register', 'bridge.watch'] as const;
+export const isMainWindowBridgeRequest = (value: unknown): boolean =>
+  value !== null && typeof value === 'object' && (MAIN_WINDOW_BRIDGE_METHODS as readonly unknown[]).includes((value as Record<string, unknown>).method);
 
 const MAX_HANDLE = 2 ** 53 - 1;
 const isBool = (value: unknown): value is boolean => typeof value === 'boolean';
+// eslint-disable-next-line no-control-regex -- the point is to refuse control characters in a path, a title or a command-line argument
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+export const MAX_WORKSPACE_PATH = 500;
+export const MAX_SESSION_TITLE = 200;
+/**
+ * A workspace folder as the owner types it: a full Windows path (drive letter first), at most 500 characters, no control characters and
+ * no parent steps. Returns the trimmed path, or null. Whether the daemon may read the folder is the daemon's decision, not this check's.
+ */
+export function windowsFolder(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > MAX_WORKSPACE_PATH || CONTROL_CHARS.test(value)) return null;
+  const path = value.trim();
+  if (path.length < 3 || !/^[a-zA-Z]:[\\/]/.test(path) || path.split(/[\\/]/).some((part) => part === '..')) return null;
+  return path;
+}
 
 /** Checks one of the requests above (it came from the renderer). Returns null when the method is one of these but the shape is wrong, undefined when it is not one of these methods. */
 export function validateDesktopRequest(raw: Record<string, unknown>): DesktopRequest | null | undefined {
@@ -44,6 +71,23 @@ export function validateDesktopRequest(raw: Record<string, unknown>): DesktopReq
       return typeof raw.window === 'number' && Number.isInteger(raw.window) && raw.window >= 0 && raw.window <= MAX_HANDLE ? { method: 'desktop.capture', window: raw.window } : null;
     case 'desktop.task': { const ok = id(); return ok ? { method: 'desktop.task', id: ok } : null; }
     case 'bridge.messages': { const ok = id(); return ok ? { method: 'bridge.messages', id: ok } : null; }
+    case 'bridge.monitor':
+      if (raw.after === undefined) return { method: 'bridge.monitor' };
+      return typeof raw.after === 'number' && Number.isInteger(raw.after) && raw.after >= 0 && raw.after <= MAX_HANDLE ? { method: 'bridge.monitor', after: raw.after } : null;
+    case 'bridge.sessions': { const workspace = windowsFolder(raw.workspace); return workspace ? { method: 'bridge.sessions', workspace } : null; }
+    case 'bridge.register': {
+      const workspace = windowsFolder(raw.workspace);
+      if (!workspace || typeof raw.sessionId !== 'string' || !UUID.test(raw.sessionId)) return null;
+      if (raw.title === undefined) return { method: 'bridge.register', sessionId: raw.sessionId.toLowerCase(), workspace };
+      if (typeof raw.title !== 'string' || raw.title.length > MAX_SESSION_TITLE || CONTROL_CHARS.test(raw.title)) return null;
+      const title = raw.title.trim();
+      return { method: 'bridge.register', sessionId: raw.sessionId.toLowerCase(), workspace, ...(title ? { title } : {}) };
+    }
+    case 'bridge.watch': {
+      const ok = id();
+      if (!ok || (raw.stop !== undefined && !isBool(raw.stop))) return null;
+      return raw.stop === true ? { method: 'bridge.watch', id: ok, stop: true } : { method: 'bridge.watch', id: ok };
+    }
     case 'desktop.integrations': return refresh('desktop.integrations');
     case 'hub.health': return refresh('hub.health');
     case 'bridge.conversations': {
@@ -65,8 +109,6 @@ export type DesktopControl =
 export type ControlRequest = 'halt' | 'resume' | DesktopControl;
 
 export const MAX_STOP_REASON = 200;
-// eslint-disable-next-line no-control-regex -- the point is to refuse control characters in a command-line argument
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /** Checks an owner command from the renderer. Anything else, including an approval id that is not a UUID, is refused (null). */
 export function validateControl(value: unknown): ControlRequest | null {
@@ -94,6 +136,8 @@ const isObject = (value: unknown): value is Obj => value !== null && typeof valu
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 const strOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+/** A whole number that is not negative (a sequence number, a cursor, a message id, a count). */
+const count = (value: unknown): number | null => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value : []).filter((entry): entry is string => typeof entry === 'string');
 const need = (value: unknown, tool: string): Obj => { if (!isObject(value)) throw new Error(`The daemon answered ${tool} with something this window does not understand.`); return value; };
 
@@ -328,9 +372,15 @@ export function parseHubHealth(value: unknown): HubHealthReport {
 // bridge_status, bridge_conversations, bridge_messages
 
 export interface BridgeWebChannel { platform: BridgePlatform; enabled: boolean; profileExists: boolean; note: string }
+export const MONITOR_SOURCES = ['claude-code', 'connector', 'web'] as const;
+export type MonitorSource = (typeof MONITOR_SOURCES)[number];
 export interface BridgeStatus {
   claudeCode: { enabled: boolean; installed: boolean; mode: string };
   web: BridgeWebChannel[]; headless: boolean; limits: { messageCharacters: number | null; minActionDelayMs: number | null; responseTimeoutMs: number | null };
+  /** The connector route for ordinary conversations; null when this daemon does not report it. */
+  connector: { enabled: boolean; how: string } | null;
+  /** Live monitoring; null when this daemon does not report it. `watched` is null when the count is missing. */
+  monitoring: { available: boolean; readOnly: boolean; sources: MonitorSource[]; watched: number | null } | null;
 }
 export interface Conversation {
   id: string; platform: string; channel: string; externalId: string; url: string | null; title: string | null; project: string | null; workspace: string | null;
@@ -344,11 +394,15 @@ export function parseBridgeStatus(value: unknown): BridgeStatus {
   const claude = isObject(raw.claudeCode) ? raw.claudeCode : {};
   const web = isObject(raw.web) ? raw.web : {};
   const limits = isObject(raw.limits) ? raw.limits : {};
+  const monitoring = isObject(raw.monitoring) ? raw.monitoring : null;
+  const sources = monitoring && isObject(monitoring.sources) ? monitoring.sources : {};
   return {
     claudeCode: { enabled: claude.enabled === true, installed: claude.installed === true, mode: str(claude.mode) ?? '' },
     web: BRIDGE_PLATFORMS.flatMap((platform) => { const entry = web[platform]; return isObject(entry) ? [{ platform, enabled: entry.enabled === true, profileExists: entry.profileExists === true, note: str(entry.note) ?? '' }] : []; }),
     headless: raw.headless === true,
     limits: { messageCharacters: num(limits.messageCharacters), minActionDelayMs: num(limits.minActionDelayMs), responseTimeoutMs: num(limits.responseTimeoutMs) },
+    connector: isObject(raw.connector) ? { enabled: raw.connector.enabled === true, how: (str(raw.connector.how) ?? '').slice(0, 600) } : null,
+    monitoring: monitoring ? { available: monitoring.available === true, readOnly: monitoring.readOnly === true, sources: MONITOR_SOURCES.filter((source) => source in sources), watched: count(monitoring.watched) } : null,
   };
 }
 
@@ -374,6 +428,112 @@ export function parseConversationMessages(value: unknown): ConversationMessages 
     conversation, untrusted: raw.contentTrust === 'untrusted',
     messages: objects(raw.messages).flatMap((item) => (num(item.id) === null || typeof item.text !== 'string' ? [] : [{ id: num(item.id)!, direction: str(item.direction) ?? '', role: str(item.role) ?? '', text: item.text, at: str(item.at) ?? '' }])),
   };
+}
+
+// bridge_monitor, bridge_watch, bridge_sessions, bridge_register
+
+/** The states and event types the daemon documents. A word it adds later is kept as it is and shown as its own word. */
+export const MONITOR_STATES = ['idle', 'running', 'waiting', 'waiting_approval', 'completed', 'failed', 'interrupted', 'stalled'] as const;
+export const MONITOR_EVENT_TYPES = ['watch', 'message', 'progress', 'state', 'error', 'handoff'] as const;
+/** Events asked for per poll, and the most the window keeps (the daemon's own maximum for one answer). */
+export const MONITOR_EVENT_LIMIT = 200;
+/** Sessions asked for per folder. */
+export const SESSION_LIMIT = 50;
+
+export interface Monitor {
+  conversationId: string; source: string; active: boolean; state: string; detail: string | null; pendingTool: string | null; pendingSince: string | null;
+  startedAt: string | null; updatedAt: string | null; lastActivityAt: string | null; lastEventSeq: number | null; title: string | null; platform: string | null; channel: string | null;
+}
+export interface MonitorEvent { seq: number; conversationId: string; type: string; state: string | null; summary: string; messageId: number | null; at: string | null }
+export interface Handoff {
+  handoffId: string; conversationId: string | null; sourceConversationId: string | null; workId: string | null; instruction: string; status: string; jobId: string | null;
+  responseMessageId: number | null; error: string | null; createdAt: string | null; updatedAt: string | null;
+}
+export interface MonitorReport {
+  monitors: Monitor[];
+  /** Oldest first, each sequence number once. */
+  events: MonitorEvent[];
+  /** The number to pass as `after` next time; null when the daemon sent none. */
+  cursor: number | null;
+  handoffs: Handoff[]; readOnly: boolean; untrusted: boolean;
+}
+export interface WatchResult { monitor: Monitor }
+export interface ClaudeSession { sessionId: string; title: string | null; modifiedAt: string | null; sizeBytes: number | null; conversationId: string | null; monitored: boolean }
+export interface SessionList { workspace: string; sessions: ClaudeSession[] }
+
+const uuidOrNull = (value: unknown): string | null => (typeof value === 'string' && UUID.test(value) ? value : null);
+/** Text from a conversation or from the daemon about one: kept as plain text, cut to what the daemon itself promises at most. */
+const shortText = (value: unknown, max: number): string | null => (typeof value === 'string' && value.length > 0 ? value.slice(0, max) : null);
+
+export function parseMonitor(value: unknown): Monitor | null {
+  if (!isObject(value)) return null;
+  const conversationId = uuidOrNull(value.conversationId);
+  if (!conversationId) return null;
+  return {
+    conversationId, source: str(value.source) ?? '', active: value.active === true, state: str(value.state) || 'unknown', detail: shortText(value.detail, 400), pendingTool: shortText(value.pendingTool, 120),
+    pendingSince: strOrNull(value.pendingSince), startedAt: strOrNull(value.startedAt), updatedAt: strOrNull(value.updatedAt), lastActivityAt: strOrNull(value.lastActivityAt),
+    lastEventSeq: count(value.lastEventSeq), title: shortText(value.title, 200), platform: strOrNull(value.platform), channel: strOrNull(value.channel),
+  };
+}
+
+export function parseMonitorEvent(value: unknown): MonitorEvent | null {
+  if (!isObject(value)) return null;
+  const seq = count(value.seq); const conversationId = uuidOrNull(value.conversationId);
+  if (seq === null || seq < 1 || !conversationId || typeof value.summary !== 'string') return null;
+  return { seq, conversationId, type: str(value.type) || 'unknown', state: str(value.state) || null, summary: value.summary.slice(0, 400), messageId: count(value.messageId), at: strOrNull(value.at) };
+}
+
+export function parseHandoff(value: unknown): Handoff | null {
+  if (!isObject(value)) return null;
+  const handoffId = uuidOrNull(value.handoffId);
+  if (!handoffId) return null;
+  return {
+    handoffId, conversationId: uuidOrNull(value.conversationId), sourceConversationId: uuidOrNull(value.sourceConversationId), workId: uuidOrNull(value.workId),
+    instruction: (str(value.instruction) ?? '').slice(0, 400), status: str(value.status) || 'unknown', jobId: uuidOrNull(value.jobId), responseMessageId: count(value.responseMessageId),
+    error: shortText(value.error, 400), createdAt: strOrNull(value.createdAt), updatedAt: strOrNull(value.updatedAt),
+  };
+}
+
+export function parseMonitorReport(value: unknown): MonitorReport {
+  const raw = need(value, 'bridge_monitor');
+  if (!Array.isArray(raw.monitors) && !isObject(raw.monitors)) throw new Error('The daemon answered bridge_monitor without a list of monitored conversations.');
+  // One event per sequence number, oldest first, whatever order the answer came in.
+  const bySeq = new Map<number, MonitorEvent>();
+  for (const event of objects(raw.events).map(parseMonitorEvent)) if (event && !bySeq.has(event.seq)) bySeq.set(event.seq, event);
+  return {
+    monitors: objects(raw.monitors).map(parseMonitor).filter((item): item is Monitor => item !== null),
+    events: [...bySeq.values()].sort((a, b) => a.seq - b.seq),
+    cursor: count(raw.cursor),
+    handoffs: objects(raw.handoffs).map(parseHandoff).filter((item): item is Handoff => item !== null),
+    readOnly: raw.readOnly === true, untrusted: raw.contentTrust === 'untrusted',
+  };
+}
+
+export function parseWatch(value: unknown): WatchResult {
+  const monitor = parseMonitor(need(value, 'bridge_watch').monitor);
+  if (!monitor) throw new Error('The daemon answered bridge_watch without the state of the monitoring.');
+  return { monitor };
+}
+
+export function parseSessions(value: unknown): SessionList {
+  const raw = need(value, 'bridge_sessions');
+  const workspace = str(raw.workspace);
+  if (!workspace || (!Array.isArray(raw.sessions) && !isObject(raw.sessions))) throw new Error('The daemon answered bridge_sessions without a folder and a list of sessions.');
+  return {
+    workspace: workspace.slice(0, MAX_WORKSPACE_PATH),
+    sessions: objects(raw.sessions).flatMap((item) => {
+      const sessionId = uuidOrNull(item.sessionId);
+      const size = num(item.sizeBytes);
+      return sessionId ? [{ sessionId, title: shortText(item.title, MAX_SESSION_TITLE), modifiedAt: strOrNull(item.modifiedAt), sizeBytes: size !== null && size >= 0 ? size : null,
+        conversationId: uuidOrNull(item.conversationId), monitored: item.monitored === true }] : [];
+    }),
+  };
+}
+
+export function parseRegistered(value: unknown): Conversation {
+  const conversation = parseConversation(need(value, 'bridge_register'));
+  if (!conversation) throw new Error('The daemon answered bridge_register with a conversation this window does not understand.');
+  return conversation;
 }
 
 /** The daemon's tool errors arrive as {"error": "..."}; show the sentence, not the JSON. */
