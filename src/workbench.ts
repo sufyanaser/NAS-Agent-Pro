@@ -11,6 +11,7 @@ import { DesktopHost } from './desktop-host.js';
 import { Vision } from './vision.js';
 import { WindowManager } from './window-manager.js';
 import { readStop } from './desktop-guard.js';
+import { Integrations } from './integrations.js';
 
 /**
  * Everything the interactive tools need for one kind of connection. The PC (local) gets every configured feature; a
@@ -30,6 +31,8 @@ export interface Workbench {
   bridge?: BridgeService;
   /** Screen Vision (Windows): fitted, tiled pictures for the browser and desktop tools. Present when either of them is. */
   vision?: VisionFacade;
+  /** Integration registry and MCP hub health (PC only: they name installed programs and the hosted servers). */
+  integrations?: Integrations;
 }
 
 export interface Workbenches {
@@ -65,6 +68,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     sessions: new SessionService({ db, stateDir: config.stateDir, policy: local, config, origin: 'local', commands: nonShell(config) }),
     memory: new MemoryService(db, 'local'),
     bridge: bridgeOn ? new BridgeService({ db, config, policy: local, origin: 'local' }) : undefined,
+    integrations: new Integrations({ config, db, hub }),
   };
   let remoteBench: Workbench | undefined;
   if (config.remote && remote) {
