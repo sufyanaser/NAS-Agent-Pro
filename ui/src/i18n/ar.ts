@@ -145,6 +145,7 @@ export const ar: Record<MessageKey, string> = {
   'common.refresh': 'تحديث',
   'common.loading': 'جارٍ التحميل…',
   'common.error': 'تعذّر تحميل هذا من الخدمة.',
+  'common.notSetUp': 'الخدمة تستجيب، لكن هذه الميزة غير مُعدّة في إعداداتها. الاتصال سليم، ويفعّلها المالك في إعدادات الخدمة.',
   'common.retry': 'حاول مجددًا',
   'common.dash': '—',
   'common.notConnected': 'الخدمة غير متصلة، لذلك لا يمكن تحميل هذا.',

@@ -5,6 +5,7 @@ import {
 import { Badge, StatusBadge } from '../components/Badge';
 import { Confirm } from '../components/Confirm';
 import { Empty } from '../components/Empty';
+import { ErrorNotice } from '../components/ErrorNotice';
 import { Segmented } from '../components/Segmented';
 import type { MessageKey } from '../i18n';
 import { useApp } from '../state/app-state';
@@ -26,7 +27,7 @@ const taskStatus = (t: T, status: string): string => (KNOWN_TASK_STATUSES.has(st
 const routeName = (t: T, route: string): string => (['native', 'mcp', 'uia', 'visual'].includes(route) ? t(`route.${route}` as MessageKey) : route);
 const yesNo = (t: T, value: boolean | 'unknown'): string => (value === 'unknown' ? t('computer.unknown') : t(value ? 'computer.yes' : 'computer.no'));
 
-const Failure = ({ error }: { error: string }): ReactNode => { const { t } = useApp(); return <p className="notice" role="alert">{t('common.error')} {error}</p>; };
+const Failure = ({ error }: { error: string }): ReactNode => <ErrorNotice error={error} />;
 const Loading = (): ReactNode => { const { t } = useApp(); return <p className="page-intro" role="status">{t('common.loading')}</p>; };
 
 type Outcome = { ok: true; stop: StopState | null } | { ok: false; error: string } | null;
@@ -176,7 +177,7 @@ function Safety(): ReactNode {
   const data = status.data;
   return (
     <div className="stack">
-      {status.error ? <Failure error={status.error} /> : null}
+      {status.error ? <ErrorNotice error={status.error} /> : null}
       <div className="split">
         <StopCard stop={data ? data.stop : undefined} unreachable={false} onChanged={status.reload} />
         {data ? (

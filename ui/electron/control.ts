@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { ApiReply } from '../shared/api.js';
+import { daemonCliOf } from './daemon-cli.js';
 
 export type ControlMethod = 'halt' | 'resume';
 
@@ -12,7 +12,7 @@ export interface ControlSpec { command: string; args: string[]; timeoutMs?: numb
  * Nothing else is ever run from here: the method is one of two fixed words and the arguments are built in this file.
  */
 export function controlSpec(method: ControlMethod, projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec {
-  return { command: node, args: [join(projectRoot, 'dist', 'src', 'cli.js'), method, '--config', configPath], timeoutMs: 15_000 };
+  return { command: node, args: [daemonCliOf(projectRoot), method, '--config', configPath], timeoutMs: 15_000 };
 }
 
 export function runControl(spec: ControlSpec): Promise<ApiReply<{ output: string }>> {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { BridgeMessage } from '../../shared/desktop-api';
 import { Badge } from '../components/Badge';
 import { Empty } from '../components/Empty';
+import { ErrorNotice } from '../components/ErrorNotice';
 import type { MessageKey } from '../i18n';
 import { useApp } from '../state/app-state';
 import { bridgeStatusName, platformChannel } from '../state/labels';
@@ -52,7 +53,7 @@ function MessageItem({ message, current = false }: { message: BridgeMessage; cur
 export function ConversationDetail({ id, current = null }: { id: string; current?: number | null }): ReactNode {
   const { request, t, num } = useApp();
   const detail = useRemote(`bridge-messages:${id}`, () => request({ method: 'bridge.messages', id }), true);
-  if (detail.error) return <p className="notice" role="alert">{t('common.error')} {detail.error}</p>;
+  if (detail.error) return <ErrorNotice error={detail.error} />;
   if (!detail.data) return <p className="page-intro" role="status">{t('common.loading')}</p>;
   const { conversation, messages } = detail.data;
   const picked = current === null ? undefined : messages.find((message) => message.id === current);

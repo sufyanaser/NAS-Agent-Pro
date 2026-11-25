@@ -144,6 +144,7 @@ export const en = {
   'common.refresh': 'Refresh',
   'common.loading': 'Loading…',
   'common.error': 'Could not load this from the daemon.',
+  'common.notSetUp': 'The daemon answers, but this feature is not set up in its configuration. The connection is fine; the owner enables it in the daemon configuration.',
   'common.retry': 'Try again',
   'common.dash': '—',
   'common.notConnected': 'The daemon is not connected, so this cannot be loaded.',

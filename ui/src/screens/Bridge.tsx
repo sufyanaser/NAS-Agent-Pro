@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { BridgePlatform, BridgeStatus, Conversation } from '../../shared/desktop-api';
 import { Empty } from '../components/Empty';
+import { ErrorNotice } from '../components/ErrorNotice';
 import { Segmented } from '../components/Segmented';
 import type { MessageKey } from '../i18n';
 import { useApp } from '../state/app-state';
@@ -83,7 +84,7 @@ function Conversations(): ReactNode {
           <label className="visually-hidden" htmlFor="bridge-search">{t('bridge.search')}</label>
           <input id="bridge-search" className="input" type="search" value={text} maxLength={200} placeholder={t('bridge.searchPlaceholder')} onChange={(event) => setText(event.target.value)} />
         </div>
-        {list.error ? <p className="notice" role="alert">{t('common.error')} {list.error}</p> : null}
+        {list.error ? <ErrorNotice error={list.error} /> : null}
         {list.data === undefined && !list.error ? <p className="page-intro" role="status">{t('common.loading')}</p> : null}
         {list.data !== undefined && rows.length === 0 ? <Empty compact title={t(query || platform !== 'all' ? 'bridge.noMatch' : 'bridge.empty')} /> : null}
         {rows.length > 0 ? (
@@ -134,7 +135,7 @@ export function Bridge(): ReactNode {
       </div>
       {section === 'conversations' ? (
         <div className="stack">
-          {status.error ? <p className="notice" role="alert">{t('common.error')} {status.error}</p> : null}
+          {status.error ? <ErrorNotice error={status.error} /> : null}
           {status.data ? <Channels status={status.data} /> : !status.error ? <p className="page-intro" role="status">{t('common.loading')}</p> : null}
           <Conversations />
         </div>

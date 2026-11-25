@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { ApiReply } from '../shared/api.js';
 import { REMOTE_SWITCHES, tierMap, type ConfigFlags, type RemoteSwitch } from '../shared/api-workbench.js';
 import type { ControlSpec } from './control.js';
+import { daemonCliOf } from './daemon-cli.js';
 
 /**
  * Read-only checks for the setup wizard that are not daemon tools. Each runs one fixed program with arguments built in this file:
@@ -42,7 +43,7 @@ export function scheduledTaskSpec(): ControlSpec {
   return { command: powershellPath(), args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(TASK_SCRIPT, 'utf16le').toString('base64')], timeoutMs: 20_000 };
 }
 
-export const cliPathOf = (projectRoot: string): string => join(projectRoot, 'dist', 'src', 'cli.js');
+export const cliPathOf = (projectRoot: string): string => daemonCliOf(projectRoot);
 
 export function remoteStatusSpec(projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec {
   return { command: node, args: [cliPathOf(projectRoot), 'remote-status', '--config', configPath], timeoutMs: 30_000 };

@@ -4,6 +4,7 @@ import {
   parseDesktopTasks, parseDisplays, parseIntegrations, parseMonitorReport, parseRegistered, parseSessions, parseWatch, parseWindowPicture, readableError, validateControl,
 } from '../shared/desktop-api.js';
 import { controlSpec, type ControlSpec } from './control.js';
+import { daemonCliOf } from './daemon-cli.js';
 import { readDesktopStatus, readHubHealth } from './daemon-reads.js';
 
 /** Calls one tool of the daemon's local MCP endpoint and returns its JSON answer (the first text block). */
@@ -54,7 +55,7 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
   const command = validateControl(value);
   if (!command) return null;
   if (command === 'halt' || command === 'resume') return controlSpec(command, projectRoot, configPath, node);
-  const cli = join(projectRoot, 'dist', 'src', 'cli.js');
+  const cli = daemonCliOf(projectRoot);
   const base = [cli, '--config', configPath, command.method];
   switch (command.method) {
     case 'desktop-stop': return { command: node, args: command.reason ? [...base, command.reason] : base, timeoutMs: 15_000 };
