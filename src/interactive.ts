@@ -110,12 +110,16 @@ export class BrowserFacade {
       // JPEG from the browser: a PNG of the visible page took 3.3 s against 45 ms (measured 2026-11-25), close to Playwright's 5 s action limit.
       const shot = (full: boolean) => this.call(origin, 'browser_take_screenshot', { type: 'jpeg', scale: 'css', ...(full ? { fullPage: true } : {}),
         ...(target ? { target, element: element ?? 'element' } : {}) }, full ? 'screenshot (full page)' : 'screenshot');
-      const out = await shot(fullPage === true);
-      if (!fullPage || out.content.some((block) => block.type === 'image')) return out;
-      // A very long page cannot be captured whole within the browser's 5 s limit: the visible part is returned instead, and the answer says so.
+      if (!fullPage) return shot(false);
+      // A very long page cannot be captured whole within the browser's 5 s limit, and the abandoned attempt keeps the page busy for many
+      // seconds afterwards (measured from ChatGPT on 2026-11-25: two later captures timed out too). So the visible part is taken first, while
+      // the page is free (about 40 ms), and is what the answer falls back to.
       const visible = await shot(false);
+      const whole = await shot(true);
+      if (whole.content.some((block) => block.type === 'image')) return whole;
       const note = { type: 'text' as const, text: JSON.stringify({ fullPage: 'not captured', reason: 'The page is too long to capture whole within the browser time limit.',
-        shown: 'the visible part of the page', next: 'Scroll with browser_press_key PageDown (or End) and take further screenshots, or use browser_snapshot for the text.' }) };
+        shown: 'the visible part of the page, taken just before the attempt',
+        next: 'Scroll with browser_press_key PageDown (or End) and take further screenshots, or use browser_snapshot for the text. The page may stay busy for a few seconds after this attempt.' }) };
       return { content: [note, ...visible.content], isError: visible.isError };
     }));
     server.registerTool('browser_click', {

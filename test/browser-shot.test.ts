@@ -17,11 +17,16 @@ test('browser_screenshot asks for JPEG and falls back to the visible part when a
   const root = mkdtempSync(join(tmpdir(), 'nas-shot-test-'));
   const db = openStore(join(root, 'state'));
   const requests: Record<string, unknown>[] = [];
+  let busy = 0;
+  const timeout = { isError: true, content: [{ type: 'text', text: '### Error\nTimeoutError: Timeout 5000ms exceeded.' }] };
   const hub = {
     callTool: async (_server: string, tool: string, args: Record<string, unknown>) => {
       if (tool !== 'browser_take_screenshot') return { content: [{ type: 'text', text: 'ok' }] };
       requests.push(args);
-      if (args.fullPage) return { isError: true, content: [{ type: 'text', text: '### Error\nTimeoutError: Timeout 5000ms exceeded.' }] };
+      // As measured on a real long page (found from ChatGPT): the abandoned full-page capture keeps the page busy, so every capture
+      // after it times out for a while. Only a capture taken before it succeeds.
+      if (args.fullPage) { busy = 5; return timeout; }
+      if (busy > 0) { busy -= 1; return timeout; }
       return { content: [{ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' }] };
     },
   } as unknown as McpHub;
@@ -42,7 +47,8 @@ test('browser_screenshot asks for JPEG and falls back to the visible part when a
     assert.equal(reply.isError, undefined, 'the answer is not an error');
     assert.ok(reply.content.some((block) => block.type === 'image'), 'a picture of the visible part comes back');
     assert.match(reply.content.find((block) => block.type === 'text')?.text ?? '', /"fullPage":"not captured".*PageDown/);
-    assert.deepEqual(requests.map((r) => [r.type, r.fullPage === true]), [['jpeg', true], ['jpeg', false]]);
+    assert.deepEqual(requests.map((r) => [r.type, r.fullPage === true]), [['jpeg', false], ['jpeg', true]], 'the visible part is taken first, while the page is free');
+    busy = 0;
     const plain = await client.callTool({ name: 'browser_screenshot', arguments: {} }) as { content: { type: string; text?: string }[] };
     assert.ok(!JSON.stringify(plain.content).includes('not captured'), 'an ordinary screenshot carries no fallback note');
   } finally { await client.close(); db.close(); rmSync(root, { recursive: true, force: true }); }
