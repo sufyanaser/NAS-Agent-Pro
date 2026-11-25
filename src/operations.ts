@@ -8,14 +8,14 @@ import { runAgentTask } from './agent-adapters.js';
 import { runBrowserTask } from './browser.js';
 import { sha256 } from './hash.js';
 import { runCodeTask } from './harness.js';
-import { runComputerTask } from './computer-use.js';
+import { runComputerTask, type ComputerDriver } from './computer-use.js';
 import { runCommand } from './terminal.js';
 import { runGitTask } from './git.js';
 import type { BridgeService } from './bridge.js';
 import type { Config } from './types.js';
 
-/** Services a job may need beyond the policy: the bridge instance that matches the job's origin. */
-export interface JobServices { bridge?: BridgeService }
+/** Services a job may need beyond the policy: the bridge instance that matches the job's origin, and the desktop driver on the shared host. */
+export interface JobServices { bridge?: BridgeService; computer?: ComputerDriver }
 
 export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSignal, config?: Config, services: JobServices = {}): Promise<string> {
   if (job.kind === 'bridge_task') {
@@ -43,7 +43,7 @@ export async function execute(job: Job, policy: ExecutionPolicy, signal: AbortSi
   }
   if (job.kind === 'computer_task') {
     if (!config) throw new Error('Computer-use config is missing');
-    return runComputerTask(job, policy, config, signal);
+    return runComputerTask(job, policy, config, signal, services.computer);
   }
   if (job.kind === 'code_task') {
     if (!config) throw new Error('Coding config is missing');

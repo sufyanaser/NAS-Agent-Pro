@@ -23,6 +23,7 @@ const { Vision } = await load('src/vision.js');
 const { WindowManager } = await load('src/window-manager.js');
 const { InputControl } = await load('src/input-control.js');
 const { ComputerFacade } = await load('src/interactive.js');
+const { hostDriver } = await load('src/host-driver.js');
 const { openStore } = await load('src/store.js');
 const { setStop, clearStop } = await load('src/desktop-guard.js');
 
@@ -40,7 +41,7 @@ const opened = [];
 async function facadeFor(name, computerUse) {
   const config = { stateDir: join(work, name), readRoots: [work], writeRoots: [work], pollMs: 50, mcpServers: [], computerUse };
   const db = openStore(config.stateDir);
-  const facade = new ComputerFacade(config, db, undefined, vision, new WindowManager(host, config), new InputControl(host, config));
+  const facade = new ComputerFacade(config, db, hostDriver(host, config), vision, new WindowManager(host, config), new InputControl(host, config));
   const server = new McpServer({ name: `verify-input-${name}`, version: '1.0.0' });
   facade.register(server, 'local');
   const client = new Client({ name: 'verify-input', version: '1.0.0' });
@@ -203,7 +204,7 @@ try {
         const text = await until(readDoc, (v) => lines(v).replace(/\n$/, '') === retype);
         check('Notepad: type, Ctrl+A, Delete and an Arabic + mixed retype read back exactly through UI Automation', !first.isError && cleared === '' && lines(text).replace(/\n$/, '') === retype,
           `layout ${a1.value.layout}, cleared "${cleared}", read "${lines(text)}"`);
-        // The old per-call driver behind computer_act, with its SendKeys notation, now sends virtual keys.
+        // computer_act with its SendKeys notation, now on the persistent host (src/host-driver.ts), sends virtual keys.
         const steps = [];
         const act = async (step) => { const r = await A.call('computer_act', { step: { window: N, ...step } }); steps.push(r.isError ? `${step.action}:${r.value.error}` : 'ok'); return r; };
         await act({ action: 'press_key', key: '^a' });

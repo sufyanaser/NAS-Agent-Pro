@@ -24,7 +24,11 @@ export interface ComputerDriver { run(step: ComputerAction, allowedApps: string[
 const ACTIONS = ['list_windows', 'tree', 'read_text', 'set_value', 'invoke', 'type_text', 'press_key', 'click', 'screenshot', 'close_window'];
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'computer-use.ps1');
 
-/** UI Automation, window capture and input through a fixed PowerShell script. The script text never contains task data; steps arrive as JSON on stdin. */
+/**
+ * UI Automation, window capture and input through a fixed PowerShell script. The script text never contains task data; steps arrive as JSON on stdin.
+ * The old per-call driver (a new PowerShell and a C# compile per step, about 4 s): the daemon and the MCP servers use hostDriver
+ * (src/host-driver.ts) on the persistent desktop host instead, and this remains only the default for callers that have no host.
+ */
 export const windowsDriver: ComputerDriver = {
   async run(step, allowedApps, signal) {
     const child = spawn(join(process.env.SYSTEMROOT ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),

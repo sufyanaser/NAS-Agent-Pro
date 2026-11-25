@@ -147,6 +147,16 @@ public static class NasVision {
     return new NasFit { Mime = mime, Base64 = Convert.ToBase64String(bytes), Width = shown.Width, Height = shown.Height, Scale = Math.Round(scale, 3), Quality = quality, Chars = chars, OverBudget = false };
   }
   public static NasFit MarkOver(NasFit f, int budget) { if (f != null) f.OverBudget = f.Chars > budget; return f; }
+  /// The whole reply line for a stored capture as lossless PNG, scaled down to maxWidth when it is wider (200 or more; 0 keeps the size):
+  /// the picture a computer_task screenshot step writes to its .png file. Like FitReply, every field is a number, a fixed word or base64.
+  public static string PngReply(string rid, string id, int maxWidth) {
+    var full = Get(id);
+    var shown = (maxWidth >= 200 && full.Width > maxWidth) ? Resize(full, (double)maxWidth / full.Width) : full;
+    try {
+      var bytes = Encode(shown, true, 0);
+      return "{\"rid\":" + rid + ",\"ok\":true,\"result\":{\"mime\":\"image/png\",\"width\":" + shown.Width + ",\"height\":" + shown.Height + ",\"data\":\"" + Convert.ToBase64String(bytes) + "\"}}";
+    } finally { if (!object.ReferenceEquals(shown, full)) shown.Dispose(); }
+  }
   /// The whole reply line for a fit, written directly: every field is a number, a fixed word or base64, so nothing needs escaping.
   public static string FitReply(string id, NasFit f, Rectangle region) {
     var inv = System.Globalization.CultureInfo.InvariantCulture;
@@ -416,6 +426,11 @@ function Invoke-Request($action, $a, $rid) {
       $f = [NasVision]::Fit([string]$a.id, $region, [int]$a.budget, $png)
       $f = [NasVision]::MarkOver($f, [int]$a.budget)
       return [pscustomobject]@{ __raw = [NasVision]::FitReply([string][int64]$rid, $f, $region) }
+    }
+    'png' { return [pscustomobject]@{ __raw = [NasVision]::PngReply([string][int64]$rid, [string]$a.id, [int]$a.maxWidth) } }
+    'windows' {
+      # Only the open windows of the permitted applications (the computer_windows and list_windows step), without the launch-path lookups of apps.
+      return @{ windows = @(Get-AppWindows @($a.allowedApps | ForEach-Object { ([string]$_).ToLower() })) }
     }
     'apps' {
       $allowed = @($a.allowedApps | ForEach-Object { ([string]$_).ToLower() })
