@@ -76,6 +76,15 @@ export interface Config {
   gitExecutable?: string;
   /** Cross-chat navigator and context bridge. Off unless enabled. */
   bridge?: BridgeConfig;
+  /** Skills Manager (SKILL.md folders). Off when absent; PC connections only. */
+  skills?: SkillsConfig;
+}
+
+export interface SkillsConfig {
+  /** Folders whose subfolders hold skills. Only writable roots can be edited or imported into. */
+  roots: { path: string; writable: boolean; label: string }[];
+  /** Where skills_import puts new skills; one of the writable roots. */
+  importDir?: string;
 }
 
 export interface BridgeConfig {

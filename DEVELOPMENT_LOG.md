@@ -2,6 +2,15 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-25 — Claude agent — Skills Manager, daemon side (branch `skills-daemon`)
+
+- **Request (lead, owner decision):** SKILL.md discovery, import, editing, enable/disable, categories, tool requirements and project association; PC connection only; no new dependencies.
+- **Added:** `src/skills.ts` (service and seven tools), `src/skill-frontmatter.ts` (safe YAML-subset reader), `src/zip-read.ts` (bounded zip reader on node:zlib), `src/skills-config.ts` (strict `skills` section), `test/skills.test.ts` (12 tests). Small edits: `types.ts`, `config.ts`, `workbench.ts`, `mcp-workbench.ts` (tool-name tracking, registration), `mcp-server.ts` (one line).
+- **Tools (local only):** `skills_list`, `skills_get`, `skills_update` (sha256 concurrency, backup in `data/skill-backups`), `skills_set_enabled` (flag, or rename to `SKILL.md.disabled` on writable roots), `skills_set_categories`, `skills_set_projects`, `skills_import` (folder or .zip from the read roots). Every mutation is audited. Never registered on the relay connection.
+- **Checks:** typecheck PASS; lint PASS; tests **113/113** PASS (101 before). Read-only discovery against `C:\Users\sufya\.claude\skills` (a junction to `G:\SKILLS\skills`) with a throwaway state directory: 179 skills in 88 ms, none invalid; `figma-build` and `figma-codegen` are junctions outside the root and are reported, not followed.
+- **Not done:** the owner config has no `skills` section (feature off until the owner adds it); live daemon run NOT VERIFIED (no restart by this agent). No push.
+
+
 ## 2026-11-25 — Claude (lead) and one agent — desktop control enabled, real applications, legacy driver replaced
 
 - **Request (owner):** finish the ChatGPT acceptance tests before develop: refresh tools; enable authorised desktop control and screen capture under the existing policy; test Figma and Photoshop on isolated documents; replace the legacy driver; verify screenshots, Arabic and multi-step tasks; merge into develop only after the checks; then the Desktop UI and Mini & Pets.

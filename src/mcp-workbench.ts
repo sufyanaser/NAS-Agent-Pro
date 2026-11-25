@@ -9,6 +9,20 @@ import { registerOrchestratorTools } from './mcp-orchestrator.js';
 export const response = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 export const failure = (error: unknown) => ({ ...response({ error: error instanceof Error ? error.message : String(error) }), isError: true });
 
+const toolNameRegistry = new WeakMap<McpServer, Set<string>>();
+
+/** Records the name of every tool registered on this server from now on (the SDK keeps its list private). */
+export function trackToolNames(server: McpServer): void {
+  if (toolNameRegistry.has(server)) return;
+  const names = new Set<string>();
+  toolNameRegistry.set(server, names);
+  const original = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
+  server.registerTool = ((name: string, ...rest: unknown[]) => { names.add(name); return original(name, ...rest); }) as unknown as McpServer['registerTool'];
+}
+
+/** The tools registered on a server since trackToolNames, used to tell a skill which of its declared tools exist here. */
+export function registeredToolNames(server: McpServer): string[] { return [...(toolNameRegistry.get(server) ?? [])]; }
+
 /** Tool hints: ChatGPT decides what needs a confirmation from these, so they must be accurate. */
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
@@ -130,6 +144,7 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
   registerOrchestratorTools(server, bench);
   bench.bridge?.register(server, ledger);
   bench.integrations?.register(server);
+  if (bench.origin === 'local') bench.skills?.register(server, () => registeredToolNames(server));
 
   const memory = bench.memory;
   if (memory) {
