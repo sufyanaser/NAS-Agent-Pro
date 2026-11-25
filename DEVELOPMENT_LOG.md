@@ -2,6 +2,14 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-26 — Claude (sub-agent) — Voice for the desktop UI: provider interface, Windows speech, push-to-talk
+
+- Tool/author: Claude, branch `ui-voice` (from `feature/desktop-ui`). Nothing pushed; no daemon file, `data/config.json` or NASai file changed; no npm dependency added; Electron not launched.
+- Owner decision implemented: provider-independent speech output and input for Arabic and English, Windows capabilities evaluated first. Evaluation on this PC (read-only probes): TTS en-US only (SAPI desktop David, Zira; OneCore David, Mark, Zira), **no Arabic voice**; STT en-US only (SAPI 8 desktop recognizer `MS-1033-80-DESK`, OneCore `MS-1033-110-WINMO-DNN`; WinRT topic and grammar languages `en-US`), **no Arabic recognizer**; `Get-WindowsCapability` needs elevation (not run elevated); Chromium Web Speech recognition is online (Google servers, API keys) and was not used.
+- Built: `shared/voice.ts` (VoiceProvider interface, privacy flags, validated IPC requests and events, settings, spoken-command table, microphone rule), `electron/voice-helper.ps1` (persistent Windows PowerShell 5.1 helper with System.Speech: voices, speak, single-utterance command-grammar listening, microphone released after each utterance), `electron/voice-host.ts` (process and line protocol), `electron/voice-service.ts` (sessions owned by one window, 16 s cap, confidence threshold), `electron/voice.ts` (IPC and fixed Windows settings pages), `src/voice/*` (browser and Windows providers, registry, hooks, push-to-talk, Settings section), `src/i18n/voice.{en,ar}.ts`. Small edits: main, preload, companion window, contracts, Companion panel, Settings, speech hook, one shell test.
+- Checks (actual): `npm run verify` in `ui/`: lint, typecheck, **205 of 205 tests**, build PASS. Real helper from Node: inventory in about 0.4 s, refusals (empty text, unknown voice, Arabic listening `unavailable`, Arabic speech refused), one English sentence spoken through the helper (`speak-end` after 2.3 s), helper gone after dispose: PASS. Recognizer path proven only with a synthesized (not played) wave file in a scratch script: command grammar heard "open settings" (0.87) and "tasks all" (0.81); dictation was poor (0.06 to 0.28), so the helper uses a command grammar only.
+- Not verified: listening through the real microphone (no audio recorded during this task), the panel and Settings layout in the running app, Chromium's voice list inside Electron, Arabic anything (nothing Arabic installed).
+
 ## 2026-11-25 (later still) — Claude — Mini & Pets companion (stage 5)
 
 - Tool/author: Claude. Branch `feature/desktop-ui`. Nothing pushed, no daemon file changed. Owner chose "Companion" as the next step.

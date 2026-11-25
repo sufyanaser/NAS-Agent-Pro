@@ -1,4 +1,7 @@
+import { voiceEn } from './voice.en';
+
 export const en = {
+  ...voiceEn,
   'app.name': 'NAS Agent Pro',
   'app.tagline': 'Execution platform for ChatGPT',
   'a11y.skip': 'Skip to content',

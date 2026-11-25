@@ -10,6 +10,8 @@ export interface CompanionOptions {
   /** Where the window position is remembered between runs. */
   read: () => CompanionSettings;
   save: (patch: Partial<CompanionSettings>) => void;
+  /** The permission rule (everything refused except the voice rule in electron/voice.ts). Both windows share one session. */
+  permit?: (contents: Electron.WebContents | null, permission: string, details: unknown) => boolean;
 }
 
 /**
@@ -50,7 +52,7 @@ export class Companion {
     window.setAlwaysOnTop(true, 'floating');
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (event) => event.preventDefault());
-    window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(this.options.permit?.(contents, permission, details) ?? false));
     window.once('ready-to-show', () => window.showInactive());
     window.on('closed', () => { this.window = undefined; });
     if (this.options.devServer) void window.loadURL(`${this.options.devServer}?view=companion`);

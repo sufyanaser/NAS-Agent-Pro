@@ -9,6 +9,8 @@ import { useClock } from '../state/clock';
 import { deriveMascot, type MascotView } from '../state/mascot-state';
 import { runCommand, type CommandEnv } from './commands';
 import { useAnnouncements } from './speech';
+import { PushToTalk } from '../voice/PushToTalk';
+import { needsWindowsVoice, useVoice } from '../voice/useVoice';
 
 const DRAG_THRESHOLD = 4;
 const LOG_LIMIT = 40;
@@ -67,6 +69,7 @@ function Panel({ view, active, onClose }: { view: MascotView; active: { running:
         {log.length === 0 ? <p className="muted">{t('companion.hint')}</p> : log.map((entry) => <div key={entry.id} className={`log-line log-${entry.tone}`}>{entry.tone === 'echo' ? <span className="ltr mono">› {entry.text}</span> : entry.text}</div>)}
         <div ref={logEnd} />
       </div>
+      <PushToTalk onCommand={(command) => { setText(command); input.current?.focus(); }} />
       <form className="companion-form" onSubmit={submit}>
         <label className="visually-hidden" htmlFor="companion-command">{t('companion.commandLabel')}</label>
         <input id="companion-command" ref={input} className="input wide ltr" value={text} placeholder={t('companion.commandPlaceholder')} autoComplete="off" spellCheck={false} onChange={(event) => setText(event.target.value)} />
@@ -86,7 +89,8 @@ export function Companion(): ReactNode {
   const now = useClock(feed);
   const view = deriveMascot(state, feed, now);
   const active = { running: state.counts.running ?? 0, queued: state.counts.queued ?? 0 };
-  useAnnouncements(view, settings.companion.speak, lang, t);
+  const voice = useVoice({ windows: needsWindowsVoice(settings.voice) });
+  useAnnouncements(view, settings.companion.speak, lang, t, voice.say);
 
   // The window title is how the operating system (and the checks) tell the companion apart from the main window.
   useEffect(() => { document.title = 'NAS Agent Pro Companion'; }, []);

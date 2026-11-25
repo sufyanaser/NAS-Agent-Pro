@@ -2,6 +2,7 @@
 // definition is src/events.ts (version 1), and the UI re-validates everything it receives at runtime instead of trusting it.
 
 import type { ApiMethod, ApiReply, ApiRequest, ApiResults } from './api.js';
+import { DEFAULT_VOICE, parseVoiceSettings, type VoiceBridge, type VoiceSettings } from './voice.js';
 
 export const EVENT_VERSION = 1;
 
@@ -120,9 +121,9 @@ export const DOCK_EDGES: readonly DockEdge[] = ['left', 'right', 'top', 'bottom'
 
 /** The floating Mini & Pets companion. Position is remembered between runs; speak is spoken status through the Windows voices (no cloud). */
 export interface CompanionSettings { enabled: boolean; speak: boolean; tray: boolean; x?: number; y?: number; docked: DockEdge | null }
-export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings }
+export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings; voice?: VoiceSettings }
 export const DEFAULT_COMPANION: CompanionSettings = { enabled: true, speak: false, tray: true, docked: null };
-export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION };
+export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION, voice: DEFAULT_VOICE };
 
 export interface CompanionLayout { mode: CompanionMode; edge: DockEdge | null }
 
@@ -145,6 +146,7 @@ export function parseSettings(value: unknown): UiSettings {
     theme: (THEMES as readonly unknown[]).includes(raw.theme) ? (raw.theme as ThemeChoice) : DEFAULT_SETTINGS.theme,
     language: (LANGUAGES as readonly unknown[]).includes(raw.language) ? (raw.language as LanguageChoice) : DEFAULT_SETTINGS.language,
     companion: parseCompanion(raw.companion),
+    voice: parseVoiceSettings(raw.voice),
   };
 }
 
@@ -171,6 +173,8 @@ export interface NasBridge {
     setMode(mode: 'compact' | 'expanded'): Promise<CompanionLayout>;
     dock(): Promise<CompanionLayout>;
   };
+  /** Speech output and push-to-talk input (shared/voice.ts). Optional so a page without it simply shows no voice controls. */
+  voice?: VoiceBridge;
 }
 
 export const IPC = { snapshot: 'nas:snapshot', state: 'nas:state', event: 'nas:event', setSettings: 'nas:set-settings', api: 'nas:api', control: 'nas:control', openApp: 'nas:open-app',

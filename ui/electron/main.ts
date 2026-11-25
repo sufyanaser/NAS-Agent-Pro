@@ -9,6 +9,7 @@ import { DaemonLink, loadConnection } from './daemon-link.js';
 import { handleApi } from './local-api.js';
 import { SettingsStore } from './settings-store.js';
 import { trayLabels } from './tray-labels.js';
+import { registerVoice, type VoiceGlue } from './voice.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
@@ -25,6 +26,7 @@ let mainWindow: BrowserWindow | undefined;
 let companion: Companion;
 let tray: Tray | undefined;
 let quitting = false;
+let voice: VoiceGlue | undefined;
 
 const configPath = (): string => resolve(process.env.NAS_AGENT_CONFIG ?? join(projectRoot, 'data', 'config.json'));
 
@@ -75,7 +77,8 @@ function createMainWindow(): void {
   window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
-  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  // Every permission is refused; the only exception is the voice rule (microphone, own window, during its push-to-talk session), see electron/voice.ts.
+  window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(voice?.permit(contents, permission, details) ?? false));
   // Tray mode: closing the window hides it and leaves the companion and the tray icon running. "Quit" in the tray menu really quits.
   window.on('close', (event) => {
     if (!quitting && settings.load().companion.tray && tray) { event.preventDefault(); window.hide(); }
@@ -112,7 +115,8 @@ function saveCompanion(patch: Partial<CompanionSettings>): void {
 
 app.whenReady().then(() => {
   link = startLink();
-  companion = new Companion({ root, preload, devServer, read: () => settings.load().companion, save: saveCompanion });
+  companion = new Companion({ root, preload, devServer, read: () => settings.load().companion, save: saveCompanion, permit: (contents, permission, details) => voice?.permit(contents, permission, details) ?? false });
+  voice = registerVoice({ root, isOwnWindow: (event) => senderOf(event) !== null, isOwnContents: (contents) => (mainWindow !== undefined && !mainWindow.isDestroyed() && contents === mainWindow.webContents) || companion.isSender(contents) });
 
   ipcMain.handle(IPC.snapshot, (event) => {
     if (!senderOf(event)) throw new Error('Refused');

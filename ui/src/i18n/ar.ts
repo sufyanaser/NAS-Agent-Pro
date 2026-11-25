@@ -1,6 +1,8 @@
 import type { MessageKey } from './en';
+import { voiceAr } from './voice.ar';
 
 export const ar: Record<MessageKey, string> = {
+  ...voiceAr,
   'app.name': 'NAS Agent Pro',
   'app.tagline': 'منصة التنفيذ لـ ChatGPT',
   'a11y.skip': 'تخطَّ إلى المحتوى',
