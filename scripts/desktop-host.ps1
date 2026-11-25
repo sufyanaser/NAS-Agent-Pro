@@ -155,7 +155,7 @@ public static class NasVision {
       + ",\"region\":[" + region.X + "," + region.Y + "," + region.Width + "," + region.Height + "],\"data\":\"" + f.Base64 + "\"}}";
   }
 }
-public class NasTop { public IntPtr Handle; public uint Pid; }
+public class NasTop { public IntPtr Handle; public uint Pid; public IntPtr Owner; }
 
 public static class NasMgr {
   delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -175,7 +175,10 @@ public static class NasMgr {
   public static List<NasTop> TopWindows() {
     var list = new List<NasTop>();
     EnumWindows((h, l) => {
-      if (NasWin.IsWindowVisible(h) && GetWindow(h, 4) == IntPtr.Zero) { uint pid; NasWin.GetWindowThreadProcessId(h, out pid); list.Add(new NasTop { Handle = h, Pid = pid }); }
+      // Unowned windows, and owned ones with a title: an application's dialogs (Photoshop's New Document, for example) are windows of their own.
+      if (!NasWin.IsWindowVisible(h)) return true;
+      var owner = GetWindow(h, 4);
+      if (owner == IntPtr.Zero || NasWin.Title(h).Length > 0) { uint pid; NasWin.GetWindowThreadProcessId(h, out pid); list.Add(new NasTop { Handle = h, Pid = pid, Owner = owner }); }
       return true;
     }, IntPtr.Zero);
     return list;
@@ -228,7 +231,11 @@ function Get-WindowState($h, $app, $procId) {
 function Get-AppWindows($allowed) {
   $names = @{}
   foreach ($p in Get-Process -ErrorAction SilentlyContinue) { $n = ($p.ProcessName + '.exe').ToLower(); if (@($allowed) -contains $n) { $names[[uint32]$p.Id] = $n } }
-  @([NasMgr]::TopWindows() | Where-Object { $names.ContainsKey($_.Pid) } | ForEach-Object { Get-WindowState $_.Handle $names[$_.Pid] ([int]$_.Pid) })
+  @([NasMgr]::TopWindows() | Where-Object { $names.ContainsKey($_.Pid) } | ForEach-Object {
+    $state = Get-WindowState $_.Handle $names[$_.Pid] ([int]$_.Pid)
+    if ($_.Owner -ne [IntPtr]::Zero) { $state.owner = [int64]$_.Owner }
+    $state
+  })
 }
 
 # Where a permitted application is started from: a path the owner configured, the App Paths registration, or the Windows folders. The PATH

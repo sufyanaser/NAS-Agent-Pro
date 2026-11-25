@@ -79,7 +79,12 @@ try {
   const required = ['session_open', 'session_info', 'fs_list', 'fs_read', 'fs_search', 'fs_write', 'fs_edit', 'fs_patch', 'fs_delete', 'checkpoint_create', 'rollback',
     'run_command', 'verify', 'run_status', 'git', 'memory_save', 'memory_search', 'work_start', 'work_resume', 'browser_open', 'bridge_handoff', 'bridge_conversations'];
   check('tool list offers the interactive tools', required.every((name) => names.includes(name)), `${names.length} tools; missing: ${required.filter((name) => !names.includes(name)).join(',') || 'none'}`);
-  check('no shell, hub, command-task or desktop tool is offered', !names.some((name) => /^(shell|exec|submit_command_task|submit_computer_task|hub_|computer_)/.test(name)), names.filter((name) => /shell|exec|hub_|computer_/.test(name)).join(','));
+  check('no shell, hub, command-task or computer-task tool is offered', !names.some((name) => /^(shell|exec|submit_command_task|submit_computer_task|hub_)/.test(name)), names.filter((name) => /shell|exec|hub_|submit_computer/.test(name)).join(','));
+  // Desktop tools reach a remote client exactly when the owner switched remote.interactive.computer on; never the PC-only integration and hub views.
+  const desktopTools = names.filter((name) => /^(computer_|desktop_|vision_view)/.test(name) && !['desktop_status', 'vision_view'].includes(name));
+  const remoteComputer = config.remote?.interactive?.computer === true;
+  check(`desktop tools are offered only when remote.interactive.computer is on (it is ${remoteComputer ? 'on' : 'off'})`, remoteComputer ? desktopTools.includes('computer_windows') && desktopTools.includes('desktop_stop') : desktopTools.length === 0, `${desktopTools.length} desktop tools`);
+  check('the PC-only integration and hub views are never offered', !names.includes('desktop_integrations') && !names.includes('mcp_hub_status'));
   const caps = (await call('get_capabilities')).value;
   check('capabilities describe the interactive scope', caps.interactive?.sessions === true && caps.interactive.commands.join() === 'npm-test,npm-typecheck,npm-lint', JSON.stringify(caps.interactive));
 

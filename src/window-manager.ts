@@ -11,6 +11,8 @@ import type { Display, Rect } from './vision.js';
 
 export interface WindowState {
   handle: number; title: string; app: string; pid: number; minimized: boolean; maximized: boolean; foreground: boolean; display: number; bounds: Rect;
+  /** The window that owns this one, for a dialog of the application. */
+  owner?: number;
 }
 export interface AppInfo { app: string; launchPath: string | null; running: number; windows: number }
 export type WindowOp = 'focus' | 'minimize' | 'maximize' | 'restore';
@@ -24,7 +26,7 @@ const toRect = (value: unknown): Rect => { const [x, y, width, height] = (Array.
 
 export function toWindowState(raw: Record<string, unknown>): WindowState {
   return { handle: Number(raw.handle), title: String(raw.title ?? ''), app: String(raw.app ?? ''), pid: Number(raw.pid), minimized: raw.minimized === true,
-    maximized: raw.maximized === true, foreground: raw.foreground === true, display: Number(raw.display ?? -1), bounds: toRect(raw.bounds) };
+    maximized: raw.maximized === true, foreground: raw.foreground === true, display: Number(raw.display ?? -1), bounds: toRect(raw.bounds), ...(typeof raw.owner === 'number' ? { owner: raw.owner } : {}) };
 }
 
 /** A rectangle of the same size on another display's work area, centred, and shrunk only if the display is smaller. */
