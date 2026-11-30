@@ -8,6 +8,7 @@ import * as z from 'zod/v4';
 import { RoutedDesktopHost } from '../src/host-lanes.js';
 import { ExpectationSchema, TaskOrchestrator, type DesktopCaller, type ToolReply } from '../src/orchestrator.js';
 import { answerRelayRpc } from '../src/relay-client.js';
+import { clearStop, setStop } from '../src/desktop-guard.js';
 import { Failure, describeFailure } from '../src/resilience.js';
 import { openStore } from '../src/store.js';
 
@@ -146,7 +147,7 @@ test('without a way to check, an ambiguous state-changing step is interrupted: r
 });
 
 test('a call refused before it was sent (open breaker) is safe to repeat even for a state-changing step, and is repeated by itself', async () => {
-  const w = world({ hangFind: 'once' }, 800);
+  const w = world({ hangFind: 'once' }, 2500); // long enough that a loaded machine still finds the breaker open at the first attempt
   try {
     await w.host.request('uia_find', { file: w.file, window: 1 }).catch(() => undefined); // the hang opens the breaker of that window's application on the UIA lane
     const o = w.orchestrator();
@@ -274,4 +275,52 @@ test('a window expectation can name an application whose executable has spaces i
   assert.equal(ExpectationSchema.safeParse({ type: 'window', app: 'Adobe Premiere Pro.exe' }).success, true);
   assert.equal(ExpectationSchema.safeParse({ type: 'window', app: 'Figma.exe' }).success, true);
   for (const app of ['..\\evil.exe', 'C:\\Windows\\x.exe', ' leading.exe', 'a/b.exe']) assert.equal(ExpectationSchema.safeParse({ type: 'window', app }).success, false, app);
+});
+
+test('the emergency stop beats salvage: with the stop set, neither a reconcile result nor a declared fallback lets the task go on', async () => {
+  const w = world();
+  const calls: string[] = [];
+  const caller: DesktopCaller = { tools: async () => ['desktop_element', 'desktop_input', 'desktop_apps'], call: async (name) => {
+    calls.push(name);
+    if (name === 'desktop_element') { setStop(w.stateDir, 'test', 'test'); return reply({ error: 'did not answer', code: 'target_unresponsive', recoverable: true }, true); }
+    if (name === 'desktop_apps') return reply({ windows: [] });
+    return reply({ done: true });
+  } };
+  try {
+    const o = w.orchestrator(caller);
+    const done = (await o.start({ steps: [typeStep({ expect: [titleHas], fallback: { tool: 'desktop_input', args: { text: 'abc' } } })] }, 8)).report as Report;
+    assert.equal(done.status, 'stopped', JSON.stringify(done));
+    assert.equal(calls.includes('desktop_input'), false, 'the fallback never ran');
+  } finally { clearStop(w.stateDir); await w.cleanup(); }
+});
+
+test('a step that declares replayIfAbsent is reconciled and, when the application shows the change is absent, replayed once by itself: the task completes with no client round trip', async () => {
+  const w = world({ dieAct: 'once' });
+  try {
+    const o = w.orchestrator();
+    const done = (await o.start({ steps: [typeStep({ expect: [titleHas], replayIfAbsent: true }), { tool: 'desktop_capture' }] }, 8)).report as Report;
+    assert.equal(done.status, 'succeeded', JSON.stringify(done));
+    assert.deepEqual(w.app().applied, ['uia:abc'], 'applied exactly once');
+    assert.equal(done.steps[0]!.attempts, 2);
+  } finally { await w.cleanup(); }
+});
+
+test('replayIfAbsent replays at most once: a step that dies again is interrupted for the client, never looped', async () => {
+  const w = world({ dieAct: 'always' });
+  try {
+    const o = w.orchestrator();
+    const stopped = (await o.start({ steps: [typeStep({ expect: [titleHas], replayIfAbsent: true })] }, 8)).report as Report;
+    assert.equal(stopped.status, 'interrupted', JSON.stringify(stopped));
+    assert.equal(stopped.steps[0]!.attempts, 2);
+    assert.deepEqual(w.app().applied, []);
+  } finally { await w.cleanup(); }
+});
+
+test('replayIfAbsent is refused unless the state can be checked again: it needs window or text expectations and no expectation on the result', async () => {
+  const w = world();
+  try {
+    const o = w.orchestrator();
+    await assert.rejects(o.start({ steps: [typeStep({ replayIfAbsent: true })] }, 0), /replayIfAbsent/);
+    await assert.rejects(o.start({ steps: [typeStep({ replayIfAbsent: true, expect: [{ type: 'result', path: 'done', equals: true }] })] }, 0), /replayIfAbsent/);
+  } finally { await w.cleanup(); }
 });

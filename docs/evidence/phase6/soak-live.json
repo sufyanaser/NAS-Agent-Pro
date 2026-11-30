@@ -1,0 +1,82 @@
+{
+  "mode": "live",
+  "seconds": 480,
+  "startedAt": "2026-11-30T02:54:38.797Z",
+  "tally": {
+    "tasks": 6,
+    "succeeded": 4,
+    "failed": 0,
+    "other": 2,
+    "tasksInterrupted": 2,
+    "recoveredByClient": 0,
+    "skippedByClient": 0,
+    "stepRetries": 18,
+    "duplicateSubmissions": 6,
+    "duplicateSubmissionsSameTask": 6,
+    "listedNeedsAction": 4,
+    "nonTerminal": 2,
+    "nonTerminalStatuses": {
+      "running": 2
+    }
+  },
+  "taskMs": {
+    "p50": 1973,
+    "p95": 239075,
+    "max": 239075
+  },
+  "independentCalls": {
+    "windows": {
+      "calls": 477,
+      "errors": 0,
+      "errorRatePct": 0,
+      "p50Ms": 13,
+      "p95Ms": 30,
+      "maxMs": 648
+    },
+    "capture": {
+      "calls": 477,
+      "errors": 0,
+      "errorRatePct": 0,
+      "p50Ms": 8,
+      "p95Ms": 12,
+      "maxMs": 43
+    }
+  },
+  "premiereUia": {
+    "ok": 0,
+    "hangs": 7,
+    "recoveryMs": {
+      "n": 0,
+      "p50": null,
+      "max": null
+    }
+  },
+  "memory": {
+    "samples": 2,
+    "first": {
+      "t": 248,
+      "rssMb": 61,
+      "workersMb": 221
+    },
+    "last": {
+      "t": 493,
+      "rssMb": 62,
+      "workersMb": 129
+    },
+    "maxRssMb": 62,
+    "maxWorkersMb": 221
+  },
+  "workers": {
+    "restarts": 6,
+    "starts": 8,
+    "breakers": {
+      "uia:app:adobe premiere pro.exe": {
+        "state": "open",
+        "failures": 7,
+        "trips": 7,
+        "retryAfterMs": 68679
+      }
+    }
+  },
+  "finishedAt": "2026-11-30T03:02:52.144Z"
+}

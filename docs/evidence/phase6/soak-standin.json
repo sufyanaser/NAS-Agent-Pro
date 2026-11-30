@@ -1,0 +1,62 @@
+{
+  "mode": "standin",
+  "seconds": 300,
+  "startedAt": "2026-11-30T02:48:40.389Z",
+  "tally": {
+    "tasks": 488,
+    "succeeded": 488,
+    "other": 0,
+    "interrupted": 87,
+    "interruptedWithReplayIfAbsent": 0,
+    "interruptedDefault": 87,
+    "tasksWithReplayIfAbsent": 244,
+    "reconciled": 101,
+    "retriedAfterCheck": 87,
+    "skippedBecauseApplied": 0,
+    "duplicatedEffects": 0,
+    "claimedButMissing": 0,
+    "lostEffects": 0,
+    "duplicateSubmissions": 488,
+    "duplicateSubmissionsSameTask": 488,
+    "byFault": {
+      "none": 101,
+      "hangFind": 104,
+      "hangAfterApply": 101,
+      "hangAct": 89,
+      "dieAct": 93
+    }
+  },
+  "taskMs": {
+    "p50": 464,
+    "p95": 1363,
+    "max": 1769
+  },
+  "memory": {
+    "samples": 20,
+    "first": {
+      "t": 16,
+      "rssMb": 61,
+      "workersMb": 101
+    },
+    "last": {
+      "t": 300,
+      "rssMb": 69,
+      "workersMb": 54
+    },
+    "maxRssMb": 69,
+    "maxWorkersMb": 104
+  },
+  "workers": {
+    "restarts": 386,
+    "starts": 388,
+    "breakers": {
+      "uia:app:premiere.exe": {
+        "state": "open",
+        "failures": 1,
+        "trips": 1,
+        "retryAfterMs": 0
+      }
+    }
+  },
+  "finishedAt": "2026-11-30T02:53:41.249Z"
+}

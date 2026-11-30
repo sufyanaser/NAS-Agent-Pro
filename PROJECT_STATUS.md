@@ -11,6 +11,7 @@ Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`
 - Separate branch and worktree off `54c5749`; not merged. See `docs/RELIABILITY.md` for root causes, design, measurements and limits.
 - typecheck PASS, lint PASS, build PASS, tests 188/188 PASS; live `desktop-host.ps1` lane check PASS. NOT VERIFIED: relay deployment, live ChatGPT run, STA/MTA change (not made).
 - Merge note: the main checkout has uncommitted changes from other sessions; conflicts are likely in `orchestrator.ts`, `daemon.ts`, `mcp-http.ts`.
+- Phase 6 (same branch, local only): task continuity (`dispatched`, `recovery`, reconcile, declared `fallback`, opt-in `replayIfAbsent`, discoverable interrupted tasks, idempotent start), live validation, fault injection, soak. typecheck PASS, lint PASS, build PASS, tests 205/205 PASS (two consecutive full runs). Stand-in soak 5 min PASS (488/488, 0 duplicated effects); live soak 8 min PARTIAL (954 independent calls 0 errors; Premiere UIA never recovered, its 2 tasks stayed interrupted). Integration trial branch `trial/reliability-plus-main-wip` and snapshot `snapshot/main-wip-2026-11-30` exist; main checkout untouched. Nothing pushed, merged or deployed. See `docs/RELIABILITY.md`.
 
 ## Stage C/D/E integration & Red Team audit (2026-11-25, branch `integrate/stage-d-fixes` @ `2ddd1d0`)
 

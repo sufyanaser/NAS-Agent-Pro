@@ -77,6 +77,7 @@ export const StepSchema = z.object({
   expect: z.array(ExpectationSchema).max(8).optional(),
   evidence: EvidenceSchema.optional(),
   optional: z.boolean().optional().describe('A failure of this step is recorded and the plan goes on'),
+  replayIfAbsent: z.boolean().optional().describe('If this step fails ambiguously (it may or may not have taken effect), look at the application with this step\'s window/text expectations; when the expected state is absent, run the step again once by itself. Needs window or text expectations and none on the result'),
   fallback: z.object({
     tool: z.string().regex(/^[a-z][a-z0-9_]{1,60}$/),
     args: z.record(z.string(), z.unknown()).optional(),
@@ -244,6 +245,9 @@ export function validatePlan(plan: Plan, allowed: string[]): void {
     for (const ref of refsIn(step.args)) {
       const target = ref.split('.')[0]!;
       if (!seen.has(target)) throw new Error(`${where}: "${ref}" refers to "${target}", which is not an earlier step`);
+    }
+    if (step.replayIfAbsent && ((step.expect ?? []).length === 0 || (step.expect ?? []).some((expectation) => expectation.type === 'result'))) {
+      throw new Error(`${where}: replayIfAbsent needs window or text expectations (and none on the result), because it replays only after looking at the application again`);
     }
     if (step.fallback) {
       const fb = step.fallback; const fwhere = `${where}: fallback ${fb.tool}`;
@@ -579,8 +583,9 @@ export class TaskOrchestrator {
       // A step that failed in a way a later attempt can cure (host restarting, application not answering) is tried again by itself, a few times and with
       // backoff, when that cannot do it twice: it only observes, or the failure says nothing was sent. Otherwise, before the task is interrupted, what happened
       // is reconciled against the application and a declared fallback engine may finish the job (salvage). Either way the task is interrupted, not failed.
+      let replays = 0;
       for (let retries = 0; outcome === 'recoverable' && !plan.steps[index]!.optional; retries++) {
-        const failed = this.db.prepare('SELECT effect, dispatched FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
+        const failed = this.db.prepare('SELECT effect, dispatched, retry_after_ms FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
         const effect = (typeof failed.effect === 'string' ? failed.effect : 'state_changing') as Effect;
         const unsent = failed.dispatched !== null && failed.dispatched !== undefined && Number(failed.dispatched) === 0;
         if (!(effect === 'read_only' || unsent) || retries >= MAX_AUTO_RETRIES) {
@@ -590,6 +595,18 @@ export class TaskOrchestrator {
           if (this.endIfStopped(id)) return;
           if (salvaged.result === 'done') { outcome = 'ok'; break; }
           if (salvaged.result === 'failed') { outcome = 'failed'; break; }
+          const step = plan.steps[index]!;
+          if (salvaged.verdict === 'not_met' && step.replayIfAbsent && !step.fallback && effect === 'state_changing' && replays < 1) {
+            // The plan's author allowed it and the application shows the change is not there: one replay, after the pause the failure asked for.
+            replays += 1;
+            await this.sleep(id, Math.min(MAX_RETRY_WAIT_MS, Math.max(Number(failed.retry_after_ms ?? 0), backoffDelay(retries, { baseMs: this.retryBaseMs, capMs: MAX_RETRY_WAIT_MS }))));
+            if (this.closed) return;
+            if (this.endIfStopped(id)) return;
+            if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
+            recordAudit(this.db, this.origin, 'desktop:task', `${id} step ${index + 1} replayed once: the application does not show its effect`);
+            outcome = await this.runStep(id, plan, index, undefined);
+            continue;
+          }
           const last = this.db.prepare('SELECT effect, error, error_code, dispatched FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
           const lastEffect = (typeof last.effect === 'string' ? last.effect : 'state_changing') as Effect;
           const lastUnsent = last.dispatched !== null && last.dispatched !== undefined && Number(last.dispatched) === 0;
