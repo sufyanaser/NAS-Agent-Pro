@@ -2,6 +2,15 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-30 — Claude Code — Integration, 0.2.0 release build and local deployment
+
+- **Branch:** `integrate/stage-d-fixes` moved from `54c5749` to `246fad2` (the trial merge plus release tooling). Before the move the checkout's 42 modified and untracked files were verified byte-identical to `snapshot/main-wip-2026-11-30`; the branch pointer and index were then reset and the tree checked out, so the earlier uncommitted work is now committed on the branch. Tag `rollback/pre-phase6-integration` marks `54c5749`.
+- **Added:** `scripts/build-release.mjs`, `scripts/release-kit/` (C# launcher source, README template), version 0.2.0, `docs/RELEASE-0.2.0.md`.
+- **Checks (actual):** typecheck PASS, lint PASS, `npm test` 227/227, `npm --prefix ui run verify` 416/416 (40 files). Release zip checksum verified after unpacking, 203 sampled files match `SHA256SUMS.txt`; the launcher started the bundled daemon (port opened, state files written) and the window in an isolated folder.
+- **Deployed:** daemon restarted on the new build via `NASAgentPro-Daemon` (old PID 17904 stopped, new 77344). Live through the relay: `desktop_status` lanes, read-only task with `effect` and `operationId`. verify-chatgpt-readiness 35/35; verify-local 22 PASS + expected `bonsai-local` FAIL; verify-remote PARTIAL (config-driven `shell_run` check and EPERM on `C:\`). Photoshop UIA read-only PASS.
+- **Not done:** Cloudflare Worker deploy, code signing, clean-machine install test, live ChatGPT conversation.
+- **Next:** owner restarts the open desktop window to load the new UI; decide on Worker deployment and signing.
+
 ## 2026-11-30 — Claude Code — Phase 6: integration safety and end-to-end task continuity
 
 - **Tool/author:** Claude Code (Sonnet 5.5). **Branch:** `feature/reliability-fault-tolerance` (on top of `e0f1e23`), worktree `.claude/worktrees/reliability`. Nothing pushed, merged or deployed; the main checkout (`integrate/stage-d-fixes` @ `54c5749`, 71 dirty entries) was not touched.

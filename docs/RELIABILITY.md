@@ -74,7 +74,8 @@ Tests: `test/continuity.test.ts` (fault injection with a real `RoutedDesktopHost
 | Premiere Pro | UIA `Find` hang reproduced 3/3 (8 s timeout). Single worker: independent `windows` calls blocked up to 8351 ms. Two lanes: 172 independent calls, 0 errors, max 41 ms. Open breaker answers follow-ups in 0 ms with `dispatched: false`. A probe after the 10 s pause hung again; behaviour afterwards was mixed (provider side, cause not diagnosed). |
 | Chrome, Figma | Read-only host calls answered. |
 | After Effects | BLOCKED (not permitted, not running). |
-| Photoshop, Illustrator | BLOCKED (not running; launching needs the manage tier). |
+| Photoshop | PASS read-only (2026-11-30 06:2x, after the owner opened it): UIA answered in 851 ms, 2 rounds, no hang, independent calls kept answering, no breaker opened. |
+| Illustrator | BLOCKED (not running; launching needs the manage tier). |
 | Live `input` | NOT VERIFIED on purpose: `Invoke-Input` focuses the target window, a visible side effect on the owner's desktop. |
 
 ### Soak
