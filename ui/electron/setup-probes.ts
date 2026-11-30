@@ -45,6 +45,11 @@ export function scheduledTaskSpec(): ControlSpec {
 
 export const cliPathOf = (projectRoot: string): string => daemonCliOf(projectRoot);
 
+/** The code is checked by the caller (eight letters and digits); it is passed as one argument, never through a shell. */
+export function approveSpec(projectRoot: string, configPath: string, code: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec {
+  return { command: node, args: [cliPathOf(projectRoot), 'remote-approve', code, '--config', configPath], timeoutMs: 30_000 };
+}
+
 export function remoteStatusSpec(projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec {
   return { command: node, args: [cliPathOf(projectRoot), 'remote-status', '--config', configPath], timeoutMs: 30_000 };
 }
@@ -79,7 +84,7 @@ export function readConfigFlags(configPath: string, projectRoot: string): Config
   return {
     configPath, projectRoot, cliPath, cliBuilt: existsSync(cliPath),
     remote: {
-      configured: remote !== null, relayHost,
+      configured: remote !== null, enrolled: remote !== null && typeof remote.enrollKey === 'string' && remote.enrollKey.length > 0, relayHost,
       interactive: Object.fromEntries(REMOTE_SWITCHES.map((key) => [key, interactive[key] === true])) as Record<RemoteSwitch, boolean>,
       commands: list(interactive.commands), desktop: tierMap(interactive.desktop),
     },
@@ -91,6 +96,7 @@ export interface SetupProbes {
   config(): ConfigFlags;
   remoteStatus(): Promise<ApiReply<{ output: string }>>;
   scheduledTask(): Promise<ApiReply<{ output: string }>>;
+  approve(code: string): Promise<ApiReply<{ output: string }>>;
 }
 
 export function createProbes(projectRoot: string, configPath: () => string): SetupProbes {
@@ -100,6 +106,11 @@ export function createProbes(projectRoot: string, configPath: () => string): Set
       const cli = cliPathOf(projectRoot);
       if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}. Build the daemon first (npm run build in the project folder).` });
       return runFixed(remoteStatusSpec(projectRoot, configPath()));
+    },
+    approve: (code) => {
+      const cli = cliPathOf(projectRoot);
+      if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}.` });
+      return runFixed(approveSpec(projectRoot, configPath(), code));
     },
     scheduledTask: () => (process.platform === 'win32' ? runFixed(scheduledTaskSpec()) : Promise.resolve({ ok: false, error: 'The Windows task scheduler exists on Windows only.' })),
   };

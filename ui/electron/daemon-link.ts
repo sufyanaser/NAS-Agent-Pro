@@ -207,7 +207,10 @@ export class DaemonLink extends EventEmitter {
   private async pollRelay(): Promise<void> {
     if (this.stopped || 'error' in this.connection || !this.connection.relayUrl) return;
     try {
-      const response = await this.fetcher(new URL('/health', this.connection.relayUrl), { signal: AbortSignal.timeout(8_000) });
+      // An installed copy has its own device id on the shared relay; the owner's copy has none and asks about the owner's device.
+      const idFile = join(this.connection.stateDir, 'remote-device.id');
+      const id = existsSync(idFile) ? readFileSync(idFile, 'utf8').trim() : '';
+      const response = await this.fetcher(new URL(/^[a-f0-9]{32}$/.test(id) ? `/health?d=${id}` : '/health', this.connection.relayUrl), { signal: AbortSignal.timeout(8_000) });
       const body = (await response.json()) as { deviceConnected?: unknown };
       this.update({ relay: body.deviceConnected === true ? 'connected' : 'disconnected' });
     } catch { this.update({ relay: 'unknown' }); }

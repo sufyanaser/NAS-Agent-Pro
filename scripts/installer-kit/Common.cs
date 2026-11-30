@@ -202,7 +202,21 @@ namespace NasKit
             b.AppendLine("  \"mcpServers\": [],");
             b.AppendLine("  \"protectedPaths\": [],");
             b.AppendLine("  \"gitExecutable\": \"" + Sys.JsonEsc(git) + "\",");
-            b.AppendLine("  \"shell\": { \"enabled\": false, \"timeoutMs\": 120000 }");
+            if (Build.EnrollKey.Length > 0)
+            {
+                // The copy registers itself on the shared relay with this key and shows the owner the ChatGPT link inside the app.
+                // Conservative defaults: files in the two folders only; no browser, desktop control, shell or conversation bridge.
+                b.AppendLine("  \"shell\": { \"enabled\": false, \"timeoutMs\": 120000 },");
+                b.AppendLine("  \"remote\": {");
+                b.AppendLine("    \"relayUrl\": \"" + Build.RelayUrl + "\",");
+                b.AppendLine("    \"enrollKey\": \"" + Build.EnrollKey + "\",");
+                b.AppendLine("    \"readRoots\": [\"" + Sys.JsonEsc(input) + "\", \"" + Sys.JsonEsc(output) + "\"],");
+                b.AppendLine("    \"writeRoots\": [\"" + Sys.JsonEsc(output) + "\"],");
+                b.AppendLine("    \"allowedKinds\": [\"verify_file\", \"copy_file\"],");
+                b.AppendLine("    \"interactive\": { \"sessions\": true, \"memory\": true, \"git\": false, \"browser\": false, \"computer\": false, \"bridge\": false }");
+                b.AppendLine("  }");
+            }
+            else b.AppendLine("  \"shell\": { \"enabled\": false, \"timeoutMs\": 120000 }");
             b.AppendLine("}");
             return b.ToString();
         }

@@ -5,6 +5,7 @@ import { useNavIndicator, useRouteTransition } from '../motion/transitions';
 import { Activity } from '../screens/Activity';
 import { Bridge } from '../screens/Bridge';
 import { Computer } from '../screens/Computer';
+import { Connect } from '../screens/Connect';
 import { Mcp } from '../screens/Mcp';
 import { Memory } from '../screens/Memory';
 import { Overview } from '../screens/Overview';
@@ -25,6 +26,7 @@ const THEME_ICON = { system: 'system', light: 'sun', dark: 'moon' } as const;
 function Screen({ route }: { route: RouteSpec }): ReactNode {
   switch (route.id) {
     case 'overview': return <Overview />;
+    case 'connect': return <Connect />;
     case 'activity': return <Activity />;
     case 'settings': return <Settings />;
     case 'tasks': return <Tasks />;

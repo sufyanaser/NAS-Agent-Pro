@@ -4,7 +4,7 @@
 // Signing uses the certificate in Cert:\CurrentUser\My (subject CN=Sufyan Nasser Ali) through scripts/installer-kit/sign.ps1; no password or key file is read.
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -84,8 +84,18 @@ report.payload = mb(payload);
 
 // 5. Build constants + logo (256 px PNG inside the .ico).
 let commit = 'unknown';
-try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(); } catch {}
-writeFileSync(join(work, 'Build.g.cs'), `namespace NasKit { static class Build { public const string Version = "${version}"; public const string Commit = "${commit}"; } }\n`, 'utf8');
+try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(); } catch { /* no git: the commit stays unknown */ }
+// The enrollment key (release/enroll.key, made by scripts/make-enroll-key.mjs) is embedded so the installed copy can register itself on the shared
+// relay. It is never printed or written to the build report. Without it the installed copy has no ChatGPT link.
+const relayUrl = (process.env.NAS_RELAY_URL ?? 'https://nas-agent-relay.sufianaser.workers.dev').replace(/\/+$/, '');
+if (!/^https:\/\/[a-z0-9.-]+$/i.test(relayUrl)) throw new Error('NAS_RELAY_URL must be a bare https origin');
+const keyFile = process.env.NAS_ENROLL_KEY_FILE ?? join(releaseDir, 'enroll.key');
+let enrollKey = existsSync(keyFile) ? readFileSync(keyFile, 'utf8').trim() : '';
+if (enrollKey && !/^[A-Za-z0-9_-]{8,128}$/.test(enrollKey)) throw new Error('the enrollment key file does not hold a valid key');
+report.enrollment = enrollKey ? { relay: relayUrl, key: 'embedded (not shown)' } : { relay: relayUrl, key: 'absent: the installed copy will have no ChatGPT link' };
+log(enrollKey ? `enrollment: key embedded (not shown), relay ${relayUrl}` : 'enrollment: NO KEY. Run node scripts/make-enroll-key.mjs first, or the installed copy has no ChatGPT link');
+writeFileSync(join(work, 'Build.g.cs'), `namespace NasKit { static class Build { public const string Version = "${version}"; public const string Commit = "${commit}"; public const string RelayUrl = "${relayUrl}"; public const string EnrollKey = "${enrollKey}"; } }\n`, 'utf8');
+enrollKey = '';
 const ico = readFileSync(ICO); let png;
 for (let i = 0; i < ico.readUInt16LE(4); i++) { const e = 6 + i * 16; const w = ico[e] || 256; if (w === 256) png = ico.subarray(ico.readUInt32LE(e + 12), ico.readUInt32LE(e + 12) + ico.readUInt32LE(e + 8)); }
 if (!png) throw new Error('no 256 px image in ico');

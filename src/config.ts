@@ -128,7 +128,10 @@ export function loadConfig(path: string): Config {
     if (!Array.isArray(remoteCommands) || !remoteCommands.every((name) => typeof name === 'string' && /^[a-z0-9_-]{1,40}$/.test(name))) {
       throw new Error('remote.interactive.commands must list command names');
     }
-    remote = { relayUrl: relay.origin, readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[],
+    if (item.enrollKey !== undefined && !(typeof item.enrollKey === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(item.enrollKey))) {
+      throw new Error('remote.enrollKey must be 8 to 128 letters, digits, - or _');
+    }
+    remote = { relayUrl: relay.origin, ...(typeof item.enrollKey === 'string' ? { enrollKey: item.enrollKey } : {}), readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[],
       interactive: { sessions: flag('sessions'), commands: remoteCommands as string[], git: flag('git'), memory: flag('memory'),
         browser: flag('browser'), computer: flag('computer'), bridge: flag('bridge'), ...(flag('shell') ? { shell: true } : {}), ...(interactiveRaw.desktop !== undefined ? { desktop: parseTiers(interactiveRaw.desktop, 'remote.interactive.desktop') } : {}) } };
   }

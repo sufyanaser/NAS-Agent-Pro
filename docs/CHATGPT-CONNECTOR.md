@@ -4,6 +4,35 @@ Updated: 2026-11-25 (Asia/Baghdad). Live Worker version: `7e1697f5-0403-4157-b4d
 
 > **Status (2026-11-25): connected and accepted.** The connector "NAS Agent Pro MCP" is authorized in the owner's ChatGPT (web). In ordinary ChatGPT conversations it has been verified for `get_capabilities`, interactive sessions (files, edits, `npm-test`, checkpoints, Git, rollback, memory), desktop control acceptance (7/7: status, discovery, Arabic input, fitted screenshots, multi-step task with evidence, long-page browser screenshot, approval gate), and the bridge connector route (7/7). See `PROJECT_STATUS.md` and `docs/DESKTOP-CONTROL.md` section 16 for exact verified vs `NOT VERIFIED` items.
 
+## Installed copies on other PCs (multi-device relay, 2026-11-30)
+
+Status: **implemented and tested locally; NOT deployed.** The live Worker (`7e1697f5-0403-4157-b4d4-ceb4e275cd25`) still runs the previous single-owner code, so an installed copy gets `401` on registration until the owner approves and performs the deployment below.
+
+Goal: install the program, see the connector link inside the program, add it to ChatGPT, approve once, and it works.
+
+How it works:
+
+- One shared connector URL for every copy: `https://nas-agent-relay.sufianaser.workers.dev/mcp`. The grant ChatGPT receives is bound to the device that approved it (`userId = deviceId`), so two copies never see each other's PC.
+- The installer embeds the relay URL and an enrollment key in `data\config.json` (`remote.relayUrl`, `remote.enrollKey`) with conservative remote scopes: files only inside `Input` and `Output`, kinds `verify_file` and `copy_file`, interactive sessions and memory on, git, browser, computer, bridge and shell off.
+- On first start the daemon writes `remote-device.id` (32 hex) and `remote-device.token` (64 hex) in its state folder and calls `POST /device/register` with the id and the SHA-256 of the token (the token itself never leaves the PC). It retries in the background (20 s; 5 minutes after 401, 403 or 409). The relay client then connects to `wss://<relay>/device?d=<id>`.
+- The program has a **ChatGPT** screen (`#/connect`, opened first on an enrolled install) that shows the link with a copy button, relay status and an approval field. In ChatGPT the owner of that PC adds the custom connector, ChatGPT shows a code `ABCD-2345`, and the code is typed into the program and approved there. The old way (`remote-approve` on the CLI) still works; the CLI also has `remote-enroll`.
+- The owner's own PC keeps the legacy path (no `?d=`, secret `DEVICE_TOKEN_SHA256`, no enrollment file) and cannot be unregistered.
+
+Worker endpoints added: `POST /device/register` (gated by `ENROLL_KEY_SHA256`: 201 created, 200 same id and token, 409 different token, 400 bad format, 401 wrong key, 403 when the secret is not set, 507 at 500 devices), `/device/status` and `/device/approve` (per device: 5 wrong codes lock that device for 10 minutes, 429; plus a global limit of 60), `/device/revoke`, `/device/unregister`, and `/health?d=<id>`.
+
+Security of the embedded key (read this): the key is inside the distributed installer and can be extracted. Anyone who has it can register devices on the relay (cost and abuse, capped at 500), but cannot reach any PC: a connection needs an approval code typed on that PC, and the owner's path is separate. Rotate with `node scripts/make-enroll-key.mjs --rotate`, then update the Worker secret and rebuild the installer. Installers already handed out keep the old key and will receive 401.
+
+Tests (local, workerd through `wrangler dev --local`, throwaway secrets): `node test/run-e2e.mjs 8799` from `relay\`, 29 checks (registration, per-device tunnels, approval binding, revocation, offline, throttling, unregister, owner path). The real daemon against the new Worker over TLS is NOT VERIFIED (config requires `https`, local wrangler is `http`).
+
+Deployment gate (owner decides; nothing here was done):
+
+1. Approve the deployment.
+2. Set the secret yourself, so the key never passes through a chat: `cd relay`, then `npx wrangler secret put ENROLL_KEY_SHA256` and paste the hash printed by `node scripts/make-enroll-key.mjs` (`release\enroll.key` holds the key itself, gitignored).
+3. `npx wrangler deploy` (or approve it being run). Rollback versions: `c8a167a6-6edf-4bcc-965a-0831ee7240e3` and `7e1697f5-0403-4157-b4d4-ceb4e275cd25`.
+4. Live check on an installed copy (status shows connected, then a real ChatGPT connection). The existing owner connector must be re-checked once after the deployment because the Durable Object code changed.
+
+Known gaps: Uninstall does not call `/device/unregister`; an existing install keeps its old `config.json` (it is only generated when missing), so it needs the `remote` section added or a reinstall with the config removed.
+
 ## Setup card
 
 | Field in ChatGPT | Value |

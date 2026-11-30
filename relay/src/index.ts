@@ -2,9 +2,16 @@ import OAuthProvider, { type AuthRequest, type OAuthHelpers } from '@cloudflare/
 import { DurableObject } from 'cloudflare:workers';
 import { DurableKv, OAuthStore, type StoreRequest, type StoreResponse } from './oauth-store';
 
-/** Must match the deployed origin; OAuth metadata is derived from it. */
-const PUBLIC_ORIGIN = 'https://nas-agent-relay.sufianaser.workers.dev';
+/** The deployed origin; OAuth metadata is derived from it. A local test run overrides it with the PUBLIC_ORIGIN variable. */
+const DEFAULT_ORIGIN = 'https://nas-agent-relay.sufianaser.workers.dev';
+/** The owner's own device keeps its single-device behaviour: no device id on its URLs, the DEVICE_TOKEN_SHA256 secret. */
 const OWNER = 'owner';
+const DEVICE_ID = /^[a-f0-9]{32}$/;
+const HEX64 = /^[a-f0-9]{64}$/;
+const MAX_DEVICES = 500;
+const FAIL_WINDOW_MS = 600_000;
+const DEVICE_FAIL_LIMIT = 5;
+const GLOBAL_FAIL_LIMIT = 60;
 const SUBPROTOCOL = 'nas-agent.v1';
 const PENDING_TTL_SECONDS = 600;
 const MAX_BODY_BYTES = 256_000;
@@ -14,10 +21,15 @@ interface Env {
   OAUTH_PROVIDER: OAuthHelpers;
   TUNNEL: DurableObjectNamespace<DeviceTunnel>;
   DEVICE_TOKEN_SHA256: string;
+  /** SHA-256 of the enrollment key shipped in installers. Unset: nobody can register a device. */
+  ENROLL_KEY_SHA256?: string;
+  PUBLIC_ORIGIN?: string;
   ALLOWED_REDIRECT_HOSTS: string;
 }
 
-interface Pending { request: AuthRequest; code: string; clientName: string; redirectHost: string; status: 'pending' | 'approved' }
+const originOf = (env: Env): string => (env.PUBLIC_ORIGIN ?? DEFAULT_ORIGIN).replace(/\/+$/, '');
+
+interface Pending { request: AuthRequest; code: string; clientName: string; redirectHost: string; status: 'pending' | 'approved'; deviceId?: string }
 
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
@@ -37,20 +49,31 @@ function sameText(a: string, b: string): boolean {
   return difference === 0;
 }
 
-/** The daemon proves itself with its device token: a bearer header for HTTPS calls, a subprotocol entry for the WebSocket. */
-async function isDevice(request: Request, env: Env): Promise<boolean> {
-  if (!/^[a-f0-9]{64}$/.test(env.DEVICE_TOKEN_SHA256 ?? '')) return false;
+/**
+ * The daemon proves itself with its device token: a bearer header for HTTPS calls, a subprotocol entry for the WebSocket.
+ * With `?d=<id>` the token is checked against that registered device; without it, against the owner's secret. Returns the device id.
+ */
+async function deviceOf(request: Request, env: Env): Promise<string | null> {
   const bearer = request.headers.get('authorization');
   let token = bearer?.startsWith('Bearer ') ? bearer.slice(7) : '';
   if (!token) {
     const offered = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map((entry) => entry.trim());
     token = offered.find((entry) => entry.startsWith('token.'))?.slice(6) ?? '';
   }
-  if (!/^[a-f0-9]{64}$/.test(token)) return false;
-  return sameText(await sha256Hex(token), env.DEVICE_TOKEN_SHA256);
+  if (!HEX64.test(token)) return null;
+  const hash = await sha256Hex(token);
+  const claimed = new URL(request.url).searchParams.get('d');
+  if (claimed === null) return HEX64.test(env.DEVICE_TOKEN_SHA256 ?? '') && sameText(hash, env.DEVICE_TOKEN_SHA256) ? OWNER : null;
+  if (!DEVICE_ID.test(claimed)) return null;
+  const known = await registryCall<{ tokenSha256: string } | null>(env, { op: 'get', id: claimed });
+  return known && sameText(hash, known.tokenSha256) ? claimed : null;
 }
 
-const tunnel = (env: Env): DurableObjectStub<DeviceTunnel> => env.TUNNEL.get(env.TUNNEL.idFromName(OWNER));
+/** The hub (the Durable Object named `owner`) keeps the OAuth store, pending approvals and the device registry; every device has a tunnel object of its own. */
+const tunnel = (env: Env, deviceId: string = OWNER): DurableObjectStub<DeviceTunnel> => env.TUNNEL.get(env.TUNNEL.idFromName(deviceId));
+
+const registryCall = async <T>(env: Env, body: Record<string, unknown>): Promise<T> =>
+  (await tunnel(env).fetch('https://tunnel/registry', { method: 'POST', body: JSON.stringify(body) })).json<T>();
 
 /** The OAuth library's storage. KV is eventually consistent and allows one write per second per key; the Durable Object is neither. */
 const durableKv = (env: Env): DurableKv => new DurableKv(async (request: StoreRequest) =>
@@ -101,33 +124,56 @@ const DefaultHandler = {
     const oauth = env.OAUTH_PROVIDER;
 
     if (url.pathname === '/health' && request.method === 'GET') {
-      const state = await (await tunnel(env).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
+      const asked = url.searchParams.get('d');
+      const state = await (await tunnel(env, asked !== null && DEVICE_ID.test(asked) ? asked : OWNER).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
       return json({ ok: true, service: 'nas-agent-relay', deviceConnected: state.connected });
+    }
+
+    // ---- enrollment: an installed copy registers its own device id and the hash of its token, gated by the installer's enrollment key ----
+    if (url.pathname === '/device/register' && request.method === 'POST') {
+      if (!HEX64.test(env.ENROLL_KEY_SHA256 ?? '')) return json({ error: 'enrollment is not enabled on this relay' }, 403);
+      const body = await request.json<{ deviceId?: string; tokenSha256?: string; enroll?: string }>().catch(() => ({}) as { deviceId?: string; tokenSha256?: string; enroll?: string });
+      if (!sameText(await sha256Hex(String(body.enroll ?? '')), env.ENROLL_KEY_SHA256!)) return json({ error: 'unauthorized' }, 401);
+      if (!DEVICE_ID.test(String(body.deviceId ?? '')) || !HEX64.test(String(body.tokenSha256 ?? ''))) return json({ error: 'invalid device id or token hash' }, 400);
+      const result = await registryCall<{ status: 'created' | 'exists' | 'conflict' | 'full' }>(env, { op: 'register', id: body.deviceId, tokenSha256: body.tokenSha256 });
+      if (result.status === 'conflict') return json({ error: 'this device id is already registered with a different token' }, 409);
+      if (result.status === 'full') return json({ error: 'device limit reached' }, 507);
+      return json({ registered: true, connectorUrl: `${originOf(env)}/mcp` }, result.status === 'created' ? 201 : 200);
     }
 
     // ---- daemon side: authenticated with the device token ----
     if (url.pathname.startsWith('/device')) {
-      if (!(await isDevice(request, env))) return json({ error: 'unauthorized' }, 401);
-      if (url.pathname === '/device' && request.headers.get('upgrade')?.toLowerCase() === 'websocket') return tunnel(env).fetch(request);
+      const deviceId = await deviceOf(request, env);
+      if (!deviceId) return json({ error: 'unauthorized' }, 401);
+      if (url.pathname === '/device' && request.headers.get('upgrade')?.toLowerCase() === 'websocket') return tunnel(env, deviceId).fetch(request);
       if (url.pathname === '/device/status' && request.method === 'GET') {
-        const state = await (await tunnel(env).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
-        const grants = await oauth.listUserGrants(OWNER);
-        return json({ deviceConnected: state.connected, grants: grants.items.length, origin: PUBLIC_ORIGIN });
+        const state = await (await tunnel(env, deviceId).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
+        const grants = await oauth.listUserGrants(deviceId);
+        return json({ deviceConnected: state.connected, grants: grants.items.length, origin: originOf(env), connectorUrl: `${originOf(env)}/mcp` });
       }
       if (url.pathname === '/device/approve' && request.method === 'POST') {
         const { code } = await request.json<{ code?: string }>();
         const normalized = String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
         if (normalized.length !== 8) return json({ error: 'invalid code' }, 400);
-        const pending = await pendingCall<Pending | null>(env, { op: 'approve', code: normalized });
-        if (!pending) return json({ error: 'code not found or expired' }, 404);
-        return json({ approved: true, client: pending.clientName, redirectHost: pending.redirectHost });
+        const outcome = await pendingCall<{ locked: true } | { pending: Pending | null }>(env, { op: 'approve', code: normalized, deviceId });
+        if ('locked' in outcome) return json({ error: 'too many wrong codes; try again in ten minutes' }, 429, { 'retry-after': '600' });
+        if (!outcome.pending) return json({ error: 'code not found or expired' }, 404);
+        return json({ approved: true, client: outcome.pending.clientName, redirectHost: outcome.pending.redirectHost });
+      }
+      if (url.pathname === '/device/unregister' && request.method === 'POST') {
+        if (deviceId === OWNER) return json({ error: 'the owner device cannot be unregistered' }, 400);
+        const grants = await oauth.listUserGrants(deviceId);
+        for (const grant of grants.items) await oauth.revokeGrant(grant.id, deviceId);
+        await tunnel(env, deviceId).fetch('https://tunnel/revoke', { method: 'POST' });
+        await registryCall(env, { op: 'remove', id: deviceId });
+        return json({ unregistered: true, revoked: grants.items.length });
       }
       if (url.pathname === '/device/revoke' && request.method === 'POST') {
-        // The cutoff lives in the Durable Object, which is strongly consistent: every token issued before it stops working
+        // The cutoff lives in the device's Durable Object, which is strongly consistent: every token issued before it stops working
         // at once. Deleting the KV grant records is cleanup; KV listing can lag behind a grant created seconds ago.
-        const cutoff = await (await tunnel(env).fetch('https://tunnel/revoke', { method: 'POST' })).json<{ revokedBefore: number }>();
-        const grants = await oauth.listUserGrants(OWNER);
-        for (const grant of grants.items) await oauth.revokeGrant(grant.id, OWNER);
+        const cutoff = await (await tunnel(env, deviceId).fetch('https://tunnel/revoke', { method: 'POST' })).json<{ revokedBefore: number }>();
+        const grants = await oauth.listUserGrants(deviceId);
+        for (const grant of grants.items) await oauth.revokeGrant(grant.id, deviceId);
         return json({ revoked: grants.items.length, revokedBefore: new Date(cutoff.revokedBefore).toISOString() });
       }
       return json({ error: 'not found' }, 404);
@@ -171,7 +217,8 @@ const DefaultHandler = {
 <p>وافق على هذا الطلب من حاسوبك فقط إذا كنت أنت من بدأ الربط الآن. عنوان الإرجاع: <span class="ltr">${escapeHtml(redirectHost)}</span></p>
 <p>رمز الموافقة:</p>
 <div class="code ltr" aria-label="رمز الموافقة">${code}</div>
-<p>شغّل هذا الأمر داخل مجلد المشروع على حاسوبك:</p>
+<p>افتح تطبيق NAS Agent Pro على حاسوبك، وأدخل الرمز في شاشة «ربط ChatGPT» ثم اضغط «موافقة».</p>
+<p class="muted">بديل لمن يعمل من سطر الأوامر، داخل مجلد المشروع:</p>
 <code>npm run cli -- remote-approve ${code} --config data\\config.json</code>
 <p class="muted">ينتهي الرمز خلال عشر دقائق. لا تُدخل أي كلمة مرور في هذه الصفحة.</p>
 <div class="status" role="status" aria-live="polite" id="status">بانتظار الموافقة من الحاسوب…</div>
@@ -203,9 +250,10 @@ setTimeout(tick,2000);})();
       if (!id || !pending) {
         return page('غير مكتمل', '<h1>لم تكتمل الموافقة</h1><p>لم يُوافَق على هذا الطلب من الحاسوب، أو انتهت مهلته.</p>');
       }
+      const deviceId = pending.deviceId ?? OWNER;
       const { redirectTo } = await oauth.completeAuthorization({
-        request: pending.request, userId: OWNER, metadata: { client: pending.clientName, approvedAt: new Date().toISOString() },
-        scope: pending.request.scope, props: { userId: OWNER, issuedAt: Date.now() },
+        request: pending.request, userId: deviceId, metadata: { client: pending.clientName, approvedAt: new Date().toISOString() },
+        scope: pending.request.scope, props: { userId: deviceId, deviceId, issuedAt: Date.now() },
       });
       return new Response(null, { status: 302, headers: {
         location: redirectTo, 'set-cookie': '__Host-nas_auth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
@@ -220,14 +268,15 @@ setTimeout(tick,2000);})();
 
 /** Reached only with a valid OAuth access token; the provider has already rejected everything else with 401. */
 const ApiHandler = {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext & { props?: { userId?: string; issuedAt?: number } }): Promise<Response> {
-    if (ctx.props?.userId !== OWNER) return json({ error: 'forbidden' }, 403);
+  async fetch(request: Request, env: Env, ctx: ExecutionContext & { props?: { userId?: string; deviceId?: string; issuedAt?: number } }): Promise<Response> {
+    const deviceId = ctx.props?.deviceId ?? ctx.props?.userId ?? '';
+    if (deviceId !== OWNER && !(DEVICE_ID.test(deviceId) && (await registryCall<unknown>(env, { op: 'get', id: deviceId })))) return json({ error: 'forbidden' }, 403);
     if (request.method !== 'POST') return json({ error: 'Only POST is supported on this endpoint' }, 405, { allow: 'POST' });
     const body = await request.text();
     if (body.length > MAX_BODY_BYTES) return json({ error: 'request too large' }, 413);
     const headers: Record<string, string> = {
       'x-mcp-protocol-version': request.headers.get('mcp-protocol-version') ?? '',
-      'x-grant-issued': String(ctx.props.issuedAt ?? 0),
+      'x-grant-issued': String(ctx.props?.issuedAt ?? 0),
     };
     const contentType = request.headers.get('content-type');
     if (contentType !== null) headers['x-mcp-content-type'] = contentType;
@@ -235,7 +284,7 @@ const ApiHandler = {
     if (mcpMethod !== null) headers['x-mcp-method'] = mcpMethod;
     const mcpName = request.headers.get('mcp-name');
     if (mcpName !== null) headers['x-mcp-name'] = mcpName;
-    return tunnel(env).fetch('https://tunnel/rpc', { method: 'POST', body, headers });
+    return tunnel(env, deviceId).fetch('https://tunnel/rpc', { method: 'POST', body, headers });
   },
 };
 
@@ -284,8 +333,31 @@ export class DeviceTunnel extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: pair[0], headers: { 'sec-websocket-protocol': SUBPROTOCOL } });
     }
     if (url.pathname === '/connected') return json({ connected: Boolean(this.activeSocket()) });
+    if (url.pathname === '/registry' && request.method === 'POST') {
+      const body = await request.json<{ op: string; id?: string; tokenSha256?: string }>();
+      if (!body.id) return json(null);
+      const key = `dev:${body.id}`;
+      const known = await this.ctx.storage.get<{ tokenSha256: string; createdAt: number }>(key);
+      if (body.op === 'get') return json(known ? { tokenSha256: known.tokenSha256 } : null);
+      if (body.op === 'remove') {
+        if (!known) return json({ removed: false });
+        await this.ctx.storage.delete(key);
+        await this.ctx.storage.put('devcount', Math.max(0, ((await this.ctx.storage.get<number>('devcount')) ?? 1) - 1));
+        return json({ removed: true });
+      }
+      if (body.op === 'register' && body.tokenSha256) {
+        if (known) return json({ status: known.tokenSha256 === body.tokenSha256 ? 'exists' : 'conflict' });
+        const count = (await this.ctx.storage.get<number>('devcount')) ?? 0;
+        if (count >= MAX_DEVICES) return json({ status: 'full' });
+        await this.ctx.storage.put({ [key]: { tokenSha256: body.tokenSha256, createdAt: Date.now() }, devcount: count + 1 });
+        return json({ status: 'created' });
+      }
+      return json(null);
+    }
     if (url.pathname === '/pending' && request.method === 'POST') {
-      const body = await request.json<{ op: string; id?: string; code?: string; record?: Pending }>();
+      const body = await request.json<{ op: string; id?: string; code?: string; record?: Pending; deviceId?: string }>();
+      /** Failed approval attempts in a sliding window, per device and overall: the code is short, so guessing must be throttled. */
+      const failures = async (key: string): Promise<number[]> => ((await this.ctx.storage.get<number[]>(key)) ?? []).filter((at) => at > Date.now() - FAIL_WINDOW_MS);
       const load = async (id: string | undefined): Promise<{ record: Pending; expires: number } | undefined> => {
         const entry = id ? await this.ctx.storage.get<{ record: Pending; expires: number }>(`p:${id}`) : undefined;
         if (entry && entry.expires < Date.now()) { await this.ctx.storage.delete([`p:${id}`, `c:${entry.record.code.replace('-', '')}`]); return undefined; }
@@ -297,12 +369,20 @@ export class DeviceTunnel extends DurableObject<Env> {
       }
       if (body.op === 'get') return json((await load(body.id))?.record ?? null);
       if (body.op === 'approve') {
+        const who = body.deviceId ?? OWNER;
+        const mine = await failures(`f:${who}`);
+        const all = await failures('f:*');
+        if (mine.length >= DEVICE_FAIL_LIMIT || all.length >= GLOBAL_FAIL_LIMIT) return json({ locked: true });
         const id = body.code ? await this.ctx.storage.get<string>(`c:${body.code}`) : undefined;
         const entry = await load(id);
-        if (!id || !entry) return json(null);
+        if (!id || !entry) {
+          await this.ctx.storage.put({ [`f:${who}`]: [...mine, Date.now()], 'f:*': [...all, Date.now()] });
+          return json({ pending: null });
+        }
         entry.record.status = 'approved';
-        await this.ctx.storage.put(`p:${id}`, entry);
-        return json(entry.record);
+        entry.record.deviceId = who;
+        await this.ctx.storage.put({ [`p:${id}`]: entry, [`f:${who}`]: [] });
+        return json({ pending: entry.record });
       }
       if (body.op === 'consume') {
         const entry = await load(body.id);
@@ -375,7 +455,8 @@ export class DeviceTunnel extends DurableObject<Env> {
   }
 }
 
-const provider = new OAuthProvider({
+let provider: OAuthProvider | undefined;
+const providerFor = (env: Env): OAuthProvider => (provider ??= new OAuthProvider({
   apiRoute: '/mcp',
   apiHandler: ApiHandler as never,
   defaultHandler: DefaultHandler as never,
@@ -383,10 +464,10 @@ const provider = new OAuthProvider({
   tokenEndpoint: '/token',
   clientRegistrationEndpoint: '/register',
   scopesSupported: ['mcp:use'],
-  resourceMetadata: { resource: `${PUBLIC_ORIGIN}/mcp`, authorization_servers: [PUBLIC_ORIGIN] },
-});
+  resourceMetadata: { resource: `${originOf(env)}/mcp`, authorization_servers: [originOf(env)] },
+}));
 
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext): Promise<Response> =>
-    provider.fetch(request, { ...env, OAUTH_KV: durableKv(env) as unknown as KVNamespace }, ctx),
+    providerFor(env).fetch(request, { ...env, OAUTH_KV: durableKv(env) as unknown as KVNamespace }, ctx),
 };

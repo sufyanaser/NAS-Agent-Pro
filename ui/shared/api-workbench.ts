@@ -52,9 +52,11 @@ export const REMOTE_SWITCHES: readonly RemoteSwitch[] = ['sessions', 'git', 'mem
 /** A fixed handful of non-secret switches read from the daemon's configuration file by the main process. */
 export interface ConfigFlags {
   configPath: string; projectRoot: string; cliPath: string; cliBuilt: boolean;
-  remote: { configured: boolean; relayHost: string | null; interactive: Record<RemoteSwitch, boolean>; commands: string[]; desktop: Record<string, DesktopTier> };
+  remote: { configured: boolean; /** an installed copy that registers itself on the shared relay */ enrolled: boolean; relayHost: string | null; interactive: Record<RemoteSwitch, boolean>; commands: string[]; desktop: Record<string, DesktopTier> };
   computerUse: { enabled: boolean; allowedApps: string[]; screenCapture: boolean; manage: boolean; apps: Record<string, DesktopTier> };
 }
+/** What the relay answered when the owner typed the code shown on its authorization page into the app. */
+export interface ConnectorApproval { approved: boolean; client: string }
 export interface RemoteStatus { deviceConnected: boolean; grants: number; origin: string | null }
 /** The hub for the wizard: the health check (the same report and parser as the Computer screen's hub.health), or the plain server list. */
 export type HubReport =
@@ -94,7 +96,8 @@ export type WorkbenchRequest =
   | { method: 'setup.remote' }                                                                                  // cli.js remote-status (read-only)
   | { method: 'setup.hub'; health: boolean }                                                                    // hub_list_servers, or mcp_hub_status when health
   | { method: 'setup.desktop' }                                                                                 // desktop_status
-  | { method: 'setup.task' };                                                                                   // Get-ScheduledTask, read-only
+  | { method: 'setup.task' }
+  | { method: 'connector.approve'; code: string };                                                              // cli.js remote-approve <code>                                                                                   // Get-ScheduledTask, read-only
 
 export interface WorkbenchResults {
   'ws.sessions': SessionList; 'ws.session': SessionInfo; 'ws.open': SessionRecord; 'ws.close': SessionRecord; 'ws.list': DirListing; 'ws.read': FileText; 'ws.search': SearchResult;
@@ -102,9 +105,10 @@ export interface WorkbenchResults {
   'activity.list': ActivityLog; 'activity.run': ActivityRun; 'activity.close': SessionRecord;
   'ws.runCancel': { cancelled: boolean }; 'ws.checkpoint': DaemonAnswer; 'ws.rollback': DaemonAnswer; 'ws.git': GitResult;
   'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': SetupDesktop; 'setup.task': ScheduledTask;
+  'connector.approve': ConnectorApproval;
 }
 export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
-  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task'] as const satisfies readonly (keyof WorkbenchResults)[];
+  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'connector.approve'] as const satisfies readonly (keyof WorkbenchResults)[];
 
 // ---- parsing helpers ---------------------------------------------------------------------------------------------------
 
@@ -239,6 +243,13 @@ export function parseRemoteStatus(output: string): RemoteStatus {
   try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('remote-status'); }
   if (!isObject(value) || typeof value.deviceConnected !== 'boolean') return fail('remote-status');
   return { deviceConnected: value.deviceConnected, grants: num(value.grants) ?? 0, origin: strOrNull(value.origin) };
+}
+
+export function parseApproval(output: string): ConnectorApproval {
+  let value: unknown;
+  try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('remote-approve'); }
+  if (!isObject(value) || value.approved !== true) return fail('remote-approve');
+  return { approved: true, client: str(value.client) ?? '' };
 }
 
 export function parseScheduledTask(output: string): ScheduledTask {

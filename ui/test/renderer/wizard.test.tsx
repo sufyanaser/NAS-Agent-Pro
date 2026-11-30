@@ -15,7 +15,7 @@ import { REAL_CAPABILITIES, REAL_DESKTOP_STATUS, REAL_HUB_SERVERS, REAL_REMOTE_S
 const ONLINE: DaemonState = { link: 'online', halted: false, relay: 'connected', eventVersion: 1, port: 4395, configPath: 'G:\\nas\\data\\config.json', counts: {} };
 const FLAGS: ConfigFlags = {
   configPath: 'G:\\nas\\data\\config.json', projectRoot: 'G:\\nas', cliPath: 'G:\\nas\\dist\\src\\cli.js', cliBuilt: true,
-  remote: { configured: true, relayHost: 'relay.example', interactive: { sessions: true, git: true, memory: true, browser: true, computer: true, bridge: true }, commands: ['npm-test'], desktop: { 'notepad.exe': 'manage', 'figma.exe': 'interact' } },
+  remote: { configured: true, enrolled: false, relayHost: 'relay.example', interactive: { sessions: true, git: true, memory: true, browser: true, computer: true, bridge: true }, commands: ['npm-test'], desktop: { 'notepad.exe': 'manage', 'figma.exe': 'interact' } },
   computerUse: { enabled: true, allowedApps: ['notepad.exe', 'figma.exe', 'photoshop.exe'], screenCapture: true, manage: true, apps: {} },
 };
 const ok = <T,>(value: T) => ({ status: 'ok' as const, value });

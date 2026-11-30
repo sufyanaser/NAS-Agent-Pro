@@ -1,7 +1,7 @@
 import type { ApiReply } from '../shared/api.js';
 import {
   type GitOperation, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseFileText, parseGit, parseListing, parseLocalCapabilities,
-  parseActivity, parseActivityRun, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
+  parseActivity, parseActivityRun, parseApproval, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
 } from '../shared/api-workbench.js';
 import { readDesktopStatus, readHubHealth, readHubServers } from './daemon-reads.js';
 import type { SetupProbes } from './setup-probes.js';
@@ -121,6 +121,10 @@ export function validateWorkbenchRequest(value: unknown): WorkbenchRequest | nul
     case 'setup.desktop': return { method: 'setup.desktop' };
     case 'setup.task': return { method: 'setup.task' };
     case 'setup.hub': return { method: 'setup.hub', health: raw.health === true };
+    case 'connector.approve': {
+      const code = typeof raw.code === 'string' ? raw.code.toUpperCase().replace(/-/g, '') : '';
+      return /^[A-Z0-9]{8}$/.test(code) ? { method: 'connector.approve', code } : null;
+    }
     default: return null;
   }
 }
@@ -200,6 +204,12 @@ export async function handleWorkbenchApi(request: WorkbenchRequest, call: CallTo
           if (toolMissing(message)) return { ok: true, value: { available: false, reason: message } };
           throw error;
         }
+      }
+      case 'connector.approve': {
+        if (!probes) throw new Error('This check is not available in this window.');
+        const reply = await probes.approve(request.code);
+        if (!reply.ok) return reply;
+        return { ok: true, value: parseApproval(reply.value.output) };
       }
       case 'setup.config': case 'setup.remote': case 'setup.task': {
         if (!probes) throw new Error('This check is not available in this window.');

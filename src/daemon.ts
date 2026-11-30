@@ -7,6 +7,7 @@ import { ExecutionPolicy, remotePolicy } from './policy.js';
 import { execute, type JobServices } from './operations.js';
 import { startLocalMcpHttp } from './mcp-http.js';
 import { startRelayClient, type RelayClient } from './relay-client.js';
+import { ensureEnrollment, registerUntilAccepted } from './enroll.js';
 import { McpHub } from './mcp-hub.js';
 import { AgentEvents, sessionFeed } from './events.js';
 import { ActivityLog } from './activity-log.js';
@@ -46,6 +47,7 @@ export class Daemon {
   private releaseLock?: () => void;
   private http?: Server;
   private relay?: RelayClient;
+  private enrollment?: { stop(): void };
   private guardProxy?: GuardProxy;
   private lastHalted?: boolean;
   private activity?: ActivityLog;
@@ -130,6 +132,10 @@ export class Daemon {
         { onerror: (error) => this.options.log?.(`mcp-http error: ${error.message}`) });
       // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
       if (this.config.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.config.guardProxyPort);
+      // An installed copy makes its own device id and registers it on the shared relay; the owner's configuration has no enrollment key and skips this.
+      if (this.remote && this.options.relay !== false && this.config.remote?.enrollKey && ensureEnrollment(this.config)) {
+        this.enrollment = registerUntilAccepted(this.config, (message) => this.options.log?.(message));
+      }
       if (this.remote && this.options.relay !== false) this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log,
         (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote);
       if (handleSignals) for (const signal of SIGNALS) process.once(signal, onSignal);
@@ -162,6 +168,7 @@ export class Daemon {
       this.activity?.close();
       await this.hub.close().catch(() => undefined);
       if (this.guardProxy) await this.guardProxy.close().catch(() => undefined);
+      this.enrollment?.stop();
       if (this.relay) await this.relay.close().catch(() => undefined);
       if (this.http) await new Promise<void>((resolve) => this.http!.close(() => resolve()));
       await this.benches.close().catch(() => undefined);

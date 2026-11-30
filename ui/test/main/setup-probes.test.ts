@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { TASK_NAME, TASK_SCRIPT, powershellPath, readConfigFlags, remoteStatusSpec, scheduledTaskSpec } from '../../electron/setup-probes';
+import { TASK_NAME, TASK_SCRIPT, approveSpec, powershellPath, readConfigFlags, remoteStatusSpec, scheduledTaskSpec } from '../../electron/setup-probes';
 
 describe('read-only setup probes', () => {
   it('reads only the fixed switches from the daemon configuration', () => {
@@ -17,10 +17,25 @@ describe('read-only setup probes', () => {
     const flags = readConfigFlags(path, 'G:\\project');
     expect(flags).toEqual({
       configPath: path, projectRoot: 'G:\\project', cliPath: join('G:\\project', 'dist', 'src', 'cli.js'), cliBuilt: false,
-      remote: { configured: true, relayHost: 'relay.example', interactive: { sessions: true, git: false, memory: false, browser: false, computer: true, bridge: false }, commands: ['npm-test'], desktop: { 'notepad.exe': 'manage' } },
+      remote: { configured: true, enrolled: false, relayHost: 'relay.example', interactive: { sessions: true, git: false, memory: false, browser: false, computer: true, bridge: false }, commands: ['npm-test'], desktop: { 'notepad.exe': 'manage' } },
       computerUse: { enabled: true, allowedApps: ['notepad.exe'], screenCapture: true, manage: false, apps: {} },
     });
     expect(JSON.stringify(flags)).not.toMatch(/private|secret|launchPaths|4395|remote\\\\/);
+  });
+
+  it('says an install is enrolled without exposing the enrollment key', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nas-ui-'));
+    const path = join(dir, 'config.json');
+    writeFileSync(path, JSON.stringify({ stateDir: 'state', remote: { relayUrl: 'https://relay.example', readRoots: [], writeRoots: [], enrollKey: 'super-secret-key-123' } }));
+    const flags = readConfigFlags(path, dir);
+    expect(flags.remote.enrolled).toBe(true);
+    expect(JSON.stringify(flags)).not.toContain('super-secret-key-123');
+  });
+
+  it('approves a code through the daemon command line only, with the code as one argument', () => {
+    expect(approveSpec('G:\\project', 'G:\\project\\data\\config.json', 'ABCD2345', 'node')).toEqual({
+      command: 'node', args: [join('G:\\project', 'dist', 'src', 'cli.js'), 'remote-approve', 'ABCD2345', '--config', 'G:\\project\\data\\config.json'], timeoutMs: 30_000,
+    });
   });
 
   it('a configuration without remote control or computer use reads as off', () => {
@@ -28,7 +43,7 @@ describe('read-only setup probes', () => {
     const path = join(dir, 'config.json');
     writeFileSync(path, JSON.stringify({ stateDir: 'state' }));
     const flags = readConfigFlags(path, dir);
-    expect(flags.remote).toMatchObject({ configured: false, relayHost: null, desktop: {} });
+    expect(flags.remote).toMatchObject({ configured: false, enrolled: false, relayHost: null, desktop: {} });
     expect(flags.computerUse).toEqual({ enabled: false, allowedApps: [], screenCapture: false, manage: false, apps: {} });
   });
 

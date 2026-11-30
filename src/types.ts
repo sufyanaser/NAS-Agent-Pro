@@ -139,6 +139,8 @@ export interface ModelConfig {
 
 export interface RemoteConfig {
   relayUrl: string;
+  /** Set by the installer: lets this copy register itself as a device on the shared relay (see src/enroll.ts). Absent for the owner's own relay. */
+  enrollKey?: string;
   readRoots: string[];
   writeRoots: string[];
   allowedKinds: JobKind[];

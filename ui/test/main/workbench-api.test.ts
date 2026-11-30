@@ -26,6 +26,8 @@ describe('workbench request validation', () => {
     expect(validateWorkbenchRequest({ method: 'ws.rollback', sessionId: S, all: true, force: true })).toEqual({ method: 'ws.rollback', sessionId: S, all: true, force: true });
     expect(validateWorkbenchRequest({ method: 'ws.git', sessionId: S, operation: { op: 'log' } })).toEqual({ method: 'ws.git', sessionId: S, operation: { op: 'log', limit: 20 } });
     expect(validateWorkbenchRequest({ method: 'setup.hub', health: 'yes' })).toEqual({ method: 'setup.hub', health: false });
+    expect(validateWorkbenchRequest({ method: 'connector.approve', code: 'abcd-2345', extra: 1 })).toEqual({ method: 'connector.approve', code: 'ABCD2345' });
+    for (const bad of ['', 'ABCD', 'ABCD-23456', 'ABC$-2345', 'ABCD2345; calc', 5]) expect(validateWorkbenchRequest({ method: 'connector.approve', code: bad })).toBeNull();
     for (const method of ['setup.local', 'setup.config', 'setup.remote', 'setup.desktop', 'setup.task']) expect(validateWorkbenchRequest({ method })).toEqual({ method });
   });
 
@@ -157,7 +159,10 @@ describe('workbench requests reach exactly one daemon tool with exactly its argu
       config: () => { throw new Error('not used'); },
       remoteStatus: async () => ({ ok: true, value: { output: '{"deviceConnected":true,"grants":1,"origin":"https://relay.example"}' } }),
       scheduledTask: async () => ({ ok: false, error: 'Access is denied.' }),
+      approve: async (code) => ({ ok: true, value: { output: code === 'ABCD2345' ? '{"approved":true,"client":"ChatGPT","redirectHost":"chatgpt.com"}' : '{"nope":1}' } }),
     };
+    expect((await run1({ method: 'connector.approve', code: 'ABCD2345' }, {}, probes)).reply).toEqual({ ok: true, value: { approved: true, client: 'ChatGPT' } });
+    expect((await run1({ method: 'connector.approve', code: 'WXYZ6789' }, {}, probes)).reply).toMatchObject({ ok: false });
     expect((await run1({ method: 'setup.remote' }, {}, probes)).reply).toEqual({ ok: true, value: { deviceConnected: true, grants: 1, origin: 'https://relay.example' } });
     expect((await run1({ method: 'setup.task' }, {}, probes)).reply).toEqual({ ok: false, error: 'Access is denied.' });
   });

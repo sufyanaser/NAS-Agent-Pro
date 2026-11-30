@@ -16,13 +16,17 @@ const loaded = <T,>(remote: Remote<T>): Loaded<T> =>
 
 /** Opens the wizard once per start of the app while it has never been completed (the main process says so in the first snapshot). */
 export function useFirstRunWizard(): void {
-  const { firstRun } = useApp();
+  const { firstRun, request } = useApp();
   const done = useRef(false);
   useEffect(() => {
     if (!firstRun || done.current) return;
     done.current = true;
     if (window.location.hash !== '#/setup') window.location.hash = '#/setup';
-  }, [firstRun]);
+    // A copy made by the installer registers itself on the shared relay: the first thing its owner needs is the link for ChatGPT.
+    void request({ method: 'setup.config' }).then((reply) => {
+      if (reply.ok && reply.value.remote.enrolled && window.location.hash === '#/setup') window.location.hash = '#/connect';
+    }).catch(() => undefined);
+  }, [firstRun, request]);
 }
 
 function TextValue({ value }: { value: Text }): ReactNode {

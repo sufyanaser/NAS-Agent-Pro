@@ -143,6 +143,16 @@ describe('DaemonLink', () => {
     link.start();
     await waitFor(() => link.state.relay === 'connected');
   });
+
+  it('asks the relay about this install\'s own device when it has a device id (an installed copy)', async () => {
+    const id = 'c'.repeat(32);
+    writeFileSync(join(dir, 'remote-device.id'), id);
+    const relay = await listen((request, reply) => { reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ deviceConnected: request.url === `/health?d=${id}` })); });
+    const daemon = await listen((_request, reply) => { sse(reply); send(reply, 'hello', { version: 1, at: new Date().toISOString(), halted: false, tasks: {} }); });
+    const link = makeLink(daemon, { remote: { relayUrl: `http://127.0.0.1:${relay}` } });
+    link.start();
+    await waitFor(() => link.state.relay === 'connected');
+  });
 });
 
 describe('DaemonLink.callTool', () => {

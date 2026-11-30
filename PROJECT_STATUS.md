@@ -1,5 +1,14 @@
 # NAS Agent Pro — current status
 
+## 2026-11-30 — connector link inside the installed program (multi-device relay) (Claude chat session)
+
+- Branch `integrate/stage-d-fixes`. Committed locally, NOT pushed, Worker NOT deployed. Owner's goal: install the program, see the ChatGPT link inside it, add it to ChatGPT, approve, and it works.
+- Done: multi-tenant `relay/src/index.ts` (device registry, per-device tunnels, approval bound to the device, gated `POST /device/register`), daemon enrollment (`src/enroll.ts`, id and token files, background registration), new ChatGPT screen in the UI with link, status and in-app approval, installer embeds relay URL and enrollment key, rebuilt signed `Setup.exe` (sha256 `ce3ba665...dae61`) and a regenerated share zip (sha256 `f521eec9...74e5`). Details: `docs/CHATGPT-CONNECTOR.md` ("Installed copies on other PCs"), `docs/RELEASE-0.2.0.md`.
+- PASS: root typecheck, lint, 235/235; UI typecheck, lint, 425/425; relay typecheck and local workerd e2e 29/29; silent install, launch from the installed copy (daemon up, `remote-device.id` and `.token` created, registration attempted, `401` from the old live Worker, retries), silent uninstall, all cleaned.
+- NOT VERIFIED: the real daemon against the new Worker over TLS, registration accepted, a live ChatGPT connection from an installed copy, other PCs, a screenshot of the ChatGPT screen in the installed window.
+- Blocked on the owner: deployment. Steps: approve; set `ENROLL_KEY_SHA256` himself (`cd relay`, `npx wrangler secret put ENROLL_KEY_SHA256`, hash from `node scripts/make-enroll-key.mjs`); `npx wrangler deploy`; live check. Rollback Worker versions `c8a167a6-6edf-4bcc-965a-0831ee7240e3` and `7e1697f5-0403-4157-b4d4-ceb4e275cd25`.
+- Risks: the enrollment key is extractable from the installer (can register devices, cap 500, cannot reach any PC); an existing install keeps its old `config.json`; Uninstall does not call `/device/unregister`; the daemon does not strip a BOM from `config.json`.
+
 ## 2026-11-27 — approval window apart from the monitor, TIK/TIN sound, project/conversation context, activity log (Claude chat session)
 
 - Working tree, not committed; daemon and UI NOT restarted, so nothing here is live yet. Daemon: run/approval events carry project, conversation, work item, reasons; new `src/activity-log.ts` writes `logs\activity\` (`latest.md` is the file to hand to Claude or ChatGPT). UI: new approval window (`ui/electron/approval-window.ts`, `ui/src/approval/`), notification settings card, monitor shows a "waiting" banner and context chips.

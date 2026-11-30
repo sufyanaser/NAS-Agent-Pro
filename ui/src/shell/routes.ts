@@ -1,7 +1,7 @@
 import type { IconName } from '../components/Icon';
 import type { MessageKey } from '../i18n';
 
-export type RouteId = 'overview' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings' | 'setup';
+export type RouteId = 'overview' | 'connect' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings' | 'setup';
 
 export interface RouteSpec {
   id: RouteId;
@@ -15,6 +15,7 @@ export interface RouteSpec {
 
 export const ROUTES: RouteSpec[] = [
   { id: 'overview', icon: 'overview', title: 'nav.overview', built: true },
+  { id: 'connect', icon: 'globe', title: 'nav.connect', built: true },
   { id: 'workspace', icon: 'workspace', title: 'nav.workspace', built: true },
   { id: 'tasks', icon: 'tasks', title: 'nav.tasks', built: true },
   { id: 'mcp', icon: 'mcp', title: 'nav.mcp', built: true },
