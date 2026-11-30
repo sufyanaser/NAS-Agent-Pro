@@ -39,6 +39,10 @@ Build: `node scripts/build-installer.mjs [--rebuild-release] [--no-sign] [--no-t
 | Mouse click-through of the installer window, `Browse`, `/trust` and `/autostart` on a real run, Windows Settings > Apps entry, high-DPI/second display | NOT VERIFIED |
 | Install on a PC without this machine's tools (clean machine), other PCs, SmartScreen behaviour | NOT VERIFIED |
 
+**Sharing package.** `release\NAS-Agent-Pro-0.2.0-Share.zip` (209 MB, checksum in the `.sha256` beside it) holds `NAS-Agent-Pro-Setup-0.2.0.exe`, `NAS-CodeWorks-Signing.cer`, `README.txt` (Arabic, with the hash check, the SmartScreen steps and the certificate thumbprint) and `SHA256SUMS.txt`. Send the checksum by a different channel than the zip. Windows Sandbox is not available on this PC, so a clean-machine run was not possible here.
+
+**Key backup.** `scripts\installer-kit\backup-signing-key.ps1` exports the signing key to `NAS-CodeWorks-Signing-KEY-BACKUP.pfx` on the Desktop. It asks the owner for the password (12+ characters, typed twice at the prompt), writes nothing if they differ, and verifies the file after writing. Keep the PFX offline; never send or commit it.
+
 ## Deployment on this PC
 
 The daemon runs from this checkout's `dist\` through the scheduled task `NASAgentPro-Daemon` (logon trigger plus 5-minute watchdog). Deployed 2026-11-30 06:23: `npm run build`, stop the old daemon process (the task does not end it), `Start-ScheduledTask NASAgentPro-Daemon`. The open desktop window (`electron .` in `ui\`) keeps running the old UI until it is restarted.
