@@ -1,15 +1,43 @@
 # NAS Agent Pro 0.2.0: release, deployment and rollback
 
-Built 2026-11-30 from `integrate/stage-d-fixes` at `246fad2` (clean tree). Local only: nothing pushed, no Cloudflare Worker deployed, not code-signed.
+Built 2026-11-30 from `integrate/stage-d-fixes` at `246fad2` (clean tree). Local only: nothing pushed, no Cloudflare Worker deployed. Signed with the owner's self-signed certificate (see "Installer and signing").
 
 ## Artifacts (`release\`, ignored by Git)
 
 | File | Notes |
 |---|---|
-| `NAS-Agent-Pro-0.2.0-win-x64.zip` | 209.6 MB; checksum in `NAS-Agent-Pro-0.2.0-win-x64.zip.sha256` |
+| `NAS-Agent-Pro-Setup-0.2.0.exe` | 210.2 MB, branded installer, signed; checksum in `NAS-Agent-Pro-Setup-0.2.0.exe.sha256`, build report in `NAS-Agent-Pro-Setup-0.2.0.build.json` |
+| `NAS-CodeWorks-Signing.cer` | Public certificate only (no private key); import it on another PC to trust the publisher |
+| `NAS-Agent-Pro-0.2.0-win-x64.zip` | 209.9 MB portable build with the signed launcher and window; checksum in `NAS-Agent-Pro-0.2.0-win-x64.zip.sha256` |
 | `NAS-Agent-Pro-0.2.0\` | The unpacked folder: `NAS Agent Pro.exe` (launcher), `app\NAS Agent Pro UI.exe` (window), `app\resources\daemon` (daemon + production dependencies), `runtime\node.exe`, `data\config.example.json`, `VERSION.json`, `SHA256SUMS.txt` |
 
-Rebuild: `node scripts/build-release.mjs [--force]` on Windows (needs `ui\node_modules`, the NASai assets for the UI build, and network for `@electron/packager` and the Electron binary). The packager is fetched with `npx` and pinned in the script; no project dependency was added. Unsigned: SmartScreen may warn. A clean-machine install (no Node) was not tested; the zip was unpacked in a temp folder and the launcher started the bundled daemon and the window there.
+Rebuild: `node scripts/build-release.mjs [--force]` on Windows (needs `ui\node_modules`, the NASai assets for the UI build, and network for `@electron/packager` and the Electron binary). The packager is fetched with `npx` and pinned in the script; no project dependency was added. A clean-machine install (no Node installed) was not tested; the installer was run on this PC into an isolated folder (see below).
+
+## Installer and signing
+
+Build: `node scripts/build-installer.mjs [--rebuild-release] [--no-sign] [--no-timestamp] [--cert <thumbprint>]` (about 50 s once `release\NAS-Agent-Pro-0.2.0\` exists). Sources: `scripts/installer-kit/` (`Ui.cs` theme, `Common.cs` install logic, `Setup.cs`, `Uninstall.cs`, `app.manifest`, `sign.ps1`). Compiled with the C# 5 compiler that ships with Windows; no new dependency. The payload (the whole release folder), `Uninstall.exe`, the logo and the public certificate are embedded in `Setup.exe`.
+
+**Certificate.** `CN=Sufyan Nasser Ali, O=NAS CodeWorks, C=IQ`, code signing, valid 2026-11-30 to 2031-11-30, thumbprint `EFF3F5D5A663684C329A5355679DE66E12C0DF23`, stored in `Cert:\CurrentUser\My` on this PC. The private key was never exported and no password or key file is read by the build; `sign.ps1` signs through the store. Back-up of the key (a PFX with the owner's own password) is the owner's step, and without it a reinstall of Windows loses the ability to sign.
+
+**What is signed** (SHA-256, timestamped by DigiCert, `TimeStamperCertificate` present): `NAS Agent Pro.exe` (launcher), `app\NAS Agent Pro UI.exe`, `Uninstall.exe`, `Setup.exe`. `runtime\node.exe` keeps the OpenJS signature. The other Electron files are unsigned.
+
+**Trust on other PCs.** The certificate is self-signed, so Windows reports the signature as valid but the root as not trusted (on this PC: `A certificate chain processed, but terminated in a root certificate which is not trusted`). The publisher name is shown, but SmartScreen/UAC will still warn on a PC that does not trust it. Two ways to trust it there: import `NAS-CodeWorks-Signing.cer` into Trusted Root Certification Authorities and Trusted Publishers, or tick "Trust the NAS CodeWorks publisher" in the installer (it adds the public certificate for the current user only; Windows asks for confirmation, and Uninstall removes it again). SmartScreen reputation for strangers needs a certificate from a public CA (OV/EV) or Azure Trusted Signing; that is a purchase and an identity check, not done here.
+
+**Installer behaviour.** Borderless dark studio window, Arabic first with an English toggle, per-user install to `%LOCALAPPDATA%\Programs\NAS Agent Pro` (no administrator rights, `asInvoker` manifest), Start Menu entries, optional Desktop shortcut, optional start at sign-in (`HKCU\...\Run`, launcher `/background` = daemon only), optional publisher trust, `HKCU` uninstall entry (Settings > Apps), default `data\config.json` created only when missing (state under `%LOCALAPPDATA%\NAS Agent Pro\state`, read/write roots `Documents\NAS Agent Pro\Input|Output` or, when Windows refuses folders in Documents, `%LOCALAPPDATA%\NAS Agent Pro\Input|Output`; `mcpHttpPort` 4405, no shell, no remote). Upgrade replaces only `app\` and `runtime\`; `data\` and `logs\` are never touched. If the chosen folder is not empty and not ours, a `NAS Agent Pro` subfolder is used. Silent flags: `/S /D=<dir> /nolaunch /noshortcuts /autostart /trust /lang=en`. Uninstall (`Uninstall.exe`, or `/S [/purge]`) stops the daemon and window, removes shortcuts, registry and files, keeps `data\` and `logs\` unless purged. Log: `%TEMP%\NASAgentPro-setup.log`.
+
+**Checks on this PC (2026-11-30), actual results.**
+
+| Check | Result |
+|---|---|
+| Signatures: all four binaries show signer `CN=Sufyan Nasser Ali`, timestamp DigiCert; status `UnknownError` = untrusted self-signed root, as expected | PASS |
+| Silent install into an isolated temp folder: exit 0, 2466 files, 538.8 MB, `config.json` generated, `HKCU` uninstall entry written (DisplayVersion 0.2.0, Publisher NAS CodeWorks) | PASS |
+| Installed launcher: daemon from the installed copy listening on 4405 (HTTP answers), window process running, the owner's daemon on 4395 untouched | PASS |
+| `/background`: daemon starts, no window, launcher exits | PASS |
+| Silent uninstall: processes stopped, registry and Run entry removed, only `data` and `logs` left, temp copy of the uninstaller removed | PASS |
+| Installer windows (Arabic and English; options, progress, done, error; uninstall) rendered to images and inspected | PASS (visual) |
+| Folders cannot be created inside `Documents` on this PC (even from PowerShell; cause not investigated, probably a Windows protection); the installer now falls back to `%LOCALAPPDATA%` instead of failing (found by the first test run) | PASS after fix |
+| Mouse click-through of the installer window, `Browse`, `/trust` and `/autostart` on a real run, Windows Settings > Apps entry, high-DPI/second display | NOT VERIFIED |
+| Install on a PC without this machine's tools (clean machine), other PCs, SmartScreen behaviour | NOT VERIFIED |
 
 ## Deployment on this PC
 

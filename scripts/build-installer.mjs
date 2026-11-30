@@ -1,0 +1,110 @@
+// Builds the signed, branded installer: release/NAS-Agent-Pro-Setup-<version>.exe (+ .sha256, + build report).
+// Prerequisite: release/NAS-Agent-Pro-<version>/ from scripts/build-release.mjs (use --rebuild-release to make it first).
+// Usage: node scripts/build-installer.mjs [--rebuild-release] [--no-sign] [--no-timestamp] [--cert <thumbprint>]
+// Signing uses the certificate in Cert:\CurrentUser\My (subject CN=Sufyan Nasser Ali) through scripts/installer-kit/sign.ps1; no password or key file is read.
+import { spawnSync, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const flag = (n) => args.includes(n);
+const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const version = pkg.version;
+const releaseDir = join(root, 'release');
+const stage = join(releaseDir, `NAS-Agent-Pro-${version}`);
+const work = join(releaseDir, '_installer-build');
+const kit = join(root, 'scripts', 'installer-kit');
+const CSC = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
+const ICO = join(root, 'ui', 'build', 'nas-agent-pro.ico');
+const CER = join(releaseDir, 'NAS-CodeWorks-Signing.cer');
+const log = (m) => console.log(m);
+const report = { version, steps: [] };
+
+function run(cmd, a, o = {}) {
+  const r = spawnSync(cmd, a, { encoding: 'utf8', maxBuffer: 1 << 28, ...o });
+  if (r.status !== 0) throw new Error(`${cmd} failed (${r.status})\n${r.stdout}\n${r.stderr}`);
+  return r.stdout;
+}
+function sha256(file) { return createHash('sha256').update(readFileSync(file)).digest('hex'); }
+function mb(file) { return (statSync(file).size / 1048576).toFixed(1) + ' MB'; }
+function walk(dir, out = []) { for (const e of readdirSync(dir, { withFileTypes: true })) { const p = join(dir, e.name); if (e.isDirectory()) walk(p, out); else out.push(p); } return out; }
+
+function sign(files) {
+  if (flag('--no-sign')) { report.steps.push({ sign: 'skipped', files }); return; }
+  const a = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(kit, 'sign.ps1'), '-Files', files.join(';')];
+  const t = opt('--cert'); if (t) a.push('-Thumbprint', t);
+  if (flag('--no-timestamp')) a.push('-NoTimestamp');
+  const out = run('powershell.exe', a);
+  out.split(/\r?\n/).filter(Boolean).forEach((l) => log('  ' + l));
+  report.steps.push({ sign: out.trim().split(/\r?\n/) });
+}
+
+function csc(out, sources, { resources = [], target = 'winexe', icon = ICO } = {}) {
+  const refs = ['System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Management.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll'];
+  const a = ['/nologo', '/optimize+', '/codepage:65001', `/target:${target}`, `/out:${out}`, `/win32icon:${icon}`, `/win32manifest:${join(kit, 'app.manifest')}`, ...refs.map((r) => `/r:${r}`), ...resources.map(([f, n]) => `/resource:${f},${n}`), ...sources];
+  run(CSC, a);
+}
+
+// 1. Staged release folder (the portable build) must exist.
+if (flag('--rebuild-release') || !existsSync(stage)) {
+  log('release folder missing or rebuild requested: running build-release.mjs');
+  run('node', [join(root, 'scripts', 'build-release.mjs'), '--force', '--skip-build'], { cwd: root, stdio: 'inherit' });
+}
+if (!existsSync(join(stage, 'app', 'NAS Agent Pro UI.exe'))) throw new Error('staged release incomplete: ' + stage);
+if (!existsSync(CER)) throw new Error('public certificate not found: ' + CER);
+
+rmSync(work, { recursive: true, force: true });
+mkdirSync(work, { recursive: true });
+
+// 2. Launcher: recompile from source (it now understands /background), then sign the shipped binaries.
+log('1/6 launcher + signing staged binaries');
+const launcher = join(stage, 'NAS Agent Pro.exe');
+csc(launcher, [join(root, 'scripts', 'release-kit', 'launcher.cs')], { icon: ICO });
+sign([launcher, join(stage, 'app', 'NAS Agent Pro UI.exe')]);
+
+// 3. Refresh checksums and the portable zip so they match the signed files.
+log('2/6 checksums + portable zip');
+const sums = walk(stage).filter((f) => !/SHA256SUMS\.txt$/i.test(f)).map((f) => `${sha256(f)}  ${relative(stage, f).replace(/\\/g, '/')}`).join('\n') + '\n';
+writeFileSync(join(stage, 'SHA256SUMS.txt'), sums);
+const portable = join(releaseDir, `NAS-Agent-Pro-${version}-win-x64.zip`);
+rmSync(portable, { force: true });
+run('tar.exe', ['-a', '-cf', portable, '-C', releaseDir, `NAS-Agent-Pro-${version}`]);
+writeFileSync(portable + '.sha256', `${sha256(portable)}  ${portable.split('\\').pop()}\n`);
+report.portable = { file: portable, size: mb(portable) };
+
+// 4. Installer payload = the staged folder content at the zip root.
+log('3/6 payload');
+const payload = join(work, 'payload.zip');
+run('tar.exe', ['-a', '-cf', payload, '-C', stage, '.']);
+report.payload = mb(payload);
+
+// 5. Build constants + logo (256 px PNG inside the .ico).
+let commit = 'unknown';
+try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(); } catch {}
+writeFileSync(join(work, 'Build.g.cs'), `namespace NasKit { static class Build { public const string Version = "${version}"; public const string Commit = "${commit}"; } }\n`, 'utf8');
+const ico = readFileSync(ICO); let png;
+for (let i = 0; i < ico.readUInt16LE(4); i++) { const e = 6 + i * 16; const w = ico[e] || 256; if (w === 256) png = ico.subarray(ico.readUInt32LE(e + 12), ico.readUInt32LE(e + 12) + ico.readUInt32LE(e + 8)); }
+if (!png) throw new Error('no 256 px image in ico');
+writeFileSync(join(work, 'logo.png'), png);
+
+// 6. Uninstall.exe, then Setup.exe with everything embedded.
+log('4/6 Uninstall.exe');
+const common = [join(kit, 'Ui.cs'), join(kit, 'Common.cs'), join(work, 'Build.g.cs')];
+const uninstall = join(work, 'Uninstall.exe');
+csc(uninstall, [...common, join(kit, 'Uninstall.cs')], { resources: [[join(work, 'logo.png'), 'logo.png']] });
+sign([uninstall]);
+
+log('5/6 Setup.exe');
+const setup = join(releaseDir, `NAS-Agent-Pro-Setup-${version}.exe`);
+csc(setup, [...common, join(kit, 'Setup.cs')], { resources: [[payload, 'payload.zip'], [uninstall, 'uninstall.exe'], [join(work, 'logo.png'), 'logo.png'], [CER, 'publisher.cer']] });
+log('6/6 signing Setup.exe');
+sign([setup]);
+writeFileSync(setup + '.sha256', `${sha256(setup)}  ${setup.split('\\').pop()}\n`);
+
+report.setup = { file: setup, size: mb(setup), sha256: sha256(setup), commit };
+writeFileSync(join(releaseDir, `NAS-Agent-Pro-Setup-${version}.build.json`), JSON.stringify(report, null, 2));
+log(`\nSetup: ${setup} (${mb(setup)})\nsha256: ${report.setup.sha256}`);

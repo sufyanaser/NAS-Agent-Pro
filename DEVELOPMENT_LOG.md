@@ -2,6 +2,16 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-30 — Claude Code — Signing certificate and branded installer (0.2.0)
+
+- **Branch:** `integrate/stage-d-fixes` (uncommitted until the commit that carries this entry).
+- **Added:** `scripts/build-installer.mjs`; `scripts/installer-kit/` (`Ui.cs`, `Common.cs`, `Setup.cs`, `Uninstall.cs`, `app.manifest`, `sign.ps1`); `/background` mode in `scripts/release-kit/launcher.cs`; installer section in `docs/RELEASE-0.2.0.md`.
+- **Certificate:** self-signed code-signing certificate `CN=Sufyan Nasser Ali, O=NAS CodeWorks, C=IQ` (5 years, thumbprint `EFF3F5D5A663684C329A5355679DE66E12C0DF23`) in `Cert:\CurrentUser\My`; the private key stays in the store; the public `.cer` is in `release\`. No password or key file handled.
+- **Output:** `release\NAS-Agent-Pro-Setup-0.2.0.exe` (210.2 MB, signed and timestamped, sha256 `6c70152c9addee7a8f397e1dc525ad5a3e4ac8c63dfcd15e8e0e615319c782fa`); the portable zip was rebuilt with the signed launcher and window.
+- **Checks (actual):** all four binaries carry the signer and a DigiCert timestamp (status shows the untrusted self-signed root, expected); silent install, installed daemon on port 4405 plus window, `/background`, and silent uninstall PASS in an isolated folder; the owner's daemon on 4395 was untouched; window renders inspected as images. One real bug found by the first install run: folders cannot be created inside this PC's `Documents`, which made the install fail; fixed with a fallback to `%LOCALAPPDATA%` and re-tested. The source tree (`src`, `ui`) was not changed, so typecheck and tests were not re-run.
+- **Not verified:** clicking through the window by hand, `/trust` and `/autostart` on a real run, install on another or clean PC, SmartScreen. Self-signed means other PCs warn until the `.cer` is trusted; a public-CA certificate or Azure Trusted Signing is needed for SmartScreen reputation.
+- **Next:** owner decision on a public code-signing certificate; back up the certificate key with his own password; clean-machine install test.
+
 ## 2026-11-30 — Claude Code — Integration, 0.2.0 release build and local deployment
 
 - **Branch:** `integrate/stage-d-fixes` moved from `54c5749` to `246fad2` (the trial merge plus release tooling). Before the move the checkout's 42 modified and untracked files were verified byte-identical to `snapshot/main-wip-2026-11-30`; the branch pointer and index were then reset and the tree checked out, so the earlier uncommitted work is now committed on the branch. Tag `rollback/pre-phase6-integration` marks `54c5749`.

@@ -31,8 +31,10 @@ static class Program
     }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
+        bool background = false;
+        foreach (string a in args) if (string.Equals(a, "/background", StringComparison.OrdinalIgnoreCase)) background = true;
         string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         string cfg = Path.Combine(root, "data", "config.json");
         string example = Path.Combine(root, "data", "config.example.json");
@@ -41,9 +43,10 @@ static class Program
         string ui = Path.Combine(root, "app", "NAS Agent Pro UI.exe");
         string logs = Path.Combine(root, "logs");
 
-        if (!File.Exists(node) || !File.Exists(cli) || !File.Exists(ui)) { Fail("This installation is incomplete (runtime, daemon or window is missing). Unpack the release again."); return 2; }
+        if (!File.Exists(node) || !File.Exists(cli) || !File.Exists(ui)) { if (background) return 2; Fail("This installation is incomplete (runtime, daemon or window is missing). Unpack the release again."); return 2; }
         if (!File.Exists(cfg))
         {
+            if (background) return 1;
             Directory.CreateDirectory(Path.Combine(root, "data"));
             if (File.Exists(example)) File.Copy(example, cfg);
             Fail("First run: data\\config.json was created from the template. Set stateDir, readRoots and writeRoots to your own folders, save it, then start NAS Agent Pro again.");
@@ -62,6 +65,8 @@ static class Program
             daemon.EnvironmentVariables["NAS_AGENT_NODE"] = node;
             Process.Start(daemon);
         }
+
+        if (background) return 0; // start-at-logon: daemon only, no window
 
         var window = new ProcessStartInfo(ui);
         window.WorkingDirectory = Path.GetDirectoryName(ui);
