@@ -385,7 +385,8 @@ test('tasks are kept in the database: a new orchestrator (a restart) reports the
     assert.equal(seen.steps![1]!.status, 'interrupted');
     assert.match(seen.steps![1]!.error!, /may or may not have taken effect/);
     await assert.rejects(second.continue(id, {}, 0), /resume "retry"/);
-    const resumed = (await second.continue(id, { resume: 'retry' }, 5)).report as Reply;
+    await assert.rejects(second.continue(id, { resume: 'retry' }, 0), /acknowledgeReplay/, 'a state-changing step is never replayed blindly');
+    const resumed = (await second.continue(id, { resume: 'retry', acknowledgeReplay: true }, 5)).report as Reply;
     assert.equal(resumed.status, 'succeeded', JSON.stringify(resumed));
     assert.equal(resumed.steps![1]!.attempts, 2);
     assert.deepEqual(after.calls.map((item) => item.name), ['computer_act', 'computer_windows'], 'the interrupted step ran again with its reference resolved from the stored result');

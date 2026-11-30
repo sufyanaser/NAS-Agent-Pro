@@ -481,3 +481,12 @@ Record each coherent development or modification task here. Use the date in Asia
 - Release package `release\NAS-Agent-Pro-RC1\` built (108 files, no secrets), with `README.md` (install, launch, gates, known limits) and `NAS Agent Pro.lnk`. The package is a release candidate because gates remain open; see `PROJECT_STATUS.md`.
 - Connector check-in from this Claude conversation succeeded on the remote origin (`d3427c19-...`).
 - Nothing pushed. `release/` added to `.gitignore`.
+
+## 2026-11-30 - Claude - reliability and fault-tolerance upgrade
+
+- Branch: `feature/reliability-fault-tolerance` (worktree `.claude\worktrees\reliability`, from `54c5749`); the main checkout with other sessions' uncommitted work was not touched.
+- Root causes: HTTP 499 is the MCP SDK's answer to a connection we closed ourselves (abort at `rpcTimeoutMs`); one single-threaded PowerShell host served UIA and capture, so one UIA hang blocked everything; a failed step ended the task and an interrupted step was replayed blindly.
+- Changes: request budget (`request-budget.ts`), classified failures, backoff with jitter, circuit breakers (`resilience.ts`), two restartable host workers (`host-lanes.ts`, `desktop-host.ts`), structured timeout result and correlated logs in `relay-client.ts`, task idempotencyKey/operationId/effect classes/replay guard/automatic read-only retries/interrupted-not-failed in `orchestrator.ts` (additive migration). Details: `docs/RELIABILITY.md`.
+- Checks: typecheck PASS, lint PASS, build PASS, tests 188/188 PASS (32 new). Live `desktop-host.ps1` lane check PASS. Measurements: unrelated capture during a UIA hang 2862 ms to 31 ms; three hanging calls 9099 ms to 3046 ms; relay budget exceeded 499 to a structured HTTP 200 result.
+- Behaviour change: `desktop_task_continue resume "retry"` of a state-changing step now needs `acknowledgeReplay true`.
+- Not done / not verified: STA vs MTA host, relay deployment, live ChatGPT run, soak test. Nothing pushed.

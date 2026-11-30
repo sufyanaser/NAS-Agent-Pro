@@ -8,7 +8,7 @@ import { parseComputerSteps, windowsDriver, type ComputerAction, type ComputerDr
 import { recordAudit } from './store.js';
 import { failure, response } from './mcp-workbench.js';
 import { IMAGE_BUDGET, MIN_BUDGET, type Vision } from './vision.js';
-import type { DesktopHost } from './desktop-host.js';
+import type { HostLike } from './desktop-host.js';
 import type { WindowManager } from './window-manager.js';
 import { ApprovalRequired, DesktopGuard, approvalAnswer, assertNotEmergencyStopped, deniedApps, listApprovals, readStop, setStop, tierFor, tierOfStep, type ApprovalAction } from './desktop-guard.js';
 import { registerInputTools, type DesktopGate, type InputControl } from './input-control.js';
@@ -196,7 +196,7 @@ export class ComputerFacade implements DesktopGate {
   private readonly activeRuns = new Set<AbortController>();
   private readonly guard: DesktopGuard;
   constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision,
-    private readonly windows?: WindowManager, private readonly input?: InputControl, private readonly host?: DesktopHost,
+    private readonly windows?: WindowManager, private readonly input?: InputControl, private readonly host?: HostLike,
     private readonly options?: ComputerFacadeOptions) { this.guard = new DesktopGuard(config, db, options?.isHalted); }
 
   cancelActive(): void {
@@ -483,7 +483,7 @@ export class ComputerFacade implements DesktopGate {
 
 /** Tools over captures from any source (desktop or browser); registered once per connection that has either. */
 export class VisionFacade {
-  constructor(readonly vision: Vision, readonly host: DesktopHost, private readonly db: DatabaseSync, private readonly config?: Config, private readonly isHalted?: () => boolean) {}
+  constructor(readonly vision: Vision, readonly host: HostLike, private readonly db: DatabaseSync, private readonly config?: Config, private readonly isHalted?: () => boolean) {}
 
   register(server: McpServer, origin: JobOrigin): void {
     server.registerTool('vision_view', {

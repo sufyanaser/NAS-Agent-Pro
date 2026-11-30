@@ -4,6 +4,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as z from 'zod/v4';
 import type { JobOrigin } from './types.js';
 import { assertNotEmergencyStopped, ensureApprovalTable, isEmergencyStopped } from './desktop-guard.js';
+import { withoutBudget } from './request-budget.js';
+import { backoffDelay, effectOf, type Effect } from './resilience.js';
 import { now, recordAudit } from './store.js';
 
 /**
@@ -39,6 +41,9 @@ const MAX_RESULT = 32_000;
 const PREVIEW = 600;
 const VERBOSE_PREVIEW = 6_000;
 const APPROVAL_TTL_MS = 15 * 60_000;
+/** A read-only step that fails recoverably is tried again this many times (with backoff) before the task is interrupted for the caller to decide. */
+const MAX_AUTO_RETRIES = 3;
+const MAX_RETRY_WAIT_MS = 30_000;
 
 // ---- plan schema ---------------------------------------------------------------------------------------------------
 
@@ -316,6 +321,17 @@ export function ensureTaskTables(db: DatabaseSync): void {
       PRIMARY KEY (task_id, idx)
     );
   `);
+  // Additive migrations: databases written by earlier versions keep working, and their rows read as "effect unknown" (treated as state-changing).
+  addColumn(db, 'desktop_tasks', 'idempotency_key', 'TEXT');
+  for (const [column, ddl] of [['effect', 'TEXT'], ['operation_id', 'TEXT'], ['error_code', 'TEXT'], ['recoverable', 'INTEGER'], ['retry_after_ms', 'INTEGER'], ['fallback', 'TEXT']] as const) {
+    addColumn(db, 'desktop_task_steps', column, ddl);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS desktop_tasks_idempotency ON desktop_tasks (origin, idempotency_key) WHERE idempotency_key IS NOT NULL');
+}
+
+function addColumn(db: DatabaseSync, table: string, column: string, ddl: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Record<string, unknown>[];
+  if (!columns.some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
 }
 
 type Row = Record<string, unknown>;
@@ -332,6 +348,8 @@ export interface OrchestratorOptions {
   isHalted?: () => boolean;
   /** Pause between repeated checks of an expectation, and the granularity of waits. */
   pollMs?: number;
+  /** Base of the exponential backoff between automatic retries of a read-only step (default 1000 ms). */
+  retryBaseMs?: number;
 }
 
 interface Active { promise: Promise<void> }
@@ -344,11 +362,12 @@ export class TaskOrchestrator {
   private readonly pictures = new Map<string, Block[]>();
   private closed = false;
   private readonly pollMs: number;
+  private readonly retryBaseMs: number;
   /** Which process and instance runs a task, so a second process opening the same database does not take over the first one's tasks. */
   private readonly runner = `${process.pid}:${randomUUID()}`;
 
   constructor(private readonly options: OrchestratorOptions) {
-    this.db = options.db; this.origin = options.origin; this.pollMs = options.pollMs ?? 500;
+    this.db = options.db; this.origin = options.origin; this.pollMs = options.pollMs ?? 500; this.retryBaseMs = options.retryBaseMs ?? 1_000;
     ensureTaskTables(this.db);
     ensureApprovalTable(this.db);
     this.recover();
@@ -382,15 +401,27 @@ export class TaskOrchestrator {
 
   // ---- public operations -------------------------------------------------------------------------------------------
 
-  async start(input: unknown, waitSeconds = 15): Promise<{ report: Record<string, unknown>; pictures: Block[] }> {
+  /**
+   * Starts a plan. With an idempotencyKey a repeated request (a client retry after a lost answer, a relay that delivered twice) returns the task the
+   * first request created instead of running the plan a second time; the same key with a different plan is refused.
+   */
+  async start(input: unknown, waitSeconds = 15, options: { idempotencyKey?: string } = {}): Promise<{ report: Record<string, unknown>; pictures: Block[] }> {
     const plan = PlanSchema.parse(input);
+    const key = options.idempotencyKey;
+    if (key) {
+      const existing = this.db.prepare('SELECT id, plan FROM desktop_tasks WHERE origin = ? AND idempotency_key = ?').get(this.origin, key) as Row | undefined;
+      if (existing) {
+        if (String(existing.plan) !== JSON.stringify(plan)) throw new Error('This idempotencyKey was used for a different plan; use a new key for a new task');
+        return this.answer(String(existing.id), waitSeconds);
+      }
+    }
     validatePlan(plan, planTools(await this.options.caller.tools()));
     this.assertNotStopped();
     this.assertIdle();
     const id = randomUUID(); const at = now();
     const title = (plan.title ?? `${plan.steps.length} desktop steps`).slice(0, 200);
-    this.db.prepare('INSERT INTO desktop_tasks (id, origin, title, status, plan, next_step, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)')
-      .run(id, this.origin, title, 'running', JSON.stringify(plan), at, at);
+    this.db.prepare('INSERT INTO desktop_tasks (id, origin, title, status, plan, next_step, created_at, updated_at, idempotency_key) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)')
+      .run(id, this.origin, title, 'running', JSON.stringify(plan), at, at, key ?? null);
     const insert = this.db.prepare('INSERT INTO desktop_task_steps (task_id, idx, step_id, tool, status) VALUES (?, ?, ?, ?, ?)');
     plan.steps.forEach((step, index) => insert.run(id, index, step.id ?? null, step.tool, 'pending'));
     recordAudit(this.db, this.origin, 'desktop:task', `start ${id} "${title}" ${plan.steps.length} steps: ${plan.steps.map((step) => step.tool).join(', ')}`);
@@ -405,7 +436,7 @@ export class TaskOrchestrator {
   }
 
   /** Resumes a task that waits for an approval (with that approvalId) or was interrupted (resume retry or skip). */
-  async continue(id: string, options: { approvalId?: string; resume?: 'retry' | 'skip' }, waitSeconds = 15): Promise<{ report: Record<string, unknown>; pictures: Block[] }> {
+  async continue(id: string, options: { approvalId?: string; resume?: 'retry' | 'skip'; acknowledgeReplay?: boolean }, waitSeconds = 15): Promise<{ report: Record<string, unknown>; pictures: Block[] }> {
     const task = this.task(id);
     if (this.endIfStopped(id)) return this.answer(id, 0);
     if (this.active.has(id)) throw new Error('The task is running; follow it with desktop_task_status');
@@ -421,6 +452,15 @@ export class TaskOrchestrator {
     } else if (status === 'interrupted') {
       if (!options.resume) throw new Error('The task was interrupted; continue it with resume "retry" (run the interrupted step again) or "skip" (go on after it)');
       const next = Number(task.next_step);
+      if (options.resume === 'retry') {
+        // Never replay blindly: a step that changes state may already have done so before the failure, and a second run could type twice, close twice or overwrite.
+        const row = this.db.prepare('SELECT tool, effect FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, next) as Row | undefined;
+        const effect = (typeof row?.effect === 'string' ? row.effect : 'state_changing') as Effect;
+        if (effect !== 'read_only' && options.acknowledgeReplay !== true) {
+          throw new Error(`Step ${next + 1} (${String(row?.tool ?? 'unknown')}) is ${effect.replace('_', '-')} and may already have taken effect. Check the application first (desktop_capture or desktop_status), `
+            + 'then continue with resume "retry" and acknowledgeReplay true to run it again, or resume "skip" to go on after it');
+        }
+      }
       if (options.resume === 'skip') {
         this.db.prepare("UPDATE desktop_task_steps SET status = 'skipped' WHERE task_id = ? AND idx = ?").run(id, next);
         this.setTask(id, { next_step: next + 1 });
@@ -476,7 +516,8 @@ export class TaskOrchestrator {
   private launch(id: string, options: { approvalId?: string }): void {
     this.setTask(id, { runner: this.runner });
     const run: Active = { promise: Promise.resolve() };
-    run.promise = this.drive(id, options).catch((error: unknown) => {
+    // The task outlives the request that started it: it must not inherit that request's budget, or it would give up when the answer is sent.
+    run.promise = withoutBudget(() => this.drive(id, options)).catch((error: unknown) => {
       if (!this.closed) this.finish(id, 'failed', `The orchestrator failed: ${error instanceof Error ? error.message : String(error)}`);
     }).finally(() => { if (this.active.get(id) === run) this.active.delete(id); });
     this.active.set(id, run);
@@ -489,7 +530,29 @@ export class TaskOrchestrator {
       if (this.closed) return;
       if (this.endIfStopped(id)) return;
       if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
-      const outcome = await this.runStep(id, plan, index, index === first ? options.approvalId : undefined);
+      let outcome = await this.runStep(id, plan, index, index === first ? options.approvalId : undefined);
+      // A step that failed in a way a later attempt can cure (host restarting, application not answering): read-only steps are tried again by themselves, a few
+      // times and with backoff; a step that changes state is not, because it may already have taken effect. Either way the task is interrupted, not failed.
+      for (let retries = 0; outcome === 'recoverable' && !plan.steps[index]!.optional; retries++) {
+        const failed = this.db.prepare('SELECT effect, error, error_code, retry_after_ms FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
+        const effect = (typeof failed.effect === 'string' ? failed.effect : 'state_changing') as Effect;
+        if (effect !== 'read_only' || retries >= MAX_AUTO_RETRIES) {
+          const where = `Step ${index + 1} (${plan.steps[index]!.tool}) failed (${String(failed.error_code)}): ${String(failed.error ?? '')}`;
+          const advice = effect === 'read_only'
+            ? ` It was tried ${retries + 1} times with backoff. Continue with resume "retry" once the cause is gone, or "skip", or cancel the task.`
+            : ` It is ${effect.replace('_', '-')} and may already have taken effect, so it was not retried. Check the application, then continue with resume "retry" and acknowledgeReplay true, or "skip", or cancel the task.`;
+          this.db.prepare("UPDATE desktop_task_steps SET status = 'interrupted' WHERE task_id = ? AND idx = ?").run(id, index);
+          this.setTask(id, { status: 'interrupted', error: `${where}.${advice}`.slice(0, 1_000), next_step: index });
+          recordAudit(this.db, this.origin, 'desktop:task', `interrupted ${id} at step ${index + 1} (${String(failed.error_code)}, ${effect})`);
+          return;
+        }
+        await this.sleep(id, Math.min(MAX_RETRY_WAIT_MS, Math.max(Number(failed.retry_after_ms ?? 0), backoffDelay(retries, { baseMs: this.retryBaseMs, capMs: MAX_RETRY_WAIT_MS }))));
+        if (this.closed) return;
+        if (this.endIfStopped(id)) return;
+        if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
+        outcome = await this.runStep(id, plan, index, undefined);
+      }
+      if (outcome === 'recoverable') outcome = 'failed';
       if (this.closed) return;
       if (outcome === 'approval') return;
       if (outcome === 'failed') {
@@ -518,13 +581,15 @@ export class TaskOrchestrator {
     return context;
   }
 
-  private async runStep(id: string, plan: Plan, index: number, approvalId?: string): Promise<'ok' | 'failed' | 'approval'> {
+  private async runStep(id: string, plan: Plan, index: number, approvalId?: string): Promise<'ok' | 'failed' | 'approval' | 'recoverable'> {
     const step = plan.steps[index]!;
     const context = this.context(id, plan, index);
     const auditFrom = this.auditMark();
     const started = Date.now();
-    this.db.prepare("UPDATE desktop_task_steps SET status = 'running', attempts = attempts + 1, started_at = ?, finished_at = NULL, error = NULL WHERE task_id = ? AND idx = ?")
-      .run(now(), id, index);
+    const attempt = Number((this.db.prepare('SELECT attempts FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row).attempts) + 1;
+    // One id per attempt: it ties the step's audit rows, logs and any later inspection to exactly this run.
+    this.db.prepare("UPDATE desktop_task_steps SET status = 'running', attempts = attempts + 1, operation_id = ?, started_at = ?, finished_at = NULL, error = NULL, error_code = NULL, recoverable = NULL, retry_after_ms = NULL, fallback = NULL WHERE task_id = ? AND idx = ?")
+      .run(`${id}:${index}:${attempt}`, now(), id, index);
     const save = (status: StepStatus, fields: { args?: unknown; result?: string; window?: unknown; error?: string; approvalId?: string; expectations?: ExpectationOutcome[]; evidence?: EvidenceItem[] }) => {
       if (this.closed) return;
       this.db.prepare(`UPDATE desktop_task_steps SET status = ?, args = ?, result = ?, window = ?, error = ?, approval_id = ?, expectations = ?, evidence = ?, audit_ids = ?,
@@ -539,6 +604,7 @@ export class TaskOrchestrator {
       save('failed', { error: (error as Error).message });
       return 'failed';
     }
+    this.db.prepare('UPDATE desktop_task_steps SET effect = ? WHERE task_id = ? AND idx = ?').run(effectOf(step.tool, args), id, index);
     let reply: ToolReply;
     try { reply = await this.options.caller.call(step.tool, approvalId ? { ...args, approvalId } : args); } catch (error) {
       reply = { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: error instanceof Error ? error.message : String(error) }) }] };
@@ -555,9 +621,14 @@ export class TaskOrchestrator {
         return 'approval';
       }
       const error = typeof value.error === 'string' ? value.error : 'The tool reported an error';
+      const recoverable = value.recoverable === true && typeof value.code === 'string';
       const evidence = evidenceOnFailure && !this.emergencyStopped() ? [await this.capture(id, step, args, value, undefined, context, 'failure', true)] : [];
       save('failed', { args, result: storable(value), error, evidence: evidence.filter((item): item is EvidenceItem => item !== undefined) });
-      return 'failed';
+      if (typeof value.code === 'string' && !this.closed) {
+        this.db.prepare('UPDATE desktop_task_steps SET error_code = ?, recoverable = ?, retry_after_ms = ?, fallback = ? WHERE task_id = ? AND idx = ?')
+          .run(value.code.slice(0, 40), recoverable ? 1 : 0, typeof value.retryAfterMs === 'number' ? Math.round(value.retryAfterMs) : null, typeof value.fallback === 'string' ? value.fallback.slice(0, 80) : null, id, index);
+      }
+      return recoverable ? 'recoverable' : 'failed';
     }
 
     if (step.waitMs) await this.sleep(id, step.waitMs);
@@ -776,13 +847,16 @@ export class TaskOrchestrator {
     const limit = verbose ? VERBOSE_PREVIEW : PREVIEW;
     const steps = rows.map((row) => {
       const stepStatus = String(row.status) as StepStatus;
-      const base = { index: Number(row.idx) + 1, ...(row.step_id ? { id: row.step_id } : {}), tool: row.tool, status: stepStatus };
+      const base = { index: Number(row.idx) + 1, ...(row.step_id ? { id: row.step_id } : {}), tool: row.tool, status: stepStatus,
+        ...(row.effect ? { effect: row.effect } : {}), ...(row.operation_id ? { operationId: row.operation_id } : {}) };
       if (stepStatus === 'pending') return base;
       const expectations = json<ExpectationOutcome[]>(row.expectations, []);
       const evidence = json<EvidenceItem[]>(row.evidence, []);
       const audit = json<number[]>(row.audit_ids, []);
       return { ...base, attempts: Number(row.attempts), ...(row.started_at ? { startedAt: row.started_at } : {}), ...(row.duration_ms !== null && row.duration_ms !== undefined ? { durationMs: Number(row.duration_ms) } : {}),
-        ...(row.error ? { error: row.error } : {}), ...(row.approval_id ? { approvalId: row.approval_id } : {}),
+        ...(row.error ? { error: row.error } : {}), ...(row.error_code ? { errorCode: row.error_code, recoverable: Number(row.recoverable) === 1 } : {}),
+        ...(row.retry_after_ms !== null && row.retry_after_ms !== undefined ? { retryAfterMs: Number(row.retry_after_ms) } : {}), ...(row.fallback ? { fallback: row.fallback } : {}),
+        ...(row.approval_id ? { approvalId: row.approval_id } : {}),
         ...(expectations.length ? { expectations: expectations.map(({ index, ...rest }) => ({ index: index + 1, ...rest })) } : {}),
         ...(evidence.length ? { evidence } : {}), ...(audit.length ? { auditIds: audit } : {}),
         ...(verbose && row.args ? { args: json(row.args, null) } : {}),
@@ -799,7 +873,7 @@ export class TaskOrchestrator {
     const next: Record<TaskStatus, string> = {
       running: Number(task.cancel_requested) === 1 ? 'Cancelling after the current step. Follow it with desktop_task_status.' : 'Still running in the background. Call desktop_task_status with this taskId and waitSeconds (up to 18) to follow it.',
       waiting_approval: 'Paused for the owner\'s approval (see waitingFor).',
-      interrupted: 'Interrupted by a daemon restart. Call desktop_task_continue with resume "retry" or "skip", or desktop_task_cancel.',
+      interrupted: 'Interrupted (a daemon restart, or a step that failed in a recoverable way: see error). Call desktop_task_continue with resume "retry" (a step that changes state also needs acknowledgeReplay true after you checked the application) or "skip", or desktop_task_cancel.',
       succeeded: 'Done: every step ran and every expectation was met.',
       failed: 'Stopped at the failed step: see its error, expectations and evidence. The steps after it did not run.',
       cancelled: 'Cancelled; the remaining steps did not run.',

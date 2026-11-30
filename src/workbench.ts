@@ -8,7 +8,7 @@ import { MemoryService } from './memory.js';
 import { BrowserFacade, ComputerFacade, VisionFacade } from './interactive.js';
 import { BridgeService } from './bridge.js';
 import { BridgeMonitor } from './bridge-monitor.js';
-import { DesktopHost } from './desktop-host.js';
+import { createDesktopHost } from './host-lanes.js';
 import { Vision } from './vision.js';
 import { WindowManager } from './window-manager.js';
 import { InputControl } from './input-control.js';
@@ -86,7 +86,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const wantsBrowser = hub?.names().includes('playwright') === true;
   const wantsComputer = config.computerUse?.enabled === true && config.computerUse.allowedApps.length > 0;
   // One long-running desktop host serves both connections; it is started on first use, not here.
-  const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? new DesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
+  const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? createDesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
   const vision = host ? new VisionFacade(new Vision(host), host, db, config, isHalted) : undefined;
   const activeBenches: { local?: Workbench; remote?: Workbench } = {};
   const cancelActiveWork = (): void => {

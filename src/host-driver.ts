@@ -1,5 +1,5 @@
 import type { ComputerAction, ComputerDriver } from './computer-use.js';
-import type { DesktopHost } from './desktop-host.js';
+import type { HostLike } from './desktop-host.js';
 import { assertNotStopped, deniedApps, stopFile } from './desktop-guard.js';
 import { InputControl, parseKeyCombo, type KeyCombo } from './input-control.js';
 import type { Config } from './types.js';
@@ -81,7 +81,7 @@ function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
 type Target = { name?: string; automationId?: string; controlType?: string };
 
 /** The ComputerDriver on the persistent desktop host. One host serves this driver and the desktop tools; its queue keeps their calls apart. */
-export function hostDriver(host: DesktopHost, config: Config): ComputerDriver {
+export function hostDriver(host: HostLike, config: Config): ComputerDriver {
   const input = new InputControl(host, config);
   const stop = stopFile(config.stateDir);
 

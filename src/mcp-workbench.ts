@@ -5,9 +5,11 @@ import type { Ledger } from './ledger.js';
 import { GitOpSchema, runGit } from './git.js';
 import { registerSearchTools } from './mcp-search.js';
 import { registerOrchestratorTools } from './mcp-orchestrator.js';
+import { describeFailure } from './resilience.js';
 
 export const response = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
-export const failure = (error: unknown) => ({ ...response({ error: error instanceof Error ? error.message : String(error) }), isError: true });
+/** A tool error. A classified failure (src/resilience.ts) also carries `code`, `recoverable`, `retryAfterMs` and `fallback`, so a client can retry or switch method instead of ending its work. */
+export const failure = (error: unknown) => ({ ...response(describeFailure(error)), isError: true });
 
 const toolNameRegistry = new WeakMap<McpServer, Set<string>>();
 

@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import type { DesktopHost } from './desktop-host.js';
+import type { HostLike } from './desktop-host.js';
 import type { Config, DesktopTier, JobOrigin } from './types.js';
 import { ApprovalRequired, approvalAnswer, stopFile } from './desktop-guard.js';
 import { failure, response } from './mcp-workbench.js';
@@ -116,7 +116,7 @@ export function checkInput(request: InputRequest): Record<string, unknown> {
 
 /** Client for the host's uia_find, uia_act and input actions. Every call names the applications permitted at the tier it needs. */
 export class InputControl {
-  constructor(private readonly host: DesktopHost, private readonly config: Config) {}
+  constructor(private readonly host: HostLike, private readonly config: Config) {}
 
   private get stopFile(): string { return stopFile(this.config.stateDir); }
 

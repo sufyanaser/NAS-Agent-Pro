@@ -1,4 +1,4 @@
-import type { DesktopHost } from './desktop-host.js';
+import type { HostLike } from './desktop-host.js';
 import { stopFile } from './desktop-guard.js';
 import type { Config } from './types.js';
 import type { Display, Rect } from './vision.js';
@@ -38,7 +38,7 @@ export function rectOnDisplay(size: { width: number; height: number }, display: 
 }
 
 export class WindowManager {
-  constructor(private readonly host: DesktopHost, private readonly config: Config) {}
+  constructor(private readonly host: HostLike, private readonly config: Config) {}
 
   private get allowedApps(): string[] { return this.config.computerUse?.enabled ? this.config.computerUse.allowedApps : []; }
   private get launchPaths(): Record<string, string> { return this.config.computerUse?.launchPaths ?? {}; }

@@ -6,6 +6,12 @@ Branch: `integrate/stage-d-fixes` (at `2ddd1d0`, staging branch off `feature/uni
 Remote: no Git remote configured; nothing pushed.
 Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`7e1697f5-0403-4157-b4d4-ceb4e275cd25`** (OAuth Durable Object storage + authorization-page `form-action` CSP fix, deployed 2026-11-24 on the owner's instruction; `relay/src/index.ts` changes on `integrate/stage-d-fixes` are **not deployed**). Earlier rollback targets: `448f39d3-e233-4df3-9e7e-5fcef7adb568`, `c8a167a6-6edf-4bcc-965a-0831ee7240e3`.
 
+## Reliability and fault-tolerance upgrade (2026-11-30, branch `feature/reliability-fault-tolerance`)
+
+- Separate branch and worktree off `54c5749`; not merged. See `docs/RELIABILITY.md` for root causes, design, measurements and limits.
+- typecheck PASS, lint PASS, build PASS, tests 188/188 PASS; live `desktop-host.ps1` lane check PASS. NOT VERIFIED: relay deployment, live ChatGPT run, STA/MTA change (not made).
+- Merge note: the main checkout has uncommitted changes from other sessions; conflicts are likely in `orchestrator.ts`, `daemon.ts`, `mcp-http.ts`.
+
 ## Stage C/D/E integration & Red Team audit (2026-11-25, branch `integrate/stage-d-fixes` @ `2ddd1d0`)
 
 - **Integrated state:** All 5 Stage C workstreams (`fix/ws1-security` `157989c`, `fix/ws3-mcp-relay` `90d5d6a`, `fix/ws2-desktop` `0374298`, `fix/ws4-qa` `46b4861`, `fix/ws5-ui` `ea18f3e` + RC1 packaging/readiness fixes `09db688`), RC1 state preservation (`4e447b5`), gate fixes (`a4c51dc`), and Stage E Red Team remediation (`2ddd1d0`) are merged onto `integrate/stage-d-fixes`. The Desktop UI (`ui/` + `docs/DESKTOP-UI.md`) and Skills Manager (`skills-daemon`, earlier merged at `ad438a7`) are now integrated alongside the backend on this branch.

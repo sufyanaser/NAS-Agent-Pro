@@ -1,4 +1,4 @@
-import type { DesktopHost } from './desktop-host.js';
+import type { HostLike } from './desktop-host.js';
 import type { JobOrigin } from './types.js';
 
 /**
@@ -53,7 +53,7 @@ export interface FitAnswer { mime: string; data: string; width: number; height: 
 export class Vision {
   private readonly captures = new Map<string, CaptureRecord>();
 
-  constructor(private readonly host: DesktopHost) {}
+  constructor(private readonly host: HostLike) {}
 
   async displays(): Promise<{ displays: Display[]; virtual: Rect }> {
     const answer = await this.host.request<{ displays: Record<string, unknown>[]; virtual: unknown }>('displays');

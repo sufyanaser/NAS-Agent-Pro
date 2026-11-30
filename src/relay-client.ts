@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMcpHandler } from '@modelcontextprotocol/server';
+import { withBudget } from './request-budget.js';
+import { backoffDelay, type BackoffOptions } from './resilience.js';
 import { Ledger } from './ledger.js';
 import { ExecutionPolicy } from './policy.js';
 import type { Config } from './types.js';
@@ -62,17 +64,24 @@ export interface RelayClientOptions {
   pingIntervalMs?: number;
   pongTimeoutMs?: number;
   WebSocketImpl?: typeof WebSocket;
+  /** Reconnect delays: exponential with jitter. */
+  reconnect?: BackoffOptions;
 }
 
-function recordRefused(stateDir: string, entry: Record<string, unknown>): void {
+function appendRotating(stateDir: string, file: string, entry: Record<string, unknown>): void {
   try {
-    const logPath = join(stateDir, 'relay-refused.log');
+    const logPath = join(stateDir, file);
     if (existsSync(logPath) && statSync(logPath).size >= REFUSED_LOG_MAX_BYTES) {
       renameSync(logPath, `${logPath}.1`);
     }
     appendFileSync(logPath, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
   } catch { /* diagnostics must never break a reply */ }
 }
+
+function recordRefused(stateDir: string, entry: Record<string, unknown>): void { appendRotating(stateDir, 'relay-refused.log', entry); }
+
+/** One line per RPC that was slow, refused or cut short: which call (relay id, JSON-RPC id, method, tool), how long, and how it ended. Never arguments. */
+function recordRpc(stateDir: string, entry: Record<string, unknown>): void { appendRotating(stateDir, 'relay-rpc.log', entry); }
 
 async function readResponseText(reply: Response, signal: AbortSignal): Promise<string> {
   if (!reply.body) return reply.text();
@@ -106,9 +115,40 @@ async function readResponseText(reply: Response, signal: AbortSignal): Promise<s
   }
 }
 
+/** What an RPC is, read from its body without keeping any argument: the JSON-RPC id, the method and (for tools/call) the tool's name. */
+export function describeRpc(body: string): { id: string | number | null; method?: string; tool?: string } {
+  try {
+    const message = JSON.parse(body) as { id?: unknown; method?: unknown; params?: { name?: unknown } };
+    const id = typeof message.id === 'string' || typeof message.id === 'number' ? message.id : null;
+    const method = typeof message.method === 'string' ? message.method.slice(0, 80) : undefined;
+    const tool = method === 'tools/call' && typeof message.params?.name === 'string' ? message.params.name.slice(0, 80) : undefined;
+    return { id, ...(method ? { method } : {}), ...(tool ? { tool } : {}) };
+  } catch { return { id: null }; }
+}
+
+/**
+ * The answer to a tools/call that outlived the daemon's budget for one RPC: a tool result that says so (HTTP 200, `isError`), not an empty HTTP 499.
+ * An empty 499 is all the connector used to get, and it ended the whole conversation's work; this one names the cause, says the call may still have
+ * taken effect, and says what to do. The shape follows the SDK's own tool results for the protocol revision the client speaks.
+ */
+export function timeoutReply(id: string | number | null, modern: boolean, elapsedMs: number): { status: number; contentType: string; body: string } {
+  const payload = {
+    error: `The call did not finish within ${Math.round(elapsedMs / 1_000)} s, the time the relay allows for one request. Whatever it started may still be running or may have completed.`,
+    code: 'transport_timeout', recoverable: true, retryAfterMs: 2_000,
+    next: 'Do not repeat a state-changing call blindly: read the state first. Start long work as a task (desktop_task_start, a session run) and follow it with its status tool.',
+  };
+  const result = { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: true, ...(modern ? { resultType: 'complete' } : {}) };
+  return { status: 200, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id, result }) };
+}
+
+/** Keeps the remote budget for the work itself and leaves this much to build and send the answer before the abort. */
+const answerMarginMs = (timeoutMs: number): number => Math.min(3_000, Math.max(250, Math.round(timeoutMs * 0.15)));
+
 /**
  * Answers one forwarded relay RPC against a local `createMcpHandler` face, preserving client headers when present
  * and bounding execution with an `AbortController` so timeouts and disconnects cancel streams and in-flight work.
+ * The request runs with a budget (src/request-budget.ts) a little shorter than the abort, so work below can answer or give up first; a tools/call
+ * that is still aborted gets a structured timeout result instead of an empty 499, and every refusal, abort or slow call is logged with its id.
  */
 export async function answerRelayRpc(
   handler: { fetch(request: Request): Promise<Response> },
@@ -131,31 +171,52 @@ export async function answerRelayRpc(
   if (options.signal?.aborted) onAbort();
   else options.signal?.addEventListener('abort', onAbort, { once: true });
   const timeoutMs = options.timeoutMs ?? 20_000;
-  const timer = setTimeout(() => controller.abort(new Error('Local MCP response timed out')), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(new Error('Local MCP response timed out')); }, timeoutMs);
   timer.unref();
+
+  const what = describeRpc(message.body);
+  const started = Date.now();
+  const note = (outcome: string, status?: number): void => {
+    const ms = Date.now() - started;
+    if (!options.stateDir || (outcome === 'ok' && ms < 5_000)) return;
+    recordRpc(options.stateDir, { at: new Date().toISOString(), rpc: message.id, jsonrpcId: what.id, method: what.method ?? null, tool: what.tool ?? null, outcome, status: status ?? null, ms, budgetMs: timeoutMs });
+  };
 
   let reply: Response | undefined;
   try {
-    reply = await handler.fetch(new Request('https://relay.invalid/mcp', {
-      method: 'POST', headers, body: message.body, signal: controller.signal,
-    }));
-    const body = await readResponseText(reply, controller.signal);
+    const answered = await withBudget(timeoutMs - answerMarginMs(timeoutMs), async () => {
+      reply = await handler.fetch(new Request('https://relay.invalid/mcp', {
+        method: 'POST', headers, body: message.body, signal: controller.signal,
+      }));
+      return { reply, body: await readResponseText(reply, controller.signal) };
+    });
+    const body = answered.body;
     // A refused request is the only thing recorded: its protocol version header, its JSON-RPC method (never the arguments, which may hold
     // file contents) and the start of the refusal. The log stays in the private state directory and is never printed or sent anywhere;
     // it exists to see what a new MCP client actually sends when a request is rejected.
-    if (reply.status >= 400 && options.stateDir) {
-      let method: unknown;
-      try { method = (JSON.parse(message.body) as { method?: unknown }).method; } catch { method = undefined; }
+    if (answered.reply.status >= 400 && options.stateDir) {
       recordRefused(options.stateDir, {
-        at: new Date().toISOString(), status: reply.status,
+        at: new Date().toISOString(), status: answered.reply.status,
         protocolVersionHeader: message.protocolVersion ?? null,
-        method: typeof method === 'string' ? method.slice(0, 80) : null,
+        method: what.method ?? null,
+        ...(what.tool ? { tool: what.tool } : {}), rpc: message.id, ms: Date.now() - started, cause: timedOut ? 'rpc_timeout' : options.signal?.aborted ? 'relay_closed' : 'handler_closed',
         response: body.slice(0, 200),
       });
     }
-    return { status: reply.status, contentType: reply.headers.get('content-type') ?? 'application/json', body };
+    if (answered.reply.status === 499 && timedOut && what.method === 'tools/call') {
+      note('timeout_structured', 499);
+      return timeoutReply(what.id, /^2026-/.test(message.protocolVersion ?? ''), Date.now() - started);
+    }
+    note(answered.reply.status >= 400 ? 'refused' : 'ok', answered.reply.status);
+    return { status: answered.reply.status, contentType: answered.reply.headers.get('content-type') ?? 'application/json', body };
   } catch (error) {
-    void reply?.body?.cancel().catch(() => undefined);
+    void (reply as Response | undefined)?.body?.cancel().catch(() => undefined);
+    if (timedOut && what.method === 'tools/call') {
+      note('timeout_structured');
+      return timeoutReply(what.id, /^2026-/.test(message.protocolVersion ?? ''), Date.now() - started);
+    }
+    note(options.signal?.aborted ? 'relay_closed' : timedOut ? 'timeout' : 'error');
     throw error;
   } finally {
     clearTimeout(timer);
@@ -184,7 +245,7 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
   let socketAbort: AbortController | undefined;
   let closed = false;
   let open = false;
-  let delay = 1_000;
+  let attempt = 0;
   let retry: NodeJS.Timeout | undefined;
   let keepAlive: NodeJS.Timeout | undefined;
   let pongTimer: NodeJS.Timeout | undefined;
@@ -213,15 +274,16 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
       if (open) onChange(false);
       open = false;
       if (closed) return;
+      const delay = backoffDelay(attempt, options.reconnect);
+      attempt += 1;
       log(`relay disconnected; retrying in ${delay} ms`);
       retry = setTimeout(connect, delay);
       retry.unref();
-      delay = Math.min(delay * 2, 30_000);
     };
 
     current.addEventListener('open', () => {
       if (socket !== current || closed) return;
-      open = true; delay = 1_000; log('relay connected'); onChange(true);
+      open = true; attempt = 0; log('relay connected'); onChange(true);
       keepAlive = setInterval(() => {
         if (current.readyState !== WsCtor.OPEN || socket !== current) return;
         if (pongTimer) return;
