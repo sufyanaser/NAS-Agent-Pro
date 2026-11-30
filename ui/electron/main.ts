@@ -2,12 +2,14 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray, type
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IPC, SCREEN_IDS, parseSettings, type CompanionSettings, type ScreenId, type UiSettings } from '../shared/contracts.js';
+import { IPC, SCREEN_IDS, notificationsOf, parseSettings, type CompanionSettings, type FeedEntry, type ScreenId, type UiSettings } from '../shared/contracts.js';
+import { ApprovalWindow } from './approval-window.js';
 import { Companion } from './companion.js';
 import { runControl } from './control.js';
 import { DaemonLink, loadConnection } from './daemon-link.js';
 import { ownerControlSpec } from './desktop-api.js';
 import { handleApi, mainWindowOnly } from './local-api.js';
+import { MonitorWindow } from './monitor.js';
 import { createProbes } from './setup-probes.js';
 import { SettingsStore } from './settings-store.js';
 import { trayLabels } from './tray-labels.js';
@@ -30,6 +32,8 @@ const probes = createProbes(projectRoot, () => configPath());
 let link: DaemonLink;
 let mainWindow: BrowserWindow | undefined;
 let companion: Companion;
+let monitor: MonitorWindow;
+let approval: ApprovalWindow;
 let tray: Tray | undefined;
 let trayStateListener: (() => void) | undefined;
 let pendingScreen: ScreenId | undefined;
@@ -43,7 +47,7 @@ function startLink(): DaemonLink {
   catch (error) { return new DaemonLink({ error: error instanceof Error ? error.message : String(error), configPath: configPath() }); }
 }
 
-type Sender = 'main' | 'companion' | null;
+type Sender = 'main' | 'companion' | 'monitor' | 'approval' | null;
 
 const mainIndexHtml = resolve(root, 'dist', 'index.html');
 
@@ -61,13 +65,15 @@ function isAllowedUrl(url: string): boolean {
   return url.startsWith('file://') && isSameFile(url, mainIndexHtml);
 }
 
-/** Only our own two windows' main frames may call the main process; anything else (a subframe, a navigated frame, a webview) is refused. */
+/** Only our own windows' main frames (the main window, the companion, the live monitor and the approval window) may call the main process; anything else (a subframe, a navigated frame, a webview) is refused. */
 function senderOf(event: IpcMainInvokeEvent | IpcMainEvent): Sender {
   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
   const url = event.senderFrame.url ?? '';
   if (!isAllowedUrl(url)) return null;
   if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) return 'main';
   if (companion?.isSender(event.sender)) return 'companion';
+  if (monitor?.isSender(event.sender)) return 'monitor';
+  if (approval?.isSender(event.sender)) return 'approval';
   return null;
 }
 
@@ -129,7 +135,11 @@ function createMainWindow(): void {
   window.on('close', (event) => {
     if (!quitting && settings.load().companion.tray && tray) { event.preventDefault(); window.hide(); }
   });
-  window.on('closed', () => { mainWindow = undefined; });
+  window.on('closed', () => {
+    mainWindow = undefined;
+    // The hidden live monitor is still a window, so the app would never see "all windows closed": without a tray or a companion, closing the main window quits.
+    if (!quitting && !tray && !companion?.isVisible()) { quitting = true; app.quit(); }
+  });
   if (devServer) void window.loadURL(devServer);
   else void window.loadFile(join(root, 'dist', 'index.html'));
 }
@@ -151,6 +161,7 @@ function buildTray(): void {
     const labels = trayLabels(settings.load().language, app.getLocale());
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: labels.toggle(companion.isVisible()), click: () => { const next = !companion.isVisible(); const saved = settings.save({ ...settings.load(), companion: { ...settings.load().companion, enabled: next } }); companion.apply(saved.companion); broadcast(IPC.settings, saved); refresh(); } },
+      { label: labels.monitor(monitor.isVisible()), click: () => { monitor.toggle(); refresh(); } },
       { label: labels.open, click: () => showMain() },
       { type: 'separator' },
       { label: labels.quit, click: () => { quitting = true; app.quit(); } },
@@ -167,9 +178,30 @@ function saveCompanion(patch: Partial<CompanionSettings>): void {
   settings.save({ ...current, companion: { ...current.companion, ...patch } });
 }
 
+/** Remembers where the owner left the approval window and tells the other windows, so the Settings screen never sends a stale position back. */
+function saveApprovalPosition(position: { x: number; y: number }): void {
+  const current = settings.load();
+  const saved = settings.save({ ...current, notifications: { ...notificationsOf(current), x: Math.round(position.x), y: Math.round(position.y) } });
+  broadcast(IPC.settings, saved);
+}
+
+/** The approval window follows the owner's notification settings: switched off, it stays hidden (the monitor still lists what waits). */
+function applyNotifications(before: UiSettings | null, after: UiSettings): void {
+  const was = before ? notificationsOf(before) : null;
+  const now = notificationsOf(after);
+  if (!now.popup) approval?.hide();
+  if (was && was.x !== undefined && now.x === undefined) approval?.resetPosition();
+}
+
 app.whenReady().then(() => {
   link = startLink();
   companion = new Companion({ root, preload, devServer, read: () => settings.load().companion, save: saveCompanion, permit: (contents, permission, details) => voice?.permit(contents, permission, details) ?? false });
+  monitor = new MonitorWindow({ root, preload, devServer, background: () => (nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light) });
+  approval = new ApprovalWindow({
+    root, preload, devServer, background: () => (nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light),
+    savedPosition: () => { const { x, y } = notificationsOf(settings.load()); return x !== undefined && y !== undefined ? { x, y } : null; },
+    savePosition: saveApprovalPosition,
+  });
   voice = registerVoice({ root, isOwnWindow: (event) => senderOf(event) !== null, isOwnContents: (contents) => (mainWindow !== undefined && !mainWindow.isDestroyed() && contents === mainWindow.webContents) || companion.isSender(contents) });
 
   ipcMain.handle(IPC.snapshot, (event) => {
@@ -179,7 +211,9 @@ app.whenReady().then(() => {
   });
   ipcMain.handle(IPC.setSettings, (event, value: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
+    const before = settings.load();
     const saved: UiSettings = settings.save(value);
+    applyNotifications(before, saved);
     nativeTheme.themeSource = saved.theme;
     companion.apply(saved.companion);
     if (saved.companion.tray) buildTray();
@@ -205,6 +239,16 @@ app.whenReady().then(() => {
     showMain(typeof screen === 'string' ? (screen as ScreenId) : undefined);
   });
 
+  // The approval window reports how many requests wait (zero hides it) and asks to come back for a reminder: its own page only.
+  ipcMain.on(IPC.approvalSync, (event, waiting: unknown) => {
+    if (senderOf(event) !== 'approval' || typeof waiting !== 'number' || !Number.isFinite(waiting)) return;
+    if (waiting <= 0) approval.hide();
+  });
+  ipcMain.on(IPC.approvalShow, (event) => {
+    if (senderOf(event) !== 'approval') return;
+    if (notificationsOf(settings.load()).popup) approval.show();
+  });
+
   // Moving and resizing the companion window: the companion's own page only.
   ipcMain.handle(IPC.getLayout, (event) => { if (senderOf(event) !== 'companion') throw new Error('Refused'); return companion.layout(); });
   ipcMain.on(IPC.move, (event, dx: unknown, dy: unknown) => {
@@ -220,14 +264,21 @@ app.whenReady().then(() => {
 
   link.on('state', (state) => broadcast(IPC.state, state));
   link.on('event', (entry) => broadcast(IPC.event, entry));
+  // The live monitor comes forward by itself when a command starts. A request waiting for the owner opens the separate approval window instead
+  // (the monitor only when the owner switched that window off in the notification settings), so the monitor can stay hidden.
+  link.on('event', (entry: FeedEntry) => {
+    if (entry.event.type === 'run.started') monitor.show();
+    else if (entry.event.type === 'approval.requested') { if (notificationsOf(settings.load()).popup) approval.show(); else monitor.show(); }
+  });
   link.start();
   createMainWindow();
   const initial = parseSettings(settings.load());
   if (initial.companion.tray) buildTray();
   if (initial.companion.enabled) companion.show();
+  monitor.show();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); else showMain(); });
 });
 
 app.on('second-instance', () => showMain());
-app.on('before-quit', () => { quitting = true; link?.stop(); companion?.destroy(); destroyTray(); });
+app.on('before-quit', () => { quitting = true; link?.stop(); companion?.destroy(); monitor?.destroy(); approval?.destroy(); destroyTray(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin' && (quitting || !tray)) app.quit(); });

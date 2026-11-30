@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
-  type DaemonState, EVENT_VERSION, type FeedEntry, parseAgentEvent, parseCapabilities, parseHello,
+  appendFeed, type DaemonState, EVENT_VERSION, type FeedEntry, parseAgentEvent, parseCapabilities, parseHello,
 } from '../shared/contracts.js';
 import { SseParser } from './sse.js';
 
@@ -41,7 +41,7 @@ export interface LinkOptions { fetchImpl?: typeof fetch; relayPollMs?: number; s
  */
 export class DaemonLink extends EventEmitter {
   state: DaemonState = { link: 'connecting', counts: {}, relay: 'unknown' };
-  readonly feed: FeedEntry[] = [];
+  feed: FeedEntry[] = [];
   private seq = 0;
   private abort?: AbortController;
   private stopped = true;
@@ -143,8 +143,7 @@ export class DaemonLink extends EventEmitter {
     const event = parseAgentEvent(value);
     if (!event) return;
     const entry: FeedEntry = { seq: ++this.seq, event };
-    this.feed.push(entry);
-    if (this.feed.length > FEED_LIMIT) this.feed.shift();
+    this.feed = appendFeed(this.feed, entry, FEED_LIMIT);
     const patch: Partial<DaemonState> = { lastEventAt: event.at };
     if (event.type === 'halt.changed') patch.halted = event.halted;
     if (event.type === 'relay.changed') patch.relay = event.connected ? 'connected' : 'disconnected';

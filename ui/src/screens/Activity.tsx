@@ -12,7 +12,8 @@ export function Activity(): ReactNode {
   const [clearedUpTo, setClearedUpTo] = useState(0);
 
   const rows = useMemo(() => feed
-    .filter((entry) => entry.seq > clearedUpTo)
+    // The repeated end-of-output of a running command belongs to the live monitor, not to this list.
+    .filter((entry) => entry.seq > clearedUpTo && entry.event.type !== 'run.output')
     .map((entry) => ({ entry, described: describeEvent(lang, entry.event) }))
     .filter(({ described }) => filter === 'all' || described.group === filter)
     .reverse(), [feed, lang, filter, clearedUpTo]);

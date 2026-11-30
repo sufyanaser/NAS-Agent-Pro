@@ -3,7 +3,7 @@ import type { CommandSpec, Config } from './types.js';
 
 export interface CommandResult { command: string; exitCode: number | null; timedOut: boolean; output: string; durationMs: number }
 
-const SAFE_ENV = ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
+export const SAFE_ENV = ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
   'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA', 'COMSPEC', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'LANG', 'HOME'];
 
 export function commandSpec(config: Config, name: string, options: { allowShell: boolean }): CommandSpec {
@@ -18,7 +18,7 @@ export function commandSpec(config: Config, name: string, options: { allowShell:
  * The environment is reduced to a fixed list, so API keys and tokens in the daemon's environment do not reach the child.
  */
 export async function runCommand(config: Config, name: string, extraArgs: string[], cwd: string, signal: AbortSignal,
-  options: { allowShell: boolean; outputChars?: number } = { allowShell: false }): Promise<CommandResult> {
+  options: { allowShell: boolean; outputChars?: number; onOutput?: (output: string) => void } = { allowShell: false }): Promise<CommandResult> {
   const spec = commandSpec(config, name, options);
   if (extraArgs.length > 0 && !spec.allowExtraArgs) throw new Error(`Command "${name}" does not accept extra arguments`);
   if (extraArgs.length > 64 || extraArgs.some((arg) => typeof arg !== 'string' || arg.length > 8_000 || arg.includes('\0'))) throw new Error('Invalid command arguments');
@@ -28,7 +28,7 @@ export async function runCommand(config: Config, name: string, extraArgs: string
   const started = Date.now();
   const child = spawn(spec.executable, [...spec.fixedArgs, ...extraArgs], { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
-  const collect = (chunk: string): void => { output = (output + chunk).slice(-limit); };
+  const collect = (chunk: string): void => { output = (output + chunk).slice(-limit); options.onOutput?.(output); };
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
   child.stdout.on('data', collect); child.stderr.on('data', collect);
   let timedOut = false;

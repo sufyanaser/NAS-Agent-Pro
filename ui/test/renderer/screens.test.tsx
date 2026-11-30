@@ -58,7 +58,7 @@ describe('Tasks screen', () => {
 
   it('lists the daemon\'s tasks with their real status and origin, and says how many are shown', async () => {
     const f = fake(handler);
-    await open(f, '#/tasks');
+    await open(f, '#/tasks?view=queue');
     const table = await screen.findByRole('table');
     expect(within(table).getAllByRole('row')).toHaveLength(4); // header + 3
     expect(within(table).getByText('Failed')).toBeInTheDocument();
@@ -68,7 +68,7 @@ describe('Tasks screen', () => {
   });
 
   it('filters by status and by text, and says when nothing matches', async () => {
-    await open(fake(handler), '#/tasks');
+    await open(fake(handler), '#/tasks?view=queue');
     await screen.findByRole('table');
     fireEvent.click(screen.getByRole('radio', { name: 'Failed' }));
     expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
@@ -83,7 +83,7 @@ describe('Tasks screen', () => {
 
   it('opens a task and shows its error, its result and the untrusted notice for text from outside', async () => {
     const f = fake(handler);
-    await open(f, '#/tasks');
+    await open(f, '#/tasks?view=queue');
     // Kinds are named in words (the identifier stays in the detail).
     fireEvent.click(await screen.findByRole('button', { name: /Browser task/ }));
     expect(await screen.findByText('timeout', { selector: 'pre' })).toBeInTheDocument();
@@ -97,7 +97,7 @@ describe('Tasks screen', () => {
 
   it('cancelling needs a confirmation, calls cancel_task only after it, and reports what the daemon answered', async () => {
     const f = fake(handler);
-    await open(f, '#/tasks');
+    await open(f, '#/tasks?view=queue');
     fireEvent.click(await screen.findByRole('button', { name: /Git operation/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel task' }));
     expect(f.requests.some((request) => request.method === 'tasks.cancel')).toBe(false);
@@ -115,7 +115,7 @@ describe('Tasks screen', () => {
   });
 
   it('finished tasks have no cancel button', async () => {
-    await open(fake(handler), '#/tasks');
+    await open(fake(handler), '#/tasks?view=queue');
     fireEvent.click(await screen.findByRole('button', { name: /File check/ }));
     await screen.findByText(/"verified": true/);
     expect(screen.queryByRole('button', { name: 'Cancel task' })).not.toBeInTheDocument();
@@ -123,7 +123,7 @@ describe('Tasks screen', () => {
 
   it('refetches after a task event so the list follows the daemon', async () => {
     const f = fake(handler);
-    await open(f, '#/tasks');
+    await open(f, '#/tasks?view=queue');
     await screen.findByRole('table');
     const before = f.requests.filter((request) => request.method === 'tasks.list').length;
     await act(async () => { f.emit({ seq: 1, event: { type: 'task.finished', at: '2026-11-25T10:00:00.000Z', id: C, kind: 'git_task', status: 'succeeded' } }); });
@@ -131,22 +131,22 @@ describe('Tasks screen', () => {
   });
 
   it('shows the daemon\'s error text, and an honest empty state', async () => {
-    await open(fake(() => ({ ok: false, error: 'The daemon refused the local access token.' })), '#/tasks');
+    await open(fake(() => ({ ok: false, error: 'The daemon refused the local access token.' })), '#/tasks?view=queue');
     expect(await screen.findByRole('alert')).toHaveTextContent('refused the local access token');
     document.body.innerHTML = '';
-    await open(fake(() => ok([])), '#/tasks');
+    await open(fake(() => ok([])), '#/tasks?view=queue');
     expect(await screen.findByRole('heading', { name: 'No tasks' })).toBeInTheDocument();
   });
 
   it('does not ask the daemon anything when it is not connected', async () => {
     const f = fake(handler, { link: 'offline', counts: {}, relay: 'unknown' });
-    await open(f, '#/tasks');
+    await open(f, '#/tasks?view=queue');
     expect(screen.getByRole('note')).toHaveTextContent('daemon is not connected');
     expect(f.requests).toHaveLength(0);
   });
 
   it('works in Arabic: right-to-left, translated, ids and paths still left-to-right', async () => {
-    await open(fake(handler, ONLINE, 'ar'), '#/tasks');
+    await open(fake(handler, ONLINE, 'ar'), '#/tasks?view=queue');
     await screen.findByRole('table');
     expect(document.documentElement.dir).toBe('rtl');
     expect(screen.getByText('عرض 3 من 3')).toBeInTheDocument();

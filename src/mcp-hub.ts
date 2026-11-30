@@ -80,7 +80,7 @@ export class McpHub {
   }
 
   /** One reconnect on failure: a downstream server that was restarted is picked up without restarting the hub. */
-  private async use<T>(name: string, action: (client: Client) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private async use<T>(name: string, action: (client: Client) => Promise<T>, signal?: AbortSignal, retry = true): Promise<T> {
     signal?.throwIfAborted();
     const invoke = async (pending: Promise<Client>): Promise<T> => {
       const client = await pending;
@@ -94,6 +94,7 @@ export class McpHub {
       if (error instanceof Error && /not permitted|not advertised|Unknown MCP server/.test(error.message)) throw error;
       await this.drop(name, first);
       signal?.throwIfAborted();
+      if (!retry) throw error;
       return invoke(this.open(name));
     }
   }
@@ -127,7 +128,7 @@ export class McpHub {
         signal.throwIfAborted();
         if (!tools.some((entry) => entry.name === tool)) throw new Error('MCP tool is not advertised');
         return client.callTool({ name: tool, arguments: args }, { timeout: 60_000, signal });
-      }, signal);
+      }, signal, false);
       signal.throwIfAborted();
       return this.policy ? redactResult(tool, result) : result;
     } finally {

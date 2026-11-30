@@ -1,10 +1,76 @@
 # NAS Agent Pro — current status
 
+## 2026-11-27 — approval window apart from the monitor, TIK/TIN sound, project/conversation context, activity log (Claude chat session)
+
+- Working tree, not committed; daemon and UI NOT restarted, so nothing here is live yet. Daemon: run/approval events carry project, conversation, work item, reasons; new `src/activity-log.ts` writes `logs\activity\` (`latest.md` is the file to hand to Claude or ChatGPT). UI: new approval window (`ui/electron/approval-window.ts`, `ui/src/approval/`), notification settings card, monitor shows a "waiting" banner and context chips.
+- PASS: root typecheck, lint, `activity-log` 7/7; UI typecheck, lint, 416/416, build. PARTIAL: root `npm test` 177/178 (`browser.test.js` failed once while the UI suite was starting; passes alone; file untouched).
+- NOT VERIFIED: pop-up on screen and remembered position, the sound heard, a live approval through the daemon, activity files from a live run.
+- Next: owner restarts the daemon and the UI, triggers one approval from ChatGPT (after refreshing the connector tools), checks position / sound / `logs\activity\latest.md`; then decide the `classifyScript` tuning (see the log entry for the proposals).
+
+## 2026-11-26 — process names with spaces; DeepSeek Harness at `interact` (Claude chat session)
+
+- Working tree, not committed. Name pattern accepts spaces in `config.ts`, `app-grants.ts`, `interactive.ts`; `orchestrator.ts` still has the old pattern (other session's file). Config: `deepseek harness.exe` permitted, `interact` for remote, launch path set. Daemon PID 29876.
+- PASS: typecheck, lint, build, 165/165, live `desktop_apps` (5 processes, tier `interact`). NOT VERIFIED: pictures and input inside its window (no visible window at the time), `desktop_request_app` from ChatGPT.
+
+## 2026-11-26 — `desktop_request_app`: applications requested from a conversation, approved on the PC (Claude chat session)
+
+- Working tree, not committed. `src/app-grants.ts`, tool in `src/interactive.ts`, instruction sentence in `src/mcp-server.ts`, `test/app-grants.test.ts`. Illustrator added by hand at `interact` for remote connections. Daemon PID 56724.
+- PASS: typecheck, lint, build, 165/165; `desktop_status` shows `illustrator.exe: interact`.
+- NOT VERIFIED: the new tool called from ChatGPT, its approval card in the monitor, the write to the real configuration file.
+- Next: owner asks ChatGPT for an application that is not permitted yet and approves it in the monitor.
+
+## 2026-11-26 — live monitor window, by Claude chat session
+
+- Working tree, not committed. New run and approval events (`src/events.ts`, forwarded on `/events`), and a third UI window (`ui/electron/monitor.ts`, `ui/src/monitor/`) that opens with the UI and whenever a run starts or a request waits.
+- PASS: root typecheck, lint, build, 163/163; UI typecheck, lint, 385/385, build; on-screen capture of a remote `ping` run while running and after it finished. Daemon PID 61168.
+- NOT VERIFIED: the waiting-request card with a real approval, tray entry, second display, light theme, `verify:app`.
+- Next: owner tries `shell_run` from ChatGPT with the monitor open (one ordinary script, one needing approval); then start-at-logon and remembered position if wanted; then the remote VS Code capability. The RC1 package in `release\` is a separate copy and has none of today's work.
+
+## 2026-11-26 — shell follow-up (standing approvals, client instructions, 15-minute limit), by Claude chat session
+
+- Working tree, not committed. `shell_grants` standing approvals for ordinary kinds of change (credentials, disks, accounts, elevation, network and hidden commands are still asked every time); `instructions` for relay clients; `desktop-grants` / `desktop-revoke-grants`; `shell.timeoutMs` 900000 in the private config; daemon PID 50412.
+- PASS: typecheck, lint, build, 163/163. From the owner's ChatGPT conversation: `shell_run` reachable, approval requested and accepted, run started; that run then timed out at the old 120 s limit.
+- NOT VERIFIED: standing approval from ChatGPT, effect of `instructions`, `shell` approvals in the UI, `verify-remote.mjs`.
+- Next (owner's request): live monitor window that opens with the agent — needs run and approval events in `src/events.ts` and a compact window in `ui/`. Then the remote VS Code capability. Commit is still to be decided with the Stage F edits.
+
+## 2026-11-26 — approval-gated PowerShell for sessions (`shell_run`), by Claude chat session
+
+- Implemented in the working tree, not committed: `src/shell.ts`, `test/shell.test.ts`, and edits to `config.ts`, `types.ts`, `desktop-guard.ts` (`takeApproval`), `sessions.ts`, `workbench.ts`, `mcp-workbench.ts`, `mcp-server.ts`, `terminal.ts`, `config.example.json`. Private config has `shell.enabled` and `remote.interactive.shell` on; daemon restarted (PID 30312).
+- PASS: typecheck, lint, build, `shell.test.js` 3/3, full suite 163/163 on the second run (first run 162/163: one `ECONNRESET` in the bridge WebChat test of `security-hardening`, 8/8 alone), live `get_capabilities` with `interactive.shell: true`.
+- NOT VERIFIED: `shell_run` from a real ChatGPT conversation through the relay, the approval of action `shell` in the UI, `verify-remote.mjs` (remote roots are now the drives).
+- Next: refresh the ChatGPT connector and run `shell_run` end to end (one ordinary script, one that needs approval); then decide who commits (the tree also holds the Stage F edits); then the remote VS Code capability.
+
+## 2026-11-26 — remote access widened to all drives (config only, by Claude chat session)
+
+- `data\config.json`: remote read/write roots are now C: to H: (same as local); 12 read-only Windows diagnostics and `npm` are session commands for remote connections. Backup: `data\config.pre-full-access-2026-11-26.json`. Daemon restarted (PID 34360). No source, test, relay or Git change.
+- PASS (live through the remote connector): config load, capabilities, read outside the old remote root, `whoami /groups` (Medium integrity), refusal of `.git/config`. NOT RUN: typecheck, lint, tests, `verify-remote.mjs` (re-check its remote-root expectations), remote write, real ChatGPT conversation.
+- Next: (1) remote VS Code capability (`remote.interactive.vscode`, hub is local-only today); (2) approval-gated shell for PowerShell/node with the owner's per-request approval. See the log entry of this date.
+
+## 2026-11-26 — MCP and editor connection follow-up
+
+- Branch `integrate/stage-d-fixes` at `54c5749`, with the five pre-existing uncommitted Stage F edits preserved. The new change in `src/mcp-hub.ts` prevents replay of a tool call after its downstream MCP session terminates; the failed connection is dropped and a later call can reconnect. `test/mcp-relay-lifecycle.test.ts` verifies one invocation for a terminated call.
+- PASS: root typecheck, lint, build and 160/160 tests; relay typecheck; live ChatGPT relay readiness 35/35; remote policy and workflow 26/26; integration registry and configured local hub health 11/11. The NAS Agent Pro MCP connector answered `get_capabilities` from this ChatGPT conversation.
+- VS Code: the installed extension's authenticated local SSE endpoint started when VS Code opened the project; a direct authenticated MCP connection listed 27 tools and returned the correct workspace. The separate `NAS VSCode MCP` ChatGPT connector still returned `McpServerError: Session terminated` both before and after local VS Code startup. Its remote connector path is outside this repository; no fix or live reconnect for that connector is verified.
+- PowerShell/terminal: existing named-command execution, captured output and cancellation remain verified by the 160-test suite. No unrestricted PowerShell command was enabled. Adobe/browser detection: installed apps and configured Playwright hub were detected in the live registry check; this does not verify actions in every app.
+- No private configuration, remote scope, OAuth rules or deployment was changed. No commit or push was made. Next: diagnose the separate VS Code connector service/session, then validate editor actions and the named PowerShell workflow end to end under the owner's configured permissions.
+
 Updated: 2026-11-25 (Asia/Baghdad)
 Canonical path: `G:\PROJECTS\NAS Agent Pro` (the earlier `nas-agent`, `nas-agent-lab` and `nas-agent-remote` folders were merged into it: the repository at its root, experiments in `lab\`, remote clients' workspace in `remote\`; the last two are ignored by Git)
-Branch: `integrate/stage-d-fixes` (at `2ddd1d0`, staging branch off `feature/universal-desktop-control` with all 5 Stage C hardening/UI workstreams and Stage E Red Team remediation merged; `develop` remains untouched at `a1b1629`). Rollback checkpoint tags: `rollback/pre-oauth-do-store` (`1488b71`), `rollback/pre-desktop-control` (`a1b1629`).
+Branch: `integrate/stage-d-fixes` (Stage F operational acceptance complete; `develop` remains untouched at `a1b1629`). Rollback checkpoint tags: `rollback/pre-oauth-do-store` (`1488b71`), `rollback/pre-desktop-control` (`a1b1629`).
 Remote: no Git remote configured; nothing pushed.
 Live relay: `https://nas-agent-relay.sufianaser.workers.dev`, Worker version **`7e1697f5-0403-4157-b4d4-ceb4e275cd25`** (OAuth Durable Object storage + authorization-page `form-action` CSP fix, deployed 2026-11-24 on the owner's instruction; `relay/src/index.ts` changes on `integrate/stage-d-fixes` are **not deployed**). Earlier rollback targets: `448f39d3-e233-4df3-9e7e-5fcef7adb568`, `c8a167a6-6edf-4bcc-965a-0831ee7240e3`.
+
+## Stage F: Final Operational Acceptance (2026-11-25, branch `integrate/stage-d-fixes`)
+
+- **Closed gaps from Stage E:**
+  - **Unified Emergency Stop:** Both `ledger.halted()` (`halt`) and `desktop-stop.json` (`desktop-stop` / `desktop_stop`) block all mutating interactive tools and active observation tools across `local` and `remote` origins and cancel active `run_command`, `TaskOrchestrator`, and `DesktopHost` execution, while preserving safe read-only inspection, cancel/close/stop recovery, and `submit_*` queue semantics (`test/emergency-stop.test.ts`).
+  - **`fs_search` ReDoS guard:** Enforced `assertSafeRegex`, 4,000-char line cap, 5,000 ms deadline, and single-pass `globToRegex` (`<= 6` wildcards, `<= 3` `**`), keeping strict `tokens/`, `secrets/`, `.env` filtering intact (`test/fs-search-redos.test.ts`).
+  - **Live Windows Desktop (`scripts/desktop-host.ps1` + `notepad.exe`):** **PASS** (unauthorized/denied app refusal, launch, `IsWindowVisible`, `restore`, live `Assert-NotStopped` on `window`/`launch`/`close_app`, clean `closeApp`).
+  - **Live Electron UI in isolated RC1 env (port 4405 + `NAS_AGENT_UI_USER_DATA`):** **PASS (13/13)** (connected to RC1 daemon, live CLI `halt` verified over HTTP MCP, preload/IPC/senderOf/RTL/10 routes/navigation guard/zero errors; port 4395 untouched).
+  - **Red Team review (Stage F):** **`APPROVE WITH MINOR NOTES`** (0 P0, 0 P1; non-blocking P2/P3 polish applied and verified).
+- **Verification evidence:** typecheck **PASS**, lint **PASS** (0/0), build **PASS**, `npm test` **153/153 PASS**, relay typecheck **PASS**, relay E2E **16/16 PASS**, `ui run verify` **379/379 PASS**, `verify-remote` **26/26 PASS**, `verify-chatgpt-readiness` **35/35 PASS**.
+- **NOT VERIFIED:** Production Cloudflare Worker `wrangler deploy`, live ChatGPT write/interactive/image calls from chatgpt.com against this build, live `figma.exe`/`photoshop.exe` desktop actions.
+- **Next actionable steps (owner):** (1) authorize `wrangler deploy` in `relay/`, (2) authorize merging `integrate/stage-d-fixes` into `develop` (and pushing if remote configured) and restarting daemon on port 4395.
 
 ## Stage C/D/E integration & Red Team audit (2026-11-25, branch `integrate/stage-d-fixes` @ `2ddd1d0`)
 
@@ -227,3 +293,14 @@ Owner, in this order: (1) try a real task from ChatGPT with "NAS Agent Pro MCP" 
 - Verified in earlier steps: 94 tools on the RC1 endpoint, desktop status answers, emergency stop and resume through the CLI, playwright hub server with 10 permitted tools.
 - Not verified: rendering of each screen after the final changes; the relay (ChatGPT) path is intentionally not configured for RC1.
 - No further changes or tests. Nothing pushed.
+
+- 2026-11-26: Tasks screen now opens on an execution log of every connection's runs and file changes (local-only tools `activity_*`), with waiting approvals and open sessions. Tests 168/168 and UI 392/392. Visual check of the screen pending; not committed.
+
+
+## 2026-11-26 (night) — approvals and continuity
+
+- Done: an approval no longer ends a conversation: held `shell_run`, `approval_wait`, continuity rule in the relay-client instructions (169/169, live held approval PASS).
+- Remaining: refresh the ChatGPT connector tools and confirm the behaviour there; the same hold for the desktop tools; signed-in Chrome for external links, Opera for news and search, yt-dlp downloads (owner request, design decision open).
+
+- Done (2026-11-26 night): `media_fetch` tool (pictures, media files, videos through yt-dlp, ffprobe, sha256, manifest; 171/171; live direct and YouTube PASS).
+- Remaining: confirm `media_fetch` from ChatGPT after a tools refresh; sign-in sources (Vimeo) wait for the browser profile decision.

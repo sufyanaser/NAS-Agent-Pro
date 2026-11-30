@@ -1,5 +1,8 @@
 import { bridgeAr } from './bridge.ar';
 import { computerAr } from './computer.ar';
+import { monitorAr } from './monitor.ar';
+import { notifyAr } from './notify.ar';
+import { execlogAr } from './execlog.ar';
 import { skillsAr } from './skills.ar';
 import type { MessageKey } from './en';
 import { wizardAr } from './wizard.ar';
@@ -291,5 +294,5 @@ export const ar: Record<MessageKey, string> = {
   'cmd.cancelAsk': 'إلغاء {kind} {id}؟ اكتب /cancel {prefix} yes لتنفيذ ذلك.',
   'cmd.haltAsk': 'هذا يمنع بدء مهام جديدة. اكتب /halt yes لتنفيذ ذلك.',
   'cmd.resumeAsk': 'هذا يسمح ببدء المهام من جديد. اكتب /resume yes لتنفيذ ذلك.',
-  ...computerAr, ...bridgeAr, ...wizardAr, ...workspaceAr, ...skillsAr,
+  ...computerAr, ...bridgeAr, ...wizardAr, ...workspaceAr, ...skillsAr, ...monitorAr, ...notifyAr, ...execlogAr,
 };

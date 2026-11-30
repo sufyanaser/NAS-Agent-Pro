@@ -73,7 +73,7 @@ export function Overview(): ReactNode {
       <section className="card" aria-labelledby="card-tasks">
         <div className="detail-head">
           <h2 id="card-tasks" className="grow">{t('overview.tasks')}</h2>
-          <a className="btn btn-ghost" href="#/tasks">{t('overview.allTasks')}</a>
+          <a className="btn btn-ghost" href="#/tasks?view=queue">{t('overview.allTasks')}</a>
         </div>
         <div className="stat-row">
           {STATUSES.map((status) => (

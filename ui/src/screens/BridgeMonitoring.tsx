@@ -189,7 +189,7 @@ function Handoffs({ handoffs, loaded, loading, titles }: { handoffs: Handoff[]; 
   const { t } = useApp();
   return (
     <section className="card" aria-labelledby="handoffs-title">
-      <div className="detail-head"><h2 id="handoffs-title" className="grow">{t('bridge.handoffs')}</h2><a className="btn" href="#/tasks">{t('bridge.openTasks')}</a></div>
+      <div className="detail-head"><h2 id="handoffs-title" className="grow">{t('bridge.handoffs')}</h2><a className="btn" href="#/tasks?view=queue">{t('bridge.openTasks')}</a></div>
       <p className="muted">{t('bridge.handoffsText')}</p>
       {loading ? <p className="page-intro" role="status">{t('common.loading')}</p> : null}
       {loaded && handoffs.length === 0 ? <Empty compact title={t('bridge.handoffsEmpty')} /> : null}

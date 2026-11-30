@@ -9,12 +9,13 @@
   "mcpServers": [],
   "protectedPaths": [],
   "gitExecutable": "C:\\Program Files\\Git\\cmd\\git.exe",
+  "shell": { "enabled": false, "timeoutMs": 120000 },
   "remote": {
     "relayUrl": "https://your-relay.example.workers.dev",
     "readRoots": ["C:\\NAS-Agent-Remote"],
     "writeRoots": ["C:\\NAS-Agent-Remote"],
     "allowedKinds": ["verify_file", "copy_file", "browser_task", "agent_task", "git_task"],
-    "interactive": { "sessions": false, "commands": [], "git": false, "memory": false, "browser": false, "computer": false, "bridge": false }
+    "interactive": { "sessions": false, "shell": false, "commands": [], "git": false, "memory": false, "browser": false, "computer": false, "bridge": false }
   },
   "bridge": {
     "enabled": false,

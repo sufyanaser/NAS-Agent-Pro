@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { activityLogDir } from './activity-log.js';
 import { loadConfig } from './config.js';
 import { Daemon } from './daemon.js';
 import { Ledger } from './ledger.js';
@@ -13,6 +14,7 @@ import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-cl
 import type { Config } from './types.js';
 import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
 import { openStore } from './store.js';
+import { listGrants, revokeGrants } from './shell.js';
 
 /** The owner's desktop controls, on the PC only: the emergency stop and approvals. No connection can resume or approve. */
 function desktopCommand(command: string, rest: string[], config: Config): void {
@@ -27,7 +29,9 @@ function desktopCommand(command: string, rest: string[], config: Config): void {
         if (!rest[0]) throw new Error(`${command} needs the approval id`);
         console.log(JSON.stringify(decideApproval(db, rest[0], command === 'desktop-approve')));
         break;
-      default: throw new Error('Desktop commands: desktop-stop [reason], desktop-resume, desktop-status, desktop-approvals, desktop-approve <id>, desktop-deny <id>');
+      case 'desktop-grants': console.log(JSON.stringify(listGrants(db))); break;
+      case 'desktop-revoke-grants': console.log(JSON.stringify({ revoked: revokeGrants(db) })); break;
+      default: throw new Error('Desktop commands: desktop-stop [reason], desktop-resume, desktop-status, desktop-approvals, desktop-approve <id>, desktop-deny <id>, desktop-grants, desktop-revoke-grants');
     }
   } finally { db.close(); }
 }
@@ -71,7 +75,7 @@ async function main(): Promise<void> {
   const config = loadConfig(resolve(configPath));
   args.splice(configIndex, 2);
   const [command, ...rest] = args;
-  if (command === 'daemon') { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`) }).run(); return; }
+  if (command === 'daemon') { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`), activityLogDir: activityLogDir(config) }).run(); return; }
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }

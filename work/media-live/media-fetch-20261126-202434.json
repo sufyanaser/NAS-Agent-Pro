@@ -1,0 +1,60 @@
+{
+  "at": "2026-11-26T20:24:34.417Z",
+  "state": "PARTIAL",
+  "completed": 2,
+  "failed": 2,
+  "folder": "G:\\PROJECTS\\NAS Agent Pro\\work\\media-live",
+  "manifest": "media-fetch-20261126-202434.json",
+  "tools": {
+    "ytDlp": true,
+    "ffprobe": true
+  },
+  "items": [
+    {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png",
+      "status": "COMPLETED",
+      "kind": "image",
+      "via": "direct",
+      "file": "PNG_transparency_demonstration_1.png",
+      "bytes": 224566,
+      "sha256": "c4e870d358d64ce677e958c156d0e3fba466993d8e915fc81c5dc64937a9b696",
+      "contentType": "image/png",
+      "probe": {
+        "width": 800,
+        "height": 600,
+        "videoCodec": "png",
+        "format": "png_pipe"
+      }
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=BaW_jenozKc",
+      "status": "FAILED",
+      "contentType": "text/html",
+      "error": "yt-dlp exit 1: ERROR: [youtube] BaW_jenozKc: This video is unavailable"
+    },
+    {
+      "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      "status": "COMPLETED",
+      "kind": "video",
+      "via": "yt-dlp",
+      "file": "Me at the zoo [jNQXAC9IVRw].mp4",
+      "bytes": 744413,
+      "sha256": "64603bd1ddb277f89faced786b12ac6e5ea8e01c4e0b9dad0526232be2527f4f",
+      "contentType": "text/html",
+      "probe": {
+        "durationSeconds": 19.06,
+        "width": 320,
+        "height": 240,
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "format": "mov,mp4,m4a,3gp,3g2,mj2"
+      }
+    },
+    {
+      "url": "https://vimeo.com/76979871",
+      "status": "FAILED",
+      "contentType": "text/html",
+      "error": "yt-dlp exit 1: ERROR: [vimeo] 76979871: The web client only works when logged-in. Use --cookies, --cookies-from-browser, --username and --password, --netrc-cmd, or --netrc (vimeo) to provide account credentials. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies"
+    }
+  ]
+}

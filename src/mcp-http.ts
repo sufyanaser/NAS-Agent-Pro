@@ -10,7 +10,7 @@ import { ExecutionPolicy } from './policy.js';
 import type { Config } from './types.js';
 import { createNasMcpServer } from './mcp-server.js';
 import type { McpHub } from './mcp-hub.js';
-import { AGENT_EVENT_VERSION, type AgentEvents } from './events.js';
+import { AGENT_EVENT_VERSION, sessionFeed, type AgentEvents } from './events.js';
 import type { Workbench } from './workbench.js';
 
 function localToken(stateDir: string, file = 'mcp-local.token'): string {
@@ -69,12 +69,14 @@ export async function startLocalMcpHttp(
       const send = (name: string, data: unknown): void => { reply.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`); };
       send('hello', { version: AGENT_EVENT_VERSION, at: new Date().toISOString(), halted: ledger.halted(), tasks: ledger.counts() });
       const unsubscribe = events.subscribe((event) => send('agent', event));
+      const unsubscribeRuns = sessionFeed.subscribe((event) => send('agent', event));
       const beat = setInterval(() => reply.write(': keep-alive\n\n'), 20_000);
       beat.unref();
       const closeStream = (): void => {
         if (!sseStreams.delete(closeStream)) return;
         clearInterval(beat);
         unsubscribe();
+        unsubscribeRuns();
         try { if (!reply.writableEnded) reply.end(); } catch { /* ignore */ }
       };
       sseStreams.add(closeStream);

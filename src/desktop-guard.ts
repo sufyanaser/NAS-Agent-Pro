@@ -132,6 +132,32 @@ export function decideApproval(db: DatabaseSync, id: string, approve: boolean): 
   return toApproval(db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(id) as Record<string, unknown>);
 }
 
+/**
+ * The owner's approval for one exact operation. Without an id it records a pending request and throws ApprovalRequired; with the id of a
+ * request the owner approved for the same origin, action and arguments it uses that approval once and returns its id.
+ */
+export function takeApproval(db: DatabaseSync, origin: string, action: string, detail: string, args: unknown, approvalId?: string, detailChars = 200): string {
+  ensureApprovalTable(db);
+  const argsSha = hash({ action, args });
+  if (approvalId) {
+    const row = db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(approvalId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error('No such approval request');
+    const approval = toApproval(row);
+    if (row.origin !== origin || row.action !== action || row.args_sha !== argsSha) throw new Error('The approval was given for a different operation; ask again');
+    if (approval.status === 'pending') throw new ApprovalRequired(approval);
+    if (approval.status === 'used') throw new Error('The approval was already used; ask again');
+    if (approval.status !== 'approved') throw new Error(`The approval request is ${approval.status}`);
+    // Single use: the row moves to used inside the same statement that checks it is still approved.
+    const taken = db.prepare("UPDATE desktop_approvals SET status = 'used' WHERE id = ? AND status = 'approved'").run(approvalId);
+    if (Number(taken.changes) !== 1) throw new Error('The approval was already used');
+    return approvalId;
+  }
+  const approval: Approval = { id: randomUUID(), origin, action, detail: detail.slice(0, detailChars), status: 'pending', createdAt: new Date().toISOString() };
+  db.prepare('INSERT INTO desktop_approvals (id, origin, action, detail, args_sha, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(approval.id, origin, action, approval.detail, argsSha, 'pending', approval.createdAt);
+  throw new ApprovalRequired(approval);
+}
+
 /** The tier an origin has on an application; undefined means not at all. */
 export function tierFor(config: Config, origin: JobOrigin, app: string): DesktopTier | undefined {
   const settings = config.computerUse;
@@ -186,25 +212,49 @@ export class DesktopGuard {
     if (origin === 'local') return undefined;
     const needed = this.config.computerUse?.approve ?? DEFAULT_APPROVE;
     if (!needed.includes(action)) return undefined;
-    const argsSha = hash({ action, args });
-    if (approvalId) {
-      const row = this.db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(approvalId) as Record<string, unknown> | undefined;
-      if (!row) throw new Error('No such approval request');
-      const approval = toApproval(row);
-      if (row.origin !== origin || row.action !== action || row.args_sha !== argsSha) throw new Error('The approval was given for a different operation; ask again');
-      if (approval.status === 'pending') throw new ApprovalRequired(approval);
-      if (approval.status === 'used') throw new Error('The approval was already used; ask again');
-      if (approval.status !== 'approved') throw new Error(`The approval request is ${approval.status}`);
-      // Single use: the row moves to used inside the same statement that checks it is still approved.
-      const taken = this.db.prepare("UPDATE desktop_approvals SET status = 'used' WHERE id = ? AND status = 'approved'").run(approvalId);
-      if (Number(taken.changes) !== 1) throw new Error('The approval was already used');
-      return approvalId;
-    }
-    const approval: Approval = { id: randomUUID(), origin, action, detail: detail.slice(0, 200), status: 'pending', createdAt: new Date().toISOString() };
-    this.db.prepare('INSERT INTO desktop_approvals (id, origin, action, detail, args_sha, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(approval.id, origin, action, approval.detail, argsSha, 'pending', approval.createdAt);
-    throw new ApprovalRequired(approval);
+    return takeApproval(this.db, origin, action, detail, args, approvalId);
   }
+}
+
+/** One request as its own connection may see it; undefined when it does not exist or belongs to another origin. */
+export function approvalFor(db: DatabaseSync, origin: string, id: string): Approval | undefined {
+  ensureApprovalTable(db);
+  const row = db.prepare('SELECT * FROM desktop_approvals WHERE id = ? AND origin = ?').get(id, origin) as Record<string, unknown> | undefined;
+  return row ? toApproval(row) : undefined;
+}
+
+/**
+ * Waits for the owner to decide a pending request, at most waitSeconds (never more than 18: the relay gives a call 25 seconds), and
+ * returns the request as it stands then. The decision is written by another process (the CLI behind the monitor), so the table is polled.
+ */
+export async function awaitDecision(db: DatabaseSync, origin: string, id: string, waitSeconds: number): Promise<Approval | undefined> {
+  const until = Date.now() + Math.min(Math.max(waitSeconds, 0), 18) * 1_000;
+  for (;;) {
+    const approval = approvalFor(db, origin, id);
+    if (!approval || approval.status !== 'pending' || Date.now() >= until) return approval;
+    await new Promise((done) => setTimeout(done, Math.min(400, Math.max(until - Date.now(), 1))));
+  }
+}
+
+/** What a client does next with a request in each state. The owner's continuity rule: an approval never ends the task. */
+const APPROVAL_NEXT: Record<Approval['status'], string> = {
+  pending: 'Not a failure and not the end of the task. Record this step as PENDING_APPROVAL and go on now with every part of the request that does not depend on it. '
+    + 'Then call approval_wait with this approvalId (it waits up to 18 seconds; repeat it up to 6 times). When it answers approved, call the same tool again with exactly the same arguments and this approvalId. '
+    + 'If it is still pending after that, finish with a report that lists this step as PENDING_APPROVAL with what it does and this approvalId. Never end your answer only because an approval is waiting.',
+  approved: 'Approved by the owner. Call the same tool again now with exactly the same arguments and this approvalId; it runs once.',
+  denied: 'The owner denied it. Record this step as BLOCKED (denied by the owner), do not ask for it again, and continue with the rest of the task.',
+  used: 'This approval was already used. If the step still has to run, call the tool again without an approvalId to ask anew.',
+  expired: 'The request expired before the owner decided. If the step is still needed, call the tool again without an approvalId to ask anew; otherwise record it as PENDING_APPROVAL (expired) and continue.',
+};
+
+/** A waiting or decided request as a tool result that is not an error: the state, and what the client does next. */
+export function pendingApproval(approval: Approval): Record<string, unknown> {
+  const minutesLeft = Math.max(0, Math.round((Date.parse(approval.createdAt) + APPROVAL_TTL_MS - Date.now()) / 60_000));
+  return {
+    status: approval.status === 'pending' ? 'pending_approval' : `approval_${approval.status}`, approvalId: approval.id, approvalStatus: approval.status,
+    action: approval.action, detail: approval.detail.slice(0, 300), ...(approval.status === 'pending' ? { expiresInMinutes: minutesLeft } : {}),
+    next: APPROVAL_NEXT[approval.status],
+  };
 }
 
 /** The answer a tool gives for an operation that is waiting for the owner. */
@@ -212,6 +262,8 @@ export function approvalAnswer(approval: Approval): { content: { type: 'text'; t
   return { isError: true, content: [{ type: 'text', text: JSON.stringify({
     error: 'approval_required', approvalId: approval.id, action: approval.action, detail: approval.detail, status: approval.status,
     expiresInMinutes: Math.round(APPROVAL_TTL_MS / 60_000),
-    howTo: 'Tell the owner. They approve it on the PC (nas-agent desktop-approve <approvalId>). Then call the same tool again with the same arguments and this approvalId; it runs once.',
+    howTo: 'Not the end of the task: the owner approves it on the PC (the live monitor shows it). Record this step as PENDING_APPROVAL and continue with every part that does not depend on it. '
+      + 'Then call approval_wait with this approvalId (up to 6 times); when it answers approved, call the same tool again with the same arguments and this approvalId; it runs once. '
+      + 'If it is still pending at the end, list it as PENDING_APPROVAL with this approvalId in your report.',
   }) }] };
 }
