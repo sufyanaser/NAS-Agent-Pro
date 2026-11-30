@@ -66,7 +66,7 @@ export class RoutedDesktopHost implements HostLike {
     const verdict = this.breakers.check(key);
     if (!verdict.allowed) {
       throw new Failure('target_unresponsive', `The application did not answer ${lane === 'uia' ? 'UI Automation' : 'desktop'} calls and is paused for ${Math.ceil(verdict.retryAfterMs / 1_000)} s`,
-        { retryAfterMs: verdict.retryAfterMs, fallback: FALLBACK });
+        { retryAfterMs: verdict.retryAfterMs, fallback: FALLBACK, dispatched: false });
     }
     try {
       const value = await this.lanes[lane].request<T>(action, args, timeoutMs);
@@ -76,7 +76,8 @@ export class RoutedDesktopHost implements HostLike {
     } catch (error) {
       if (error instanceof Failure && error.code === 'target_unresponsive') {
         this.breakers.failure(key);
-        throw new Failure('target_unresponsive', error.message, { retryAfterMs: 10_000, fallback: FALLBACK, cause: error });
+        throw new Failure('target_unresponsive', error.message, { retryAfterMs: this.breakers.snapshot()[key]?.retryAfterMs ?? 10_000, fallback: FALLBACK, cause: error,
+          ...(error.dispatched !== undefined ? { dispatched: error.dispatched } : {}) });
       }
       if (error instanceof Failure) this.breakers.release(key); // no evidence about the target: a stop, a budget, a worker that is restarting
       else this.breakers.success(key); // the worker answered with an error of its own

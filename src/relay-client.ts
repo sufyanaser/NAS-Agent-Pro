@@ -131,11 +131,16 @@ export function describeRpc(body: string): { id: string | number | null; method?
  * An empty 499 is all the connector used to get, and it ended the whole conversation's work; this one names the cause, says the call may still have
  * taken effect, and says what to do. The shape follows the SDK's own tool results for the protocol revision the client speaks.
  */
-export function timeoutReply(id: string | number | null, modern: boolean, elapsedMs: number): { status: number; contentType: string; body: string } {
+export function timeoutReply(id: string | number | null, modern: boolean, elapsedMs: number, detail: { operationId?: string; tool?: string } = {}): { status: number; contentType: string; body: string } {
   const payload = {
     error: `The call did not finish within ${Math.round(elapsedMs / 1_000)} s, the time the relay allows for one request. Whatever it started may still be running or may have completed.`,
     code: 'transport_timeout', recoverable: true, retryAfterMs: 2_000,
-    next: 'Do not repeat a state-changing call blindly: read the state first. Start long work as a task (desktop_task_start, a session run) and follow it with its status tool.',
+    ...(detail.operationId ? { operationId: detail.operationId } : {}), ...(detail.tool ? { tool: detail.tool } : {}),
+    next: 'Do not repeat a state-changing call blindly: read the state first. Start long work as a task (desktop_task_start, a session run) and follow it with its status tool.'
+      + (detail.tool?.startsWith('desktop_task_')
+        ? ' The task itself keeps running without this request: list your recent tasks with desktop_task_status (no taskId), read the one you meant and continue it with desktop_task_continue. '
+          + 'Repeating desktop_task_start with the same idempotencyKey returns that task instead of starting a second one.'
+        : ''),
   };
   const result = { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: true, ...(modern ? { resultType: 'complete' } : {}) };
   return { status: 200, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id, result }) };
@@ -206,7 +211,7 @@ export async function answerRelayRpc(
     }
     if (answered.reply.status === 499 && timedOut && what.method === 'tools/call') {
       note('timeout_structured', 499);
-      return timeoutReply(what.id, /^2026-/.test(message.protocolVersion ?? ''), Date.now() - started);
+      return timeoutReply(what.id, /^2026-/.test(message.protocolVersion ?? ''), Date.now() - started, { operationId: message.id, ...(what.tool ? { tool: what.tool } : {}) });
     }
     note(answered.reply.status >= 400 ? 'refused' : 'ok', answered.reply.status);
     return { status: answered.reply.status, contentType: answered.reply.headers.get('content-type') ?? 'application/json', body };
@@ -214,7 +219,7 @@ export async function answerRelayRpc(
     void (reply as Response | undefined)?.body?.cancel().catch(() => undefined);
     if (timedOut && what.method === 'tools/call') {
       note('timeout_structured');
-      return timeoutReply(what.id, /^2026-/.test(message.protocolVersion ?? ''), Date.now() - started);
+      return timeoutReply(what.id, /^2026-/.test(message.protocolVersion ?? ''), Date.now() - started, { operationId: message.id, ...(what.tool ? { tool: what.tool } : {}) });
     }
     note(options.signal?.aborted ? 'relay_closed' : timedOut ? 'timeout' : 'error');
     throw error;
