@@ -71,7 +71,7 @@ export class DesktopHost implements HostLike {
   request<T = Record<string, unknown>>(action: string, args: Record<string, unknown> = {}, timeoutMs = this.options.defaultTimeoutMs ?? 30_000): Promise<T> {
     const deadline = budgetDeadline();
     if (deadline !== undefined && deadline - Date.now() < MIN_BUDGET_MS) {
-      return Promise.reject(new Failure('budget_exhausted', `No time is left in this request for ${action}; nothing was sent to the desktop host`, { retryAfterMs: 0 }));
+      return Promise.reject(new Failure('budget_exhausted', `No time is left in this request for ${action}; nothing was sent to the desktop host`, { retryAfterMs: 0, dispatched: false }));
     }
     const run = this.queue.then(() => this.send<T>(action, args, timeoutMs));
     // The next request waits for what the host is really doing, not for what the caller still waits for.
@@ -109,14 +109,14 @@ export class DesktopHost implements HostLike {
 
   private exchange<T>(action: string, args: Record<string, unknown>, timeoutMs: number): Promise<T> {
     const child = this.child;
-    if (!child || child.killed || child.exitCode !== null || child.stdin.destroyed) return Promise.reject(new Failure('host_unavailable', 'The desktop host is not running', { retryAfterMs: 0 }));
+    if (!child || child.killed || child.exitCode !== null || child.stdin.destroyed) return Promise.reject(new Failure('host_unavailable', 'The desktop host is not running', { retryAfterMs: 0, dispatched: false }));
     const rid = this.nextRid++;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(rid);
         // A host that does not answer in time is replaced: whatever it was doing cannot be trusted to finish cleanly.
         this.kill(`The desktop host did not answer ${action} within ${timeoutMs} ms`);
-        reject(new Failure('target_unresponsive', `The desktop host did not answer ${action} within ${timeoutMs} ms`));
+        reject(new Failure('target_unresponsive', `The desktop host did not answer ${action} within ${timeoutMs} ms`, { dispatched: true }));
       }, timeoutMs);
       this.pending.set(rid, { resolve: resolve as (value: unknown) => void, reject, timer });
       try {
@@ -132,7 +132,7 @@ export class DesktopHost implements HostLike {
   private ensureStarted(): Promise<void> {
     if (this.child && this.child.exitCode === null && !this.child.killed) return Promise.resolve();
     const wait = this.notBefore - Date.now();
-    if (wait > 0) return Promise.reject(new Failure('host_unavailable', `The desktop host failed ${this.failureStreak} times in a row; it is not restarted for another ${Math.ceil(wait / 1_000)} s`, { retryAfterMs: wait }));
+    if (wait > 0) return Promise.reject(new Failure('host_unavailable', `The desktop host failed ${this.failureStreak} times in a row; it is not restarted for another ${Math.ceil(wait / 1_000)} s`, { retryAfterMs: wait, dispatched: false }));
     this.starting ??= this.start().finally(() => { this.starting = undefined; });
     return this.starting;
   }
@@ -174,7 +174,7 @@ export class DesktopHost implements HostLike {
       }
     } catch (error) {
       this.lastError = error instanceof Error ? error.message : String(error);
-      throw new Failure('host_unavailable', `The desktop host could not start: ${this.lastError}`, { retryAfterMs: 1_000 });
+      throw new Failure('host_unavailable', `The desktop host could not start: ${this.lastError}`, { retryAfterMs: 1_000, dispatched: false });
     }
   }
 
@@ -197,7 +197,7 @@ export class DesktopHost implements HostLike {
   }
 
   private failAll(reason: string): void {
-    for (const [rid, waiting] of this.pending) { clearTimeout(waiting.timer); waiting.reject(new Failure('host_unavailable', reason, { retryAfterMs: 0 })); this.pending.delete(rid); }
+    for (const [rid, waiting] of this.pending) { clearTimeout(waiting.timer); waiting.reject(new Failure('host_unavailable', reason, { retryAfterMs: 0, dispatched: true })); this.pending.delete(rid); }
   }
 
   /** A crash or a hang counts towards the restart backoff; an owner's stop does not. */

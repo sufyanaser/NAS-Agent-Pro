@@ -77,6 +77,11 @@ export const StepSchema = z.object({
   expect: z.array(ExpectationSchema).max(8).optional(),
   evidence: EvidenceSchema.optional(),
   optional: z.boolean().optional().describe('A failure of this step is recorded and the plan goes on'),
+  replayIfAbsent: z.boolean().optional().describe('If this step fails ambiguously (it may or may not have taken effect), look at the application with this step\'s window/text expectations; when the expected state is absent, run the step again once by itself. Needs window or text expectations and none on the result'),
+  fallback: z.object({
+    tool: z.string().regex(/^[a-z][a-z0-9_]{1,60}$/),
+    args: z.record(z.string(), z.unknown()).optional(),
+  }).optional().describe('Another desktop tool of this connection that does the same job. It is used only if this step failed in a recoverable way and repeating it did not help; it is subject to the same tiers and approvals, and the step\'s expectations apply to it'),
   note: z.string().max(300).optional(),
 });
 
@@ -94,6 +99,7 @@ export type Plan = z.infer<typeof PlanSchema>;
 export type TaskStatus = 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled' | 'stopped' | 'interrupted';
 export type StepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'waiting_approval' | 'interrupted' | 'skipped';
 const TERMINAL: TaskStatus[] = ['succeeded', 'failed', 'cancelled', 'stopped'];
+type Verdict = 'met' | 'not_met' | 'unknown';
 
 export interface ExpectationOutcome { index: number; type: string; passed: boolean; detail: string; observed?: unknown; checks: number }
 export interface EvidenceItem { kind: 'capture'; tool?: string; window?: number; captureId?: string; picture?: unknown; shown?: boolean; error?: string; reason: 'requested' | 'failure' | 'step'; at: string }
@@ -240,6 +246,20 @@ export function validatePlan(plan: Plan, allowed: string[]): void {
       const target = ref.split('.')[0]!;
       if (!seen.has(target)) throw new Error(`${where}: "${ref}" refers to "${target}", which is not an earlier step`);
     }
+    if (step.replayIfAbsent && ((step.expect ?? []).length === 0 || (step.expect ?? []).some((expectation) => expectation.type === 'result'))) {
+      throw new Error(`${where}: replayIfAbsent needs window or text expectations (and none on the result), because it replays only after looking at the application again`);
+    }
+    if (step.fallback) {
+      const fb = step.fallback; const fwhere = `${where}: fallback ${fb.tool}`;
+      if (NEVER_IN_PLAN.has(fb.tool) || fb.tool.startsWith('desktop_task_')) throw new Error(`${fwhere} cannot be a plan step`);
+      if (!allowed.includes(fb.tool)) throw new Error(`${fwhere} is not a desktop tool of this connection. Plans may use: ${allowed.join(', ') || 'none'}`);
+      if (JSON.stringify(fb.args ?? {}).length > 30_000) throw new Error(`${fwhere}: the arguments are too large`);
+      if ('approvalId' in (fb.args ?? {})) throw new Error(`${fwhere}: approvalId is not part of a plan; the fallback needs approval like any step, so continue the task with it`);
+      for (const ref of refsIn(fb.args)) {
+        const target = ref.split('.')[0]!;
+        if (!seen.has(target)) throw new Error(`${fwhere}: "${ref}" refers to "${target}", which is not an earlier step`);
+      }
+    }
     const own = (ref: string) => { const target = ref.split('.')[0]!; if (!seen.has(target) && target !== step.id) throw new Error(`${where}: "${ref}" refers to "${target}", which is not this or an earlier step`); };
     for (const ref of [...refsIn(step.expect), ...refsIn(step.evidence)]) own(ref);
     for (const expectation of step.expect ?? []) {
@@ -323,7 +343,7 @@ export function ensureTaskTables(db: DatabaseSync): void {
   `);
   // Additive migrations: databases written by earlier versions keep working, and their rows read as "effect unknown" (treated as state-changing).
   addColumn(db, 'desktop_tasks', 'idempotency_key', 'TEXT');
-  for (const [column, ddl] of [['effect', 'TEXT'], ['operation_id', 'TEXT'], ['error_code', 'TEXT'], ['recoverable', 'INTEGER'], ['retry_after_ms', 'INTEGER'], ['fallback', 'TEXT']] as const) {
+  for (const [column, ddl] of [['effect', 'TEXT'], ['operation_id', 'TEXT'], ['error_code', 'TEXT'], ['recoverable', 'INTEGER'], ['retry_after_ms', 'INTEGER'], ['fallback', 'TEXT'], ['via', 'TEXT'], ['dispatched', 'INTEGER']] as const) {
     addColumn(db, 'desktop_task_steps', column, ddl);
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS desktop_tasks_idempotency ON desktop_tasks (origin, idempotency_key) WHERE idempotency_key IS NOT NULL');
@@ -370,14 +390,14 @@ export class TaskOrchestrator {
     this.db = options.db; this.origin = options.origin; this.pollMs = options.pollMs ?? 500; this.retryBaseMs = options.retryBaseMs ?? 1_000;
     ensureTaskTables(this.db);
     ensureApprovalTable(this.db);
-    this.recover();
+    this.recover(undefined, true);
   }
 
   /**
    * A task that was running when its process stopped is interrupted: its step in progress may or may not have taken effect. A task run
    * by another process that is still alive is left alone.
    */
-  private recover(ids?: string[]): void {
+  private recover(ids?: string[], resume = false): void {
     const orphaned = (row: Row): boolean => {
       const pid = Number(String(row.runner ?? '').split(':')[0]);
       return !Number.isInteger(pid) || pid <= 0 || pid === process.pid || !alive(pid);
@@ -389,7 +409,26 @@ export class TaskOrchestrator {
         .run('Interrupted: the daemon stopped during this step, so it may or may not have taken effect', id);
       this.db.prepare("UPDATE desktop_tasks SET status = 'interrupted', error = ?, updated_at = ? WHERE id = ? AND status = 'running'")
         .run('The daemon stopped while the task ran. Continue it with resume "retry" (run the interrupted step again) or "skip" (go on after it), or cancel it.', now(), id);
+      // A task whose remaining steps only observe cannot do harm by running again, so it goes on by itself; one that could change something waits for the client.
+      if (resume && this.canAutoResume(id)) {
+        this.db.prepare("UPDATE desktop_tasks SET status = 'running', error = NULL, updated_at = ? WHERE id = ? AND status = 'interrupted'").run(now(), id);
+        recordAudit(this.db, this.origin, 'desktop:task', `resumed ${id} by itself after a restart: every remaining step only observes`);
+        this.launch(id, {});
+      }
     }
+  }
+
+  private canAutoResume(id: string): boolean {
+    const task = this.task(id);
+    if (Number(task.cancel_requested) === 1) return false;
+    const next = Number(task.next_step);
+    const rest = json<Plan>(task.plan, { steps: [] }).steps.slice(next);
+    if (rest.length === 0) return false;
+    const observes = (tool: string, args?: Record<string, unknown>) => effectOf(tool, args ?? {}) === 'read_only';
+    if (!rest.every((step) => observes(step.tool, step.args) && (!step.fallback || observes(step.fallback.tool, step.fallback.args)))) return false;
+    const row = this.db.prepare('SELECT attempts FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, next) as Row | undefined;
+    // A step that keeps taking the daemon down is not resumed again and again.
+    return Number(row?.attempts ?? 0) <= MAX_AUTO_RETRIES;
   }
 
   /** Ends background work at shutdown; running tasks become interrupted and can be continued after the restart. */
@@ -408,14 +447,20 @@ export class TaskOrchestrator {
   async start(input: unknown, waitSeconds = 15, options: { idempotencyKey?: string } = {}): Promise<{ report: Record<string, unknown>; pictures: Block[] }> {
     const plan = PlanSchema.parse(input);
     const key = options.idempotencyKey;
-    if (key) {
+    const byKey = (): string | undefined => {
+      if (!key) return undefined;
       const existing = this.db.prepare('SELECT id, plan FROM desktop_tasks WHERE origin = ? AND idempotency_key = ?').get(this.origin, key) as Row | undefined;
-      if (existing) {
-        if (String(existing.plan) !== JSON.stringify(plan)) throw new Error('This idempotencyKey was used for a different plan; use a new key for a new task');
-        return this.answer(String(existing.id), waitSeconds);
-      }
-    }
-    validatePlan(plan, planTools(await this.options.caller.tools()));
+      if (!existing) return undefined;
+      if (String(existing.plan) !== JSON.stringify(plan)) throw new Error('This idempotencyKey was used for a different plan; use a new key for a new task');
+      return String(existing.id);
+    };
+    const first = byKey();
+    if (first) return this.answer(first, waitSeconds);
+    const tools = planTools(await this.options.caller.tools());
+    // Looked up again after the await: a duplicate of this request that arrived meanwhile has created the task by now, and from here to the insert nothing yields.
+    const meanwhile = byKey();
+    if (meanwhile) return this.answer(meanwhile, waitSeconds);
+    validatePlan(plan, tools);
     this.assertNotStopped();
     this.assertIdle();
     const id = randomUUID(); const at = now();
@@ -454,9 +499,10 @@ export class TaskOrchestrator {
       const next = Number(task.next_step);
       if (options.resume === 'retry') {
         // Never replay blindly: a step that changes state may already have done so before the failure, and a second run could type twice, close twice or overwrite.
-        const row = this.db.prepare('SELECT tool, effect FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, next) as Row | undefined;
+        const row = this.db.prepare('SELECT tool, effect, dispatched FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, next) as Row | undefined;
         const effect = (typeof row?.effect === 'string' ? row.effect : 'state_changing') as Effect;
-        if (effect !== 'read_only' && options.acknowledgeReplay !== true) {
+        const unsent = row?.dispatched !== null && row?.dispatched !== undefined && Number(row.dispatched) === 0; // refused before it was sent: a second run cannot repeat an effect
+        if (effect !== 'read_only' && !unsent && options.acknowledgeReplay !== true) {
           throw new Error(`Step ${next + 1} (${String(row?.tool ?? 'unknown')}) is ${effect.replace('_', '-')} and may already have taken effect. Check the application first (desktop_capture or desktop_status), `
             + 'then continue with resume "retry" and acknowledgeReplay true to run it again, or resume "skip" to go on after it');
         }
@@ -499,8 +545,11 @@ export class TaskOrchestrator {
   }
 
   list(): Record<string, unknown>[] {
-    const rows = this.db.prepare('SELECT id, title, status, next_step, created_at, updated_at, finished_at, plan FROM desktop_tasks WHERE origin = ? ORDER BY created_at DESC LIMIT 20').all(this.origin) as Row[];
+    const rows = this.db.prepare('SELECT id, title, status, next_step, created_at, updated_at, finished_at, plan, error, approval_id FROM desktop_tasks WHERE origin = ? ORDER BY created_at DESC LIMIT 20').all(this.origin) as Row[];
+    // A task that was cut off (a restart, a lost connection) must be found again by what it needs: needsAction says the client has to continue or cancel it.
     return rows.map((row) => ({ taskId: row.id, title: row.title, status: row.status, steps: json<Plan>(row.plan, { steps: [] }).steps.length, nextStep: Number(row.next_step) + 1,
+      needsAction: row.status === 'interrupted' || row.status === 'waiting_approval', ...(row.error ? { error: row.error } : {}),
+      ...(row.status === 'waiting_approval' && row.approval_id ? { approvalId: row.approval_id } : {}),
       createdAt: row.created_at, updatedAt: row.updated_at, ...(row.finished_at ? { finishedAt: row.finished_at } : {}) }));
   }
 
@@ -528,22 +577,49 @@ export class TaskOrchestrator {
       if (this.ended(id)) return;
       if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
       let outcome = await this.runStep(id, plan, index, index === first ? options.approvalId : undefined);
-      // A step that failed in a way a later attempt can cure (host restarting, application not answering): read-only steps are tried again by themselves, a few
-      // times and with backoff; a step that changes state is not, because it may already have taken effect. Either way the task is interrupted, not failed.
+      // A step that failed in a way a later attempt can cure (host restarting, application not answering) is tried again by itself, a few times and with
+      // backoff, when that cannot do it twice: it only observes, or the failure says nothing was sent. Otherwise, before the task is interrupted, what happened
+      // is reconciled against the application and a declared fallback engine may finish the job (salvage). Either way the task is interrupted, not failed.
+      let replays = 0;
       for (let retries = 0; outcome === 'recoverable' && !plan.steps[index]!.optional; retries++) {
-        const failed = this.db.prepare('SELECT effect, error, error_code, retry_after_ms FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
+        const failed = this.db.prepare('SELECT effect, dispatched, retry_after_ms FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
         const effect = (typeof failed.effect === 'string' ? failed.effect : 'state_changing') as Effect;
-        if (effect !== 'read_only' || retries >= MAX_AUTO_RETRIES) {
-          const where = `Step ${index + 1} (${plan.steps[index]!.tool}) failed (${String(failed.error_code)}): ${String(failed.error ?? '')}`;
-          const advice = effect === 'read_only'
-            ? ` It was tried ${retries + 1} times with backoff. Continue with resume "retry" once the cause is gone, or "skip", or cancel the task.`
-            : ` It is ${effect.replace('_', '-')} and may already have taken effect, so it was not retried. Check the application, then continue with resume "retry" and acknowledgeReplay true, or "skip", or cancel the task.`;
+        const unsent = failed.dispatched !== null && failed.dispatched !== undefined && Number(failed.dispatched) === 0;
+        if (!(effect === 'read_only' || unsent) || retries >= MAX_AUTO_RETRIES) {
+          const salvaged = await this.salvage(id, plan, index, effect, unsent);
+          if (this.closed) return;
+          if (salvaged.result === 'approval') return;
+          if (this.endIfStopped(id)) return;
+          if (salvaged.result === 'done') { outcome = 'ok'; break; }
+          if (salvaged.result === 'failed') { outcome = 'failed'; break; }
+          const step = plan.steps[index]!;
+          if (salvaged.verdict === 'not_met' && step.replayIfAbsent && !step.fallback && effect === 'state_changing' && replays < 1) {
+            // The plan's author allowed it and the application shows the change is not there: one replay, after the pause the failure asked for.
+            replays += 1;
+            await this.sleep(id, Math.min(MAX_RETRY_WAIT_MS, Math.max(Number(failed.retry_after_ms ?? 0), backoffDelay(retries, { baseMs: this.retryBaseMs, capMs: MAX_RETRY_WAIT_MS }))));
+            if (this.closed) return;
+            if (this.endIfStopped(id)) return;
+            if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
+            recordAudit(this.db, this.origin, 'desktop:task', `${id} step ${index + 1} replayed once: the application does not show its effect`);
+            outcome = await this.runStep(id, plan, index, undefined);
+            continue;
+          }
+          const last = this.db.prepare('SELECT effect, error, error_code, dispatched FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
+          const lastEffect = (typeof last.effect === 'string' ? last.effect : 'state_changing') as Effect;
+          const lastUnsent = last.dispatched !== null && last.dispatched !== undefined && Number(last.dispatched) === 0;
+          const where = `Step ${index + 1} (${plan.steps[index]!.tool}) failed (${String(last.error_code)}): ${String(last.error ?? '')}`;
+          const note = salvaged.verdict === 'not_met' ? ' The state the plan expects was not found in the application.'
+            : salvaged.verdict === 'unknown' && lastEffect !== 'read_only' && !lastUnsent ? ' It could not be reconciled automatically (no window or text expectation to re-check).' : '';
+          const advice = lastEffect === 'read_only' || lastUnsent
+            ? ` It was tried ${retries + 1} times with backoff${lastUnsent ? ' and nothing reached the application' : ''}. Continue with resume "retry" once the cause is gone, or "skip", or cancel the task.`
+            : ` It is ${lastEffect.replace('_', '-')} and may already have taken effect, so it was not retried.${note} Check the application, then continue with resume "retry" and acknowledgeReplay true, or "skip", or cancel the task.`;
           this.db.prepare("UPDATE desktop_task_steps SET status = 'interrupted' WHERE task_id = ? AND idx = ?").run(id, index);
           this.setTask(id, { status: 'interrupted', error: `${where}.${advice}`.slice(0, 1_000), next_step: index });
-          recordAudit(this.db, this.origin, 'desktop:task', `interrupted ${id} at step ${index + 1} (${String(failed.error_code)}, ${effect})`);
+          recordAudit(this.db, this.origin, 'desktop:task', `interrupted ${id} at step ${index + 1} (${String(last.error_code)}, ${lastEffect})`);
           return;
         }
-        await this.sleep(id, Math.min(MAX_RETRY_WAIT_MS, Math.max(Number(failed.retry_after_ms ?? 0), backoffDelay(retries, { baseMs: this.retryBaseMs, capMs: MAX_RETRY_WAIT_MS }))));
+        const wait = this.db.prepare('SELECT retry_after_ms FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
+        await this.sleep(id, Math.min(MAX_RETRY_WAIT_MS, Math.max(Number(wait.retry_after_ms ?? 0), backoffDelay(retries, { baseMs: this.retryBaseMs, capMs: MAX_RETRY_WAIT_MS }))));
         if (this.ended(id)) return;
         if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
         outcome = await this.runStep(id, plan, index, undefined);
@@ -566,6 +642,66 @@ export class TaskOrchestrator {
     this.finish(id, 'succeeded');
   }
 
+  /**
+   * What is left to try for a step whose recoverable failure repeating did not cure (or must not cure, because it may already have taken effect):
+   * 1. Reconcile: if the plan's own window/text expectations are met in the application, the step did happen; it is marked done, never run again.
+   * 2. The declared fallback tool, when this cannot do it twice: the step only observes, nothing was sent, or the expected state is demonstrably absent.
+   */
+  private async salvage(id: string, plan: Plan, index: number, effect: Effect, unsent: boolean): Promise<{ result: 'done' | 'approval' | 'failed' | 'none'; verdict: Verdict }> {
+    const step = plan.steps[index]!;
+    let verdict: Verdict = 'unknown';
+    if (effect !== 'read_only' && !unsent) {
+      const found = await this.reconcile(id, plan, index);
+      verdict = found.verdict;
+      if (found.verdict === 'met') { this.markReconciled(id, index, found.outcomes, found.window); return { result: 'done', verdict }; }
+    }
+    if (step.fallback && (effect === 'read_only' || unsent || verdict === 'not_met')) {
+      if (this.closed || this.endIfStopped(id)) return { result: 'none', verdict };
+      const outcome = await this.runStep(id, plan, index, undefined, 'fallback');
+      return { result: outcome === 'ok' ? 'done' : outcome === 'approval' ? 'approval' : outcome === 'failed' ? 'failed' : 'none', verdict };
+    }
+    return { result: 'none', verdict };
+  }
+
+  /**
+   * Looks at the application instead of trusting the lost answer. Only expectations that can be checked again from the outside count (a window, a text);
+   * an expectation on the step's own result cannot, so such a step stays unknown. Unknown is never read as "it did not happen".
+   */
+  private async reconcile(id: string, plan: Plan, index: number): Promise<{ verdict: Verdict; outcomes: ExpectationOutcome[]; window?: Record<string, unknown> }> {
+    const step = plan.steps[index]!;
+    const expectations = step.expect ?? [];
+    if (expectations.length === 0 || expectations.some((expectation) => expectation.type === 'result')) return { verdict: 'unknown', outcomes: [] };
+    const outcomes: ExpectationOutcome[] = [];
+    let window: Record<string, unknown> | undefined;
+    try {
+      const tools = await this.options.caller.tools();
+      const context = this.context(id, plan, index);
+      for (const [position, expectation] of expectations.entries()) {
+        const deadline = Date.now() + ('withinMs' in expectation ? expectation.withinMs ?? 0 : 0);
+        let checks = 0;
+        let outcome: Awaited<ReturnType<TaskOrchestrator['evaluate']>>;
+        for (;;) {
+          checks += 1;
+          outcome = await this.evaluate(expectation, {}, context, tools);
+          if (outcome.passed || Date.now() >= deadline || this.closed || this.emergencyStopped() || Number(this.task(id).cancel_requested) === 1) break;
+          await this.sleep(id, Math.min(this.pollMs, Math.max(0, deadline - Date.now())));
+        }
+        const { window: matched, ...rest } = outcome;
+        if (matched && !window) window = matched;
+        outcomes.push({ index: position, ...rest, checks });
+        if (!outcome.passed) return { verdict: 'not_met', outcomes };
+      }
+    } catch { return { verdict: 'unknown', outcomes: [] }; }
+    return { verdict: 'met', outcomes, ...(window ? { window } : {}) };
+  }
+
+  private markReconciled(id: string, index: number, outcomes: ExpectationOutcome[], window?: Record<string, unknown>): void {
+    if (this.closed) return;
+    this.db.prepare("UPDATE desktop_task_steps SET status = 'succeeded', via = 'reconciled', error = NULL, error_code = NULL, recoverable = NULL, retry_after_ms = NULL, fallback = NULL, result = ?, window = ?, expectations = ?, finished_at = ? WHERE task_id = ? AND idx = ?")
+      .run(JSON.stringify({ reconciled: true, note: 'The answer was lost, but the application shows the expected state, so the step was not run again.' }), window === undefined ? null : JSON.stringify(window), JSON.stringify(outcomes), now(), id, index);
+    recordAudit(this.db, this.origin, 'desktop:task', `${id} step ${index + 1} reconciled: the expected state is present, so the step was not run again`);
+  }
+
   /** Results of the steps before this one (and this one's, for its own expectations), by step id. */
   private context(id: string, plan: Plan, upTo: number): Context {
     const context: Context = new Map();
@@ -577,15 +713,19 @@ export class TaskOrchestrator {
     return context;
   }
 
-  private async runStep(id: string, plan: Plan, index: number, approvalId?: string): Promise<'ok' | 'failed' | 'approval' | 'recoverable'> {
+  private async runStep(id: string, plan: Plan, index: number, approvalId?: string, engineAsked: 'primary' | 'fallback' = 'primary'): Promise<'ok' | 'failed' | 'approval' | 'recoverable'> {
     const step = plan.steps[index]!;
+    const prior = this.db.prepare('SELECT attempts, via FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
+    // A step that paused for an approval while running its fallback goes on with the fallback, not with the engine that failed.
+    const engine = step.fallback && (engineAsked === 'fallback' || (approvalId !== undefined && prior.via === 'fallback')) ? 'fallback' : 'primary';
+    const target: { tool: string; args?: Record<string, unknown> } = engine === 'fallback' && step.fallback ? step.fallback : { tool: step.tool, ...(step.args ? { args: step.args } : {}) };
     const context = this.context(id, plan, index);
     const auditFrom = this.auditMark();
     const started = Date.now();
-    const attempt = Number((this.db.prepare('SELECT attempts FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row).attempts) + 1;
+    const attempt = Number(prior.attempts) + 1;
     // One id per attempt: it ties the step's audit rows, logs and any later inspection to exactly this run.
-    this.db.prepare("UPDATE desktop_task_steps SET status = 'running', attempts = attempts + 1, operation_id = ?, started_at = ?, finished_at = NULL, error = NULL, error_code = NULL, recoverable = NULL, retry_after_ms = NULL, fallback = NULL WHERE task_id = ? AND idx = ?")
-      .run(`${id}:${index}:${attempt}`, now(), id, index);
+    this.db.prepare("UPDATE desktop_task_steps SET status = 'running', attempts = attempts + 1, operation_id = ?, started_at = ?, finished_at = NULL, error = NULL, error_code = NULL, recoverable = NULL, retry_after_ms = NULL, fallback = NULL, via = ?, dispatched = NULL WHERE task_id = ? AND idx = ?")
+      .run(`${id}:${index}:${attempt}`, now(), engine === 'fallback' ? 'fallback' : null, id, index);
     const save = (status: StepStatus, fields: { args?: unknown; result?: string; window?: unknown; error?: string; approvalId?: string; expectations?: ExpectationOutcome[]; evidence?: EvidenceItem[] }) => {
       if (this.ended(id)) return;
       this.db.prepare(`UPDATE desktop_task_steps SET status = ?, args = ?, result = ?, window = ?, error = ?, approval_id = ?, expectations = ?, evidence = ?, audit_ids = ?,
@@ -596,13 +736,13 @@ export class TaskOrchestrator {
     };
 
     let args: Record<string, unknown>;
-    try { args = resolve(step.args ?? {}, context) as Record<string, unknown>; } catch (error) {
+    try { args = resolve(target.args ?? {}, context) as Record<string, unknown>; } catch (error) {
       save('failed', { error: (error as Error).message });
       return 'failed';
     }
-    this.db.prepare('UPDATE desktop_task_steps SET effect = ? WHERE task_id = ? AND idx = ?').run(effectOf(step.tool, args), id, index);
+    this.db.prepare('UPDATE desktop_task_steps SET effect = ? WHERE task_id = ? AND idx = ?').run(effectOf(target.tool, args), id, index);
     let reply: ToolReply;
-    try { reply = await this.options.caller.call(step.tool, approvalId ? { ...args, approvalId } : args); } catch (error) {
+    try { reply = await this.options.caller.call(target.tool, approvalId ? { ...args, approvalId } : args); } catch (error) {
       reply = { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: error instanceof Error ? error.message : String(error) }) }] };
     }
     if (this.ended(id)) return 'failed';
@@ -621,8 +761,9 @@ export class TaskOrchestrator {
       const evidence = evidenceOnFailure && !this.emergencyStopped() ? [await this.capture(id, step, args, value, undefined, context, 'failure', true)] : [];
       save('failed', { args, result: storable(value), error, evidence: evidence.filter((item): item is EvidenceItem => item !== undefined) });
       if (typeof value.code === 'string' && !this.closed) {
-        this.db.prepare('UPDATE desktop_task_steps SET error_code = ?, recoverable = ?, retry_after_ms = ?, fallback = ? WHERE task_id = ? AND idx = ?')
-          .run(value.code.slice(0, 40), recoverable ? 1 : 0, typeof value.retryAfterMs === 'number' ? Math.round(value.retryAfterMs) : null, typeof value.fallback === 'string' ? value.fallback.slice(0, 80) : null, id, index);
+        this.db.prepare('UPDATE desktop_task_steps SET error_code = ?, recoverable = ?, retry_after_ms = ?, fallback = ?, dispatched = ? WHERE task_id = ? AND idx = ?')
+          .run(value.code.slice(0, 40), recoverable ? 1 : 0, typeof value.retryAfterMs === 'number' ? Math.round(value.retryAfterMs) : null, typeof value.fallback === 'string' ? value.fallback.slice(0, 80) : null,
+            typeof value.dispatched === 'boolean' ? (value.dispatched ? 1 : 0) : null, id, index);
       }
       return recoverable ? 'recoverable' : 'failed';
     }
@@ -862,13 +1003,14 @@ export class TaskOrchestrator {
     const steps = rows.map((row) => {
       const stepStatus = String(row.status) as StepStatus;
       const base = { index: Number(row.idx) + 1, ...(row.step_id ? { id: row.step_id } : {}), tool: row.tool, status: stepStatus,
-        ...(row.effect ? { effect: row.effect } : {}), ...(row.operation_id ? { operationId: row.operation_id } : {}) };
+        ...(row.effect ? { effect: row.effect } : {}), ...(row.operation_id ? { operationId: row.operation_id } : {}), ...(row.via ? { via: row.via } : {}) };
       if (stepStatus === 'pending') return base;
       const expectations = json<ExpectationOutcome[]>(row.expectations, []);
       const evidence = json<EvidenceItem[]>(row.evidence, []);
       const audit = json<number[]>(row.audit_ids, []);
       return { ...base, attempts: Number(row.attempts), ...(row.started_at ? { startedAt: row.started_at } : {}), ...(row.duration_ms !== null && row.duration_ms !== undefined ? { durationMs: Number(row.duration_ms) } : {}),
         ...(row.error ? { error: row.error } : {}), ...(row.error_code ? { errorCode: row.error_code, recoverable: Number(row.recoverable) === 1 } : {}),
+        ...(row.dispatched !== null && row.dispatched !== undefined ? { dispatched: Number(row.dispatched) === 1 } : {}),
         ...(row.retry_after_ms !== null && row.retry_after_ms !== undefined ? { retryAfterMs: Number(row.retry_after_ms) } : {}), ...(row.fallback ? { fallback: row.fallback } : {}),
         ...(row.approval_id ? { approvalId: row.approval_id } : {}),
         ...(expectations.length ? { expectations: expectations.map(({ index, ...rest }) => ({ index: index + 1, ...rest })) } : {}),

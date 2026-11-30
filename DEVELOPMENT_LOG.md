@@ -2,6 +2,14 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-11-30 — Claude Code — Phase 6: integration safety and end-to-end task continuity
+
+- **Tool/author:** Claude Code (Sonnet 5.5). **Branch:** `feature/reliability-fault-tolerance` (on top of `e0f1e23`), worktree `.claude/worktrees/reliability`. Nothing pushed, merged or deployed; the main checkout (`integrate/stage-d-fixes` @ `54c5749`, 71 dirty entries) was not touched.
+- **Changed:** `src/resilience.ts`, `src/desktop-host.ts`, `src/host-lanes.ts`, `src/relay-client.ts`, `src/orchestrator.ts` (dispatched flag, recovery text, reconcile, declared fallback, opt-in `replayIfAbsent`, discoverable and auto-resumable read-only tasks, idempotent start), `test/continuity.test.ts`, `scripts/live-validate.mjs`, `scripts/soak.mjs`, `docs/RELIABILITY.md`.
+- **Integration:** byte-identical backup of the dirty main checkout on `snapshot/main-wip-2026-11-30`; trial merge on `trial/reliability-plus-main-wip` (4 textual conflicts resolved, 210/210 tests there before the later Phase 6 commits).
+- **Checks (actual):** typecheck PASS, lint PASS, build PASS, `npm test` 205/205 PASS twice. One test (`open breaker`) failed once under full-suite load because of a 800 ms cooldown; raised to 2500 ms.
+- **Live:** Premiere UIA hang reproduced 3/3; independent calls stayed answered (0 errors in 954 during the soak). Soak stand-in PASS; live soak PARTIAL (Premiere never recovered). After Effects, Photoshop, Illustrator BLOCKED; live `input` NOT VERIFIED; MCP-level live run of this build NOT VERIFIED (deployed daemon is the old build).
+- **Next:** re-merge into the trial branch and re-run the gate there; owner review before any merge or deploy.
 ## 2026-11-26 — Codex — MCP session replay guard and connection diagnosis
 
 - Branch: `integrate/stage-d-fixes` at `54c5749`; preserved five pre-existing uncommitted Stage F files.

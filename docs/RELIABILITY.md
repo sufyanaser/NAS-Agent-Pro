@@ -53,11 +53,42 @@ Approvals, tiers, path guard, emergency stop, loopback-only MCP and secrets hand
 
 The 499 "before" is the behaviour of the baseline commit reproduced earlier in this work; the "single" mode of the script only isolates the host change.
 
+## Phase 6: finishing the original task after a recoverable failure
+
+Recovery order for a recoverable step failure (`src/orchestrator.ts`):
+
+1. Auto-retry when the step is read-only, or when the failure says `dispatched: false` (nothing reached the application: open breaker, host not running, no budget). Max 3, backoff, honours `retry_after_ms`.
+2. `reconcile`: re-evaluate the plan's own window/text expectations for that step. `met` = the effect is visible, the step is recorded `via: "reconciled"` and is not replayed. `not_met` = absent. `unknown` = no expectation or an error.
+3. Declared step `fallback {tool, args}`: runs through the same caller, tiers and approvals (an approval pause resumes the fallback). Allowed only when the step is read-only, `dispatched === false`, or the verdict is `not_met`.
+4. Opt-in `replayIfAbsent` on a state-changing step with no fallback: one automatic replay when the verdict is `not_met`. Audited.
+5. Otherwise the task is `interrupted` with a `recovery` instruction; `resume: "retry"` of a step that may have changed state needs `acknowledgeReplay: true` (not needed when `dispatched === 0`).
+
+Other behaviour: `Failure.dispatched` (false = certainly not sent, true = sent and outcome unknown, absent = unknown) and a `recovery` text travel in every recoverable tool error. `desktop_task_start` is idempotent by `idempotencyKey` (race closed by a second lookup; same key with a different plan is refused). `desktop_task_list` shows `needsAction`, `error`, `approvalId`, so interrupted tasks are found again after a reconnect. A relay timeout answers with `operationId` and, for `desktop_task_*`, a hint to use `desktop_task_status` and to repeat `desktop_task_start` with the same key. After a daemon restart a task is resumed automatically only when every remaining step (and fallback) is read-only and it was not cancelled; `close()` never resumes. Cancellation and emergency stop end the wait and are never overridden.
+
+Tests: `test/continuity.test.ts` (fault injection with a real `RoutedDesktopHost`, a fake host process and the real orchestrator).
+
+### Live validation (read-only, `scripts/live-validate.mjs`, Windows, 2026-11-30)
+
+| Application | Result |
+|---|---|
+| Premiere Pro | UIA `Find` hang reproduced 3/3 (8 s timeout). Single worker: independent `windows` calls blocked up to 8351 ms. Two lanes: 172 independent calls, 0 errors, max 41 ms. Open breaker answers follow-ups in 0 ms with `dispatched: false`. A probe after the 10 s pause hung again; behaviour afterwards was mixed (provider side, cause not diagnosed). |
+| Chrome, Figma | Read-only host calls answered. |
+| After Effects | BLOCKED (not permitted, not running). |
+| Photoshop, Illustrator | BLOCKED (not running; launching needs the manage tier). |
+| Live `input` | NOT VERIFIED on purpose: `Invoke-Input` focuses the target window, a visible side effect on the owner's desktop. |
+
+### Soak
+
+Stand-in (`node scripts/soak.mjs --mode standin --seconds 300`): 488 tasks with injected hangFind, dieAct, hangAct, hangAfterApply. 488 succeeded, 0 duplicated effects, 0 claimed-but-missing, 0 lost, 488/488 duplicate submissions returned the same task. Default tasks were interrupted 87 times and needed a client continuation; tasks with `replayIfAbsent` 0 times. p50 464 ms, p95 1363 ms, max 1769 ms. 386 worker restarts. Memory: RSS 61 to 69 MB, workers 54 to 104 MB, no growth trend. This is a 5-minute soak, not a production-scale one.
+
+Live (`--mode live --seconds 480`, Chrome, Figma and Premiere through the real host, read-only plans, one independent `windows` and one `capture` call per second): 954 independent calls, 0 errors (windows p50 13 ms, p95 30 ms, max 648 ms; capture p50 8 ms, max 43 ms), memory flat (RSS 61 to 62 MB), 6 worker restarts. Duplicate idempotent submissions: 6/6 returned the same task. Task continuity: 6 tasks, 4 completed; the 2 that included a Premiere UIA find did not complete. Premiere UIA hung 7/7 and never recovered during the 8 minutes (breaker open, cooldown grown to about 69 s), so those tasks stay interrupted with a recovery instruction, which is the designed outcome when the application itself stays unresponsive. Premiere recovery duration: not measurable (no recovery occurred). A first live run aborted because of a bug in the soak script (a new task started before the previous one ended); it was fixed and rerun, and the aborted run's numbers are not used.
+
 ## Limits and risks
 
 - UIA `Find` has no in-process deadline: a hung provider can only be handled by killing the worker.
 - A state-changing call abandoned at the budget may still complete afterwards; that is why such steps are never retried without confirmation.
 - `host_unavailable` is treated like any recoverable failure; it may or may not have dispatched, so state-changing steps stay conservative.
 - STA vs MTA for the PowerShell host was not changed: not evaluated against real applications. Process isolation is the protection.
-- Not verified: live relay deployment (the Worker is unchanged and not deployed), live ChatGPT session, long-running soak.
+- Not verified: live relay deployment (the Worker is unchanged and not deployed), live ChatGPT session, soak longer than minutes, MCP-level live run of this build (the deployed daemon is the old build).
+- Reconcile can report `met` when the expected window/text was already true before the step, and `not_met` under UI lag; author-declared `withinMs` mitigates it and `replayIfAbsent` is opt-in for that reason.
 - This branch was cut from `54c5749`; the main checkout holds ~42 uncommitted files from other sessions that will conflict in `orchestrator.ts`, `daemon.ts`, `mcp-http.ts` and others. Reconcile before merging.

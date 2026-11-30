@@ -5,7 +5,11 @@
 
 export type FailureCode = 'target_unresponsive' | 'host_unavailable' | 'budget_exhausted' | 'transport_timeout' | 'cancelled' | 'failed';
 
-export interface FailureOptions { recoverable?: boolean; retryAfterMs?: number; fallback?: string; cause?: unknown }
+export interface FailureOptions {
+  recoverable?: boolean; retryAfterMs?: number; fallback?: string; cause?: unknown;
+  /** false: certainly nothing reached the application, so repeating the call cannot do it twice. true: it was sent and its outcome is unknown. Absent: not known. */
+  dispatched?: boolean;
+}
 
 /** An error a caller can act on: `recoverable` says a later attempt may succeed, `fallback` names a permitted way to get the same information. */
 export class Failure extends Error {
@@ -13,6 +17,7 @@ export class Failure extends Error {
   readonly recoverable: boolean;
   readonly retryAfterMs?: number;
   readonly fallback?: string;
+  readonly dispatched?: boolean;
   constructor(code: FailureCode, message: string, options: FailureOptions = {}) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'Failure';
@@ -20,16 +25,28 @@ export class Failure extends Error {
     this.recoverable = options.recoverable ?? (code !== 'cancelled' && code !== 'failed');
     if (options.retryAfterMs !== undefined) this.retryAfterMs = Math.max(0, Math.round(options.retryAfterMs));
     if (options.fallback !== undefined) this.fallback = options.fallback;
+    if (options.dispatched !== undefined) this.dispatched = options.dispatched;
   }
 }
 
-export interface FailureBody { error: string; code?: FailureCode; recoverable?: boolean; retryAfterMs?: number; fallback?: string }
+export interface FailureBody { error: string; code?: FailureCode; recoverable?: boolean; retryAfterMs?: number; fallback?: string; dispatched?: boolean; recovery?: string }
+
+/** What the caller should do next after a recoverable failure; nothing to say about one that cannot be cured by trying again. */
+function recoveryOf(failure: Failure): string | undefined {
+  if (!failure.recoverable) return undefined;
+  const wait = failure.retryAfterMs ? ` after about ${Math.max(1, Math.ceil(failure.retryAfterMs / 1_000))} s` : '';
+  const instead = failure.fallback ? ` Meanwhile: ${failure.fallback}` : '';
+  if (failure.dispatched === false) return `Nothing reached the application, so it is safe to retry${wait}.${instead}`;
+  return `The call may have reached the application. A read-only call can be retried${wait}; for a call that changes something, check the application first `
+    + `(desktop_capture or desktop_status) and retry only if the change is not there.${instead}`;
+}
 
 /** The JSON a tool reports for an error: the message always, and the classification when the error carries one. */
 export function describeFailure(error: unknown): FailureBody {
   if (error instanceof Failure) {
     return { error: error.message, code: error.code, recoverable: error.recoverable,
-      ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}), ...(error.fallback ? { fallback: error.fallback } : {}) };
+      ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}), ...(error.fallback ? { fallback: error.fallback } : {}),
+      ...(error.dispatched !== undefined ? { dispatched: error.dispatched } : {}), ...(recoveryOf(error) ? { recovery: recoveryOf(error) } : {}) };
   }
   return { error: error instanceof Error ? error.message : String(error) };
 }
