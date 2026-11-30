@@ -1,0 +1,33 @@
+import type { monitorEn } from './monitor.en';
+
+// نافذة المراقبة الحية وأحداث الأوامر في قائمة النشاط.
+export const monitorAr: Record<keyof typeof monitorEn, string> = {
+  'monitor.title': 'المراقبة الحية',
+  'monitor.online': 'متصل',
+  'monitor.offline': 'الخدمة غير متصلة',
+  'monitor.idle': 'لا يوجد شيء قيد التنفيذ',
+  'monitor.idleText': 'أي أمر يبدأ من محادثة يظهر هنا لحظة بدئه.',
+  'monitor.now': 'قيد التنفيذ الآن',
+  'monitor.waiting': 'بانتظار قرارك',
+  'monitor.waitingHint': 'اقرأ ما يفعله ثم قرر. الموافقة تُستخدم مرة واحدة ولهذا الطلب بالتحديد.',
+  'monitor.approve': 'موافقة',
+  'monitor.deny': 'رفض',
+  'monitor.deciding': 'جارٍ الإرسال…',
+  'monitor.decisionFailed': 'لم يُسجَّل القرار: {error}',
+  'monitor.recent': 'المنتهية',
+  'monitor.noOutput': 'لا يوجد ناتج بعد',
+  'monitor.elapsed': 'منذ {time}',
+  'monitor.took': 'خلال {time}',
+  'monitor.exit': 'رمز الخروج {code}',
+  'monitor.in': 'في',
+  'monitor.open': 'فتح NAS Agent Pro',
+  'monitor.status.running': 'قيد التنفيذ',
+  'monitor.status.succeeded': 'نجح',
+  'monitor.status.failed': 'فشل',
+  'monitor.status.timeout': 'انتهت المهلة',
+  'monitor.status.cancelled': 'أُوقف',
+  'event.run.started': 'بدأ الأمر {command} ({origin})',
+  'event.run.output': 'ناتج الأمر',
+  'event.run.finished': 'الأمر: {status}',
+  'event.approval.requested': 'بانتظار موافقتك: {action}',
+};

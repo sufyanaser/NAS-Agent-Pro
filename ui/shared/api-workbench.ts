@@ -23,6 +23,11 @@ export interface FileText { path: string; sha256: string; bytes: number; lineCou
 export interface SearchHit { path: string; line: number; text: string }
 export interface SearchResult { matches: SearchHit[]; filesScanned: number; truncated: boolean }
 export interface RunRecord { id: string; sessionId: string; command: string; args: string[]; status: string; exitCode: number | null; startedAt: string; finishedAt: string | null; output: string; changeSeq: number }
+/** One line of the execution log: a command run or a journaled file change, of any connection. */
+export interface ActivityItem { kind: 'run' | 'change'; id: string; sessionId: string; origin: 'local' | 'remote'; workspace: string; title: string; detail: string; status: string; exitCode: number | null; at: string; finishedAt: string | null }
+export interface ActivitySession extends SessionRecord { runCount: number; changeCount: number }
+export interface ActivityLog { items: ActivityItem[]; sessions: ActivitySession[] }
+export interface ActivityRun extends RunRecord { origin: 'local' | 'remote'; workspace: string; changes: ChangeEntry[] }
 /** What a changing tool answered, exactly as the daemon returned it (shown verbatim). */
 export interface DaemonAnswer { answer: unknown }
 
@@ -81,6 +86,9 @@ export type WorkbenchRequest =
   | { method: 'ws.checkpoint'; sessionId: string; name: string }                                                // checkpoint_create
   | { method: 'ws.rollback'; sessionId: string; checkpointId?: number; all?: boolean; force?: boolean }         // rollback
   | { method: 'ws.git'; sessionId: string; operation: GitOperation }                                            // git
+  | { method: 'activity.list' }                                                                                 // activity_list (every connection)
+  | { method: 'activity.run'; runId: string }                                                                   // activity_run
+  | { method: 'activity.close'; sessionId: string }                                                             // activity_close_session
   | { method: 'setup.local' }                                                                                   // get_capabilities, timed
   | { method: 'setup.config' }                                                                                  // fixed switches from the daemon configuration file
   | { method: 'setup.remote' }                                                                                  // cli.js remote-status (read-only)
@@ -91,11 +99,12 @@ export type WorkbenchRequest =
 export interface WorkbenchResults {
   'ws.sessions': SessionList; 'ws.session': SessionInfo; 'ws.open': SessionRecord; 'ws.close': SessionRecord; 'ws.list': DirListing; 'ws.read': FileText; 'ws.search': SearchResult;
   'ws.write': DaemonAnswer; 'ws.edit': DaemonAnswer; 'ws.patch': DaemonAnswer; 'ws.delete': DaemonAnswer; 'ws.run': RunRecord; 'ws.verify': RunRecord; 'ws.runStatus': RunRecord;
+  'activity.list': ActivityLog; 'activity.run': ActivityRun; 'activity.close': SessionRecord;
   'ws.runCancel': { cancelled: boolean }; 'ws.checkpoint': DaemonAnswer; 'ws.rollback': DaemonAnswer; 'ws.git': GitResult;
   'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': SetupDesktop; 'setup.task': ScheduledTask;
 }
 export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
-  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task'] as const satisfies readonly (keyof WorkbenchResults)[];
+  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task'] as const satisfies readonly (keyof WorkbenchResults)[];
 
 // ---- parsing helpers ---------------------------------------------------------------------------------------------------
 
@@ -182,6 +191,25 @@ export function parseRun(value: unknown): RunRecord {
   if (!isObject(value) || typeof value.id !== 'string' || !UUID.test(value.id) || typeof value.status !== 'string') return fail('run_status');
   return { id: value.id, sessionId: str(value.sessionId) ?? '', command: str(value.command) ?? '', args: strings(value.args), status: value.status, exitCode: num(value.exitCode),
     startedAt: str(value.startedAt) ?? '', finishedAt: strOrNull(value.finishedAt), output: str(value.output) ?? '', changeSeq: num(value.changeSeq) ?? 0 };
+}
+
+const originOf = (value: unknown): 'local' | 'remote' => (value === 'remote' ? 'remote' : 'local');
+
+export function parseActivity(value: unknown): ActivityLog {
+  if (!isObject(value) || !Array.isArray(value.items)) return fail('activity_list');
+  const items = value.items.flatMap((row): ActivityItem[] => (isObject(row) && (row.kind === 'run' || row.kind === 'change') && typeof row.id === 'string' && typeof row.at === 'string'
+    ? [{ kind: row.kind, id: row.id, sessionId: str(row.sessionId) ?? '', origin: originOf(row.origin), workspace: str(row.workspace) ?? '', title: str(row.title) ?? '', detail: str(row.detail) ?? '',
+        status: str(row.status) ?? 'unknown', exitCode: num(row.exitCode), at: row.at, finishedAt: strOrNull(row.finishedAt) }] : []));
+  const sessions = asList(value.sessions).flatMap((row): ActivitySession[] => { const session = parseSession(row); return session && isObject(row) ? [{ ...session, runCount: num(row.runCount) ?? 0, changeCount: num(row.changeCount) ?? 0 }] : []; });
+  return { items, sessions };
+}
+
+export function parseActivityRun(value: unknown): ActivityRun {
+  const run = parseRun(value);
+  const raw = value as Raw;
+  const changes = asList(raw.changes).flatMap((row) => (isObject(row) && typeof row.seq === 'number' && typeof row.path === 'string'
+    ? [{ seq: row.seq, path: row.path, op: str(row.op) ?? '', at: str(row.at) ?? '', undone: row.undone === true }] : []));
+  return { ...run, origin: originOf(raw.origin), workspace: str(raw.workspace) ?? '', changes };
 }
 
 export function parseGit(value: unknown): GitResult {

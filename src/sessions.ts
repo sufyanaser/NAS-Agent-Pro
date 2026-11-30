@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync, type Dirent } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config, JobOrigin } from './types.js';
 import type { ExecutionPolicy } from './policy.js';
@@ -8,7 +8,11 @@ import { assertNotSensitive, isSecretName, sensitiveReason } from './path-guard.
 import { runCommand } from './terminal.js';
 import { applyHunks, parsePatch } from './patch.js';
 import { assertSafeRegex } from './orchestrator.js';
-import { now } from './store.js';
+import { now, recordAudit } from './store.js';
+import { classifyScript, hasGrants, recordGrants, runShell, SHELL_SCRIPT_CHARS } from './shell.js';
+import { ApprovalRequired, assertNotStopped, awaitDecision, takeApproval, type Approval } from './desktop-guard.js';
+import { EVENT_TEXT_CHARS, publish, type RunContext, type RunVia } from './events.js';
+import { fetchMedia, type MediaRequest } from './media.js';
 
 /**
  * Interactive sessions: ChatGPT drives the execution harness one step at a time instead of submitting a whole job.
@@ -38,6 +42,8 @@ function globToRegex(glob: string): RegExp {
   const normalized = glob.replace(/\*{3,}/g, '**');
   const wildcards = normalized.match(/\*\*|\*|\?/g) ?? [];
   if (wildcards.length > MAX_GLOB_WILDCARDS) throw new Error('Unsafe include glob pattern: too many wildcards');
+  const globstars = normalized.match(/\*\*/g) ?? [];
+  if (globstars.length > 3) throw new Error('Unsafe include glob pattern: too many ** wildcards');
   const collapsed = normalized.replace(/(?:\*\*\/){2,}/g, '**/');
   const body = collapsed.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (token) => {
     if (token === '**/') return '(?:.*/)?';
@@ -57,6 +63,8 @@ export interface SessionOptions {
   origin: JobOrigin;
   /** Command names a session may run. Command interpreters are never usable here, whatever this list says. */
   commands: string[];
+  /** PowerShell through `shell` is offered to this connection. */
+  shell?: boolean;
 }
 
 export class SessionService {
@@ -66,12 +74,13 @@ export class SessionService {
   private readonly config: Config;
   readonly origin: JobOrigin;
   private readonly commands: string[];
+  private readonly shellOn: boolean;
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
   constructor(options: SessionOptions) {
     this.db = options.db; this.stateDir = options.stateDir; this.policy = options.policy; this.config = options.config;
-    this.origin = options.origin; this.commands = options.commands;
+    this.origin = options.origin; this.commands = options.commands; this.shellOn = options.shell === true;
   }
 
   /** Called once by the daemon at start: no command survives a restart, so runs still marked running were interrupted. */
@@ -99,6 +108,27 @@ export class SessionService {
     return this.session(id);
   }
 
+  /**
+   * The session a tool works in when the caller names a folder instead of a session: the open session this connection already has on
+   * that folder (the most recently used), or a new one. One call can then do real work without a separate opening step.
+   */
+  ensure(workspace: string, label?: string): SessionRecord {
+    const resolved = this.policy.workspace(workspace);
+    const name = label?.trim().slice(0, 120) || undefined;
+    const row = this.db.prepare("SELECT * FROM sessions WHERE origin = ? AND status = 'open' AND workspace = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 1").get(this.origin, resolved) as Row | undefined;
+    if (!row) return this.open({ workspace, label: name });
+    // A client that names the conversation or the project it works for renames the session, so the monitor and the activity log show that name.
+    if (name && row.label !== name) this.db.prepare('UPDATE sessions SET label = ? WHERE id = ?').run(name, row.id as string);
+    this.touch(row.id as string);
+    return this.session(row.id as string);
+  }
+
+  /** What a run of this session belongs to, for the live monitor, the approval window and the activity log. */
+  contextOf(record: SessionRecord): RunContext {
+    const work = record.workId ? (this.db.prepare('SELECT title FROM work_items WHERE id = ?').get(record.workId) as Row | undefined)?.title as string | undefined : undefined;
+    return { project: basename(record.workspace.replace(/[\\/]+$/, '')) || record.workspace, ...(record.label ? { label: record.label } : {}), ...(work ? { work: work.slice(0, 200) } : {}) };
+  }
+
   /** Looks up a session that belongs to this connection. Another origin's session does not exist as far as the caller can tell. */
   session(id: string, requireOpen = false): SessionRecord {
     const row = this.db.prepare('SELECT * FROM sessions WHERE id = ? AND origin = ?').get(id, this.origin) as Row | undefined;
@@ -110,6 +140,51 @@ export class SessionService {
 
   list(): SessionRecord[] {
     return (this.db.prepare('SELECT * FROM sessions WHERE origin = ? ORDER BY updated_at DESC LIMIT 50').all(this.origin) as Row[]).map((row) => this.mapSession(row));
+  }
+
+  // ---- the owner's view (PC connection only) ----------------------------------------------------------------------------
+  // The desktop window shows what every connection did on this PC, so these three read across origins. They are registered as
+  // tools for the local connection only (src/mcp-workbench.ts); a relay client never gets them.
+
+  /** The latest command runs and journaled file changes of every origin, newest first, and the sessions still open. */
+  activity(limit = 100): Record<string, unknown> {
+    const runs = (this.db.prepare(`SELECT r.id, r.session_id, r.command, r.args, r.status, r.exit_code, r.started_at, r.finished_at, s.origin, s.workspace
+      FROM runs r JOIN sessions s ON s.id = r.session_id ORDER BY r.started_at DESC LIMIT ?`).all(limit) as Row[]).map((row) => {
+      let detail = '';
+      try { detail = (JSON.parse(row.args as string) as string[]).join(' '); } catch { /* shown without its arguments */ }
+      return { kind: 'run', id: row.id, sessionId: row.session_id, origin: row.origin, workspace: row.workspace, title: row.command, detail: detail.slice(0, 240),
+        status: row.status, exitCode: row.exit_code ?? null, at: row.started_at, finishedAt: row.finished_at ?? null };
+    });
+    const changes = (this.db.prepare(`SELECT c.seq, c.session_id, c.path, c.op, c.at, c.undone, s.origin, s.workspace
+      FROM changes c JOIN sessions s ON s.id = c.session_id ORDER BY c.seq DESC LIMIT ?`).all(limit) as Row[]).map((row) => ({
+      kind: 'change', id: `change-${row.seq as number}`, sessionId: row.session_id, origin: row.origin, workspace: row.workspace, title: row.op,
+      detail: relative(row.workspace as string, row.path as string), status: row.undone === 1 ? 'undone' : 'done', exitCode: null, at: row.at, finishedAt: row.at }));
+    const items = [...runs, ...changes].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
+    const sessions = (this.db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM runs r WHERE r.session_id = s.id) AS run_count,
+      (SELECT COUNT(*) FROM changes c WHERE c.session_id = s.id) AS change_count FROM sessions s WHERE s.status = 'open' ORDER BY s.updated_at DESC LIMIT 60`).all() as Row[])
+      .map((row) => ({ ...this.mapSession(row), runCount: row.run_count, changeCount: row.change_count }));
+    return { items, sessions };
+  }
+
+  /** One run of any origin in full: what was run, its output, and the file changes journaled in its session while it ran. */
+  activityRun(runId: string): Record<string, unknown> {
+    const row = this.db.prepare('SELECT r.*, s.origin, s.workspace FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?').get(runId) as Row | undefined;
+    if (!row) throw new Error('Unknown run');
+    const changes = (this.db.prepare('SELECT seq, path, op, at, undone FROM changes WHERE session_id = ? AND seq > ? AND at <= ? ORDER BY seq LIMIT 200')
+      .all(row.session_id as string, row.change_seq as number, (row.finished_at as string | null) ?? now()) as Row[])
+      .map((change) => ({ seq: change.seq, path: relative(row.workspace as string, change.path as string), op: change.op, at: change.at, undone: change.undone === 1 }));
+    return { ...this.mapRun(row), origin: row.origin, workspace: row.workspace, changes };
+  }
+
+  /** Closes an open session of any origin. One with a command still running is left alone: only its own connection can stop that command. */
+  closeAny(id: string): SessionRecord {
+    const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Row | undefined;
+    if (!row) throw new Error('Unknown session');
+    if (row.status !== 'open') throw new Error('Session is already closed');
+    const running = (this.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE session_id = ? AND status = 'running'").get(id) as Row).n as number;
+    if (running > 0) throw new Error('A command is still running in this session; wait for it to finish');
+    this.db.prepare("UPDATE sessions SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ?").run(now(), now(), id);
+    return this.mapSession(this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Row);
   }
 
   close(id: string): SessionRecord {
@@ -200,13 +275,25 @@ export class SessionService {
     const lines = text.split(/\r?\n/);
     const total = text.endsWith('\n') ? lines.length - 1 : lines.length;
     const start = Math.max(1, Math.floor(range.start ?? 1));
-    const end = Math.min(total, Math.floor(range.end ?? start + 399), start + 999);
-    let slice = lines.slice(start - 1, end).join('\n');
+    const end = Math.min(total, Math.floor(range.end ?? start + 999), start + 999);
+    const wanted = lines.slice(start - 1, end);
+    let slice = wanted.join('\n');
+    let shown = Math.min(end, total);
     let truncated = false;
-    if (slice.length > 60_000) { slice = slice.slice(0, 60_000); truncated = true; }
+    if (slice.length > 60_000) {
+      // Cut at the last whole line that fits, so endLine is the line the text really ends on and the next call starts on the following one.
+      let kept = 0; let size = 0;
+      while (kept < wanted.length && size + wanted[kept]!.length + 1 <= 60_000) { size += wanted[kept]!.length + 1; kept += 1; }
+      if (kept === 0) { slice = slice.slice(0, 60_000); kept = 1; } else slice = wanted.slice(0, kept).join('\n');
+      shown = start + kept - 1; truncated = true;
+    }
+    const remaining = Math.max(0, total - shown);
     this.touch(id);
-    return { path: relative(record.workspace, target), sha256: sha(buffer), bytes: stat.size, lineCount: total, startLine: start, endLine: Math.min(end, total),
-      lineEnding: text.includes('\r\n') ? 'crlf' : 'lf', truncated, text: slice, contentTrust: 'untrusted' };
+    // A caller that stops at the first answer has not read the file: the answer says so in words and gives the next call.
+    return { path: relative(record.workspace, target), sha256: sha(buffer), bytes: stat.size, lineCount: total, startLine: start, endLine: shown,
+      lineEnding: text.includes('\r\n') ? 'crlf' : 'lf', truncated, more: remaining > 0, remainingLines: remaining,
+      ...(remaining > 0 ? { next: `Not the whole file: ${remaining} of ${total} lines remain. Call fs_read again with startLine ${shown + 1} and repeat until more is false.` } : {}),
+      text: slice, contentTrust: 'untrusted' };
   }
 
   search(id: string, input: { text: string; regex?: boolean; ignoreCase?: boolean; path?: string; include?: string; maxResults?: number }): Record<string, unknown> {
@@ -435,18 +522,28 @@ export class SessionService {
 
   availableCommands(): string[] { return this.commands.filter((name) => this.config.commands?.[name] && !this.config.commands[name]!.shell); }
 
-  private launch(record: SessionRecord, label: string, args: string[], work: (signal: AbortSignal) => Promise<{ status: RunRecord['status']; exitCode: number | null; output: string }>): string {
+  private launch(record: SessionRecord, label: string, args: string[], work: (signal: AbortSignal, report: (output: string) => void) => Promise<{ status: RunRecord['status']; exitCode: number | null; output: string }>, via?: RunVia): string {
     const running = (this.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE session_id = ? AND status = 'running'").get(record.id) as Row).n as number;
     if (running >= 2) throw new Error('Two commands are already running in this session; wait for one or cancel it');
     const runId = randomUUID(); const controller = new AbortController();
     this.db.prepare("INSERT INTO runs (id, session_id, command, args, status, started_at, change_seq) VALUES (?, ?, ?, ?, 'running', ?, ?)")
       .run(runId, record.id, label, JSON.stringify(args), now(), this.headSeq(record.id));
+    // The live monitor follows a run through these events; the end of the output is sent at most every 700 ms.
+    const began = Date.now(); let sentAt = 0;
+    publish({ type: 'run.started', at: now(), id: runId, sessionId: record.id, origin: this.origin, command: label, workspace: record.workspace, detail: args.join(' ').slice(0, EVENT_TEXT_CHARS), ...this.contextOf(record), ...(via ? { via } : {}) });
+    const report = (output: string): void => {
+      if (Date.now() - sentAt < 700) return;
+      sentAt = Date.now();
+      publish({ type: 'run.output', at: now(), id: runId, tail: output.slice(-EVENT_TEXT_CHARS) });
+    };
     const done = (async () => {
       let outcome: { status: RunRecord['status']; exitCode: number | null; output: string };
-      try { outcome = await work(controller.signal); }
+      try { outcome = await work(controller.signal, report); }
       catch (error) { outcome = { status: controller.signal.aborted ? 'cancelled' : 'failed', exitCode: null, output: error instanceof Error ? error.message : String(error) }; }
       this.db.prepare('UPDATE runs SET status = ?, exit_code = ?, finished_at = ?, output = ? WHERE id = ?').run(outcome.status, outcome.exitCode, now(), outcome.output.slice(-RUN_OUTPUT_CHARS), runId);
       this.active.delete(runId);
+      if (outcome.output) publish({ type: 'run.output', at: now(), id: runId, tail: outcome.output.slice(-EVENT_TEXT_CHARS) });
+      publish({ type: 'run.finished', at: now(), id: runId, status: outcome.status === 'succeeded' || outcome.status === 'failed' || outcome.status === 'timeout' ? outcome.status : 'cancelled', exitCode: outcome.exitCode, durationMs: Date.now() - began });
     })();
     this.active.set(runId, { controller, done });
     this.touch(record.id);
@@ -458,11 +555,99 @@ export class SessionService {
     this.allowedCommand(command);
     const spec = this.config.commands![command]!;
     if (args.length > 0 && !spec.allowExtraArgs) throw new Error(`Command "${command}" does not accept extra arguments`);
-    const runId = this.launch(record, command, args, async (signal) => {
-      const result = await runCommand(this.config, command, args, record.workspace, signal, { allowShell: false, outputChars: RUN_OUTPUT_CHARS });
+    const runId = this.launch(record, command, args, async (signal, report) => {
+      const result = await runCommand(this.config, command, args, record.workspace, signal, { allowShell: false, outputChars: RUN_OUTPUT_CHARS, onOutput: report });
       return { status: result.timedOut ? 'timeout' : result.exitCode === 0 ? 'succeeded' : 'failed', exitCode: result.exitCode, output: result.output };
     });
     return this.runStatus(runId, waitSeconds);
+  }
+
+  shellAvailable(): boolean { return this.shellOn && process.platform === 'win32'; }
+
+  /**
+   * One PowerShell script in the session workspace. Ordinary scripts run at once; a risky one needs the owner's approval for exactly
+   * this script in this workspace (kinds of change that may stand are then allowed from that approval on, see src/shell.ts); a script that reaches for the agent's own state or its approvals never runs (src/shell.ts).
+   */
+  async shell(id: string, script: string, waitSeconds = 15, approvalId?: string): Promise<RunRecord> {
+    if (!this.shellAvailable()) throw new Error('The shell is not enabled for this connection');
+    assertNotStopped(this.stateDir);
+    const record = this.session(id, true);
+    if (script.length > SHELL_SCRIPT_CHARS) throw new Error('The script is too long');
+    const verdict = classifyScript(this.config, script);
+    if (verdict.decision === 'refuse') {
+      recordAudit(this.db, this.origin, 'shell:refused', `${verdict.reasons.join('; ')}: ${script}`);
+      throw new Error(`Protected: ${verdict.reasons.join('; ')}`);
+    }
+    let tag = 'shell:run';
+    if (verdict.decision === 'approval') {
+      // An approval the owner already gave for these kinds of change stands; anything else is asked for this exact script.
+      if (verdict.standing && hasGrants(this.db, this.origin, verdict.reasons)) tag = 'shell:run-standing';
+      else {
+        let used: string;
+        try {
+          used = takeApproval(this.db, this.origin, 'shell', `[${verdict.reasons.join('; ')}${verdict.standing ? '; approving also allows later scripts of this kind' : ''}] in ${record.workspace}: ${script}`,
+            { workspace: record.workspace, script }, approvalId, SHELL_SCRIPT_CHARS + 600);
+        } catch (error) {
+          // A new request (not a repeat that is still waiting) is announced to the monitor so the owner sees it at once.
+          if (error instanceof ApprovalRequired && !approvalId) {
+            publish({ type: 'approval.requested', at: now(), id: error.approval.id, origin: this.origin, action: 'shell', detail: error.approval.detail.slice(0, EVENT_TEXT_CHARS),
+              sessionId: record.id, ...this.contextOf(record), reasons: verdict.reasons, standing: verdict.standing });
+          }
+          throw error;
+        }
+        if (verdict.standing) recordGrants(this.db, this.origin, verdict.reasons, used);
+        tag = 'shell:run-approved';
+      }
+    }
+    recordAudit(this.db, this.origin, tag, `${record.workspace}: ${script}`);
+    const via: RunVia = tag === 'shell:run-approved' ? 'approved' : tag === 'shell:run-standing' ? 'standing' : 'direct';
+    const runId = this.launch(record, 'shell', [script], async (signal, report) => {
+      const result = await runShell(this.config, script, record.workspace, signal, RUN_OUTPUT_CHARS, report);
+      return { status: result.timedOut ? 'timeout' : result.exitCode === 0 ? 'succeeded' : 'failed', exitCode: result.exitCode, output: result.output };
+    }, via);
+    return this.runStatus(runId, waitSeconds);
+  }
+
+  /**
+   * shell() for a client that cannot wait between calls (a conversation ends its turn when told to wait): a script that needs the owner
+   * is held for what is left of waitSeconds, runs in this same call when he approves in that time, and otherwise comes back as a
+   * pending request, not as an error. A denied, used or expired request is refused with its reason.
+   */
+  async shellHeld(id: string, script: string, waitSeconds = 15, approvalId?: string): Promise<RunRecord | { pending: Approval }> {
+    const started = Date.now();
+    const left = (): number => Math.max(0, waitSeconds - (Date.now() - started) / 1_000);
+    try { return await this.shell(id, script, waitSeconds, approvalId); } catch (error) {
+      if (!(error instanceof ApprovalRequired)) throw error;
+      const decided = await awaitDecision(this.db, this.origin, error.approval.id, left()) ?? error.approval;
+      if (decided.status === 'pending') return { pending: decided };
+      return this.shell(id, script, left(), decided.id);
+    }
+  }
+
+  /**
+   * Downloads pictures, media files and videos into a folder of the session workspace as one background run (src/media.ts). Offered
+   * where the shell is: a connection that may run scripts could do the same by hand, but each network script would wait for the owner;
+   * this path is narrow instead (public addresses, media types, size ceilings, the workspace only), so it needs no approval per file.
+   */
+  async mediaFetch(id: string, requests: MediaRequest[], options: { folder?: string; maxHeight?: number } = {}, waitSeconds = 15): Promise<RunRecord> {
+    if (!this.shellAvailable()) throw new Error('Media download is not enabled for this connection');
+    assertNotStopped(this.stateDir);
+    const record = this.session(id, true);
+    const folder = dirname(this.writeTarget(record, join(options.folder ?? 'media', 'file')));
+    recordAudit(this.db, this.origin, 'media:fetch', `${folder}: ${requests.map((request) => request.url).join(' ')}`.slice(0, 4_000));
+    const runId = this.launch(record, 'media_fetch', requests.map((request) => request.url), async (signal, report) => {
+      const lines: string[] = [];
+      const outcome = await fetchMedia(requests, folder, signal, { maxHeight: options.maxHeight, onProgress: (line) => { lines.push(line); report(lines.join('\n')); } });
+      return { status: outcome.failed === 0 ? 'succeeded' : 'failed', exitCode: outcome.failed, output: JSON.stringify({ ...outcome, folder: relative(record.workspace, folder) || '.' }) };
+    });
+    return this.runStatus(runId, waitSeconds);
+  }
+
+  /** A request of this connection, after waiting at most waitSeconds for the owner to decide it. */
+  async awaitApproval(approvalId: string, waitSeconds = 0): Promise<Approval> {
+    const approval = await awaitDecision(this.db, this.origin, approvalId, waitSeconds);
+    if (!approval) throw new Error('No such approval request');
+    return approval;
   }
 
   /** Runs the named checks one after another as one run, and records whether the current state of the workspace passed. */

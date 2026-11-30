@@ -22,11 +22,35 @@ export type AgentEvent =
   | { type: 'task.finished'; at: string; id: string; kind: JobKind; status: JobStatus }
   | { type: 'task.requeued'; at: string; id: string; kind: JobKind; status: JobStatus; reason: string }
   | { type: 'halt.changed'; at: string; halted: boolean }
-  | { type: 'relay.changed'; at: string; connected: boolean };
+  | { type: 'relay.changed'; at: string; connected: boolean }
+  // Session runs and requests waiting for the owner (src/events.ts, added 2026-11-26): what the live monitor shows.
+  | ({ type: 'run.started'; at: string; id: string; sessionId: string; origin: JobOrigin; command: string; workspace: string; detail: string } & RunContext & { via?: RunVia })
+  | { type: 'run.output'; at: string; id: string; tail: string }
+  | { type: 'run.finished'; at: string; id: string; status: RunStatus; exitCode: number | null; durationMs: number }
+  | ({ type: 'approval.requested'; at: string; id: string; origin: JobOrigin; action: string; detail: string } & RunContext & { sessionId?: string; reasons?: string[]; standing?: boolean });
+
+/** What a run or a request belongs to (src/events.ts, added 2026-11-27): the folder's name, the session label a client may set to the conversation's name, the work item's title. */
+export interface RunContext { project?: string; label?: string; work?: string }
+/** How a script got to run: at once, after the owner approved it, or under an approval of that kind given earlier. */
+export type RunVia = 'direct' | 'approved' | 'standing';
+const RUN_VIAS: readonly RunVia[] = ['direct', 'approved', 'standing'];
+
+export const RUN_STATUSES = ['succeeded', 'failed', 'timeout', 'cancelled'] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
 
 const isString = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length < 2_000;
 const isKind = (value: unknown): value is JobKind => (JOB_KINDS as readonly unknown[]).includes(value);
 const isStatus = (value: unknown): value is JobStatus => (JOB_STATUSES as readonly unknown[]).includes(value);
+const isRunStatus = (value: unknown): value is RunStatus => (RUN_STATUSES as readonly unknown[]).includes(value);
+const isOrigin = (value: unknown): value is JobOrigin => value === 'local' || value === 'remote';
+/** Free text of an event (a script, the end of an output): may be empty, never longer than the daemon's limit with some room. */
+const isText = (value: unknown): value is string => typeof value === 'string' && value.length <= 4_000;
+/** An optional short label (project, conversation, work item): kept when it is a short non-empty string, otherwise left out. */
+const optLabel = (value: unknown): string | undefined => (typeof value === 'string' && value.trim().length > 0 && value.length <= 300 ? value.trim() : undefined);
+function contextOf(raw: Record<string, unknown>): RunContext {
+  const project = optLabel(raw.project); const label = optLabel(raw.label); const work = optLabel(raw.work);
+  return { ...(project ? { project } : {}), ...(label ? { label } : {}), ...(work ? { work } : {}) };
+}
 
 /** Returns a validated event, or null for anything unknown, malformed or from a future version. */
 export function parseAgentEvent(value: unknown): AgentEvent | null {
@@ -47,6 +71,20 @@ export function parseAgentEvent(value: unknown): AgentEvent | null {
         ? { type: 'task.requeued', at, id: raw.id, kind: raw.kind, status: raw.status, reason: raw.reason } : null;
     case 'halt.changed': return typeof raw.halted === 'boolean' ? { type: 'halt.changed', at, halted: raw.halted } : null;
     case 'relay.changed': return typeof raw.connected === 'boolean' ? { type: 'relay.changed', at, connected: raw.connected } : null;
+    case 'run.started':
+      return isString(raw.id) && isString(raw.sessionId) && isOrigin(raw.origin) && isString(raw.command) && isText(raw.workspace) && isText(raw.detail)
+        ? { type: 'run.started', at, id: raw.id, sessionId: raw.sessionId, origin: raw.origin, command: raw.command, workspace: raw.workspace, detail: raw.detail, ...contextOf(raw),
+          ...((RUN_VIAS as readonly unknown[]).includes(raw.via) ? { via: raw.via as RunVia } : {}) } : null;
+    case 'run.output': return isString(raw.id) && isText(raw.tail) ? { type: 'run.output', at, id: raw.id, tail: raw.tail } : null;
+    case 'run.finished':
+      return isString(raw.id) && isRunStatus(raw.status) && (raw.exitCode === null || typeof raw.exitCode === 'number') && typeof raw.durationMs === 'number' && Number.isFinite(raw.durationMs)
+        ? { type: 'run.finished', at, id: raw.id, status: raw.status, exitCode: raw.exitCode, durationMs: raw.durationMs } : null;
+    case 'approval.requested':
+      return isString(raw.id) && isOrigin(raw.origin) && isString(raw.action) && isText(raw.detail)
+        ? { type: 'approval.requested', at, id: raw.id, origin: raw.origin, action: raw.action, detail: raw.detail, ...contextOf(raw),
+          ...(typeof raw.sessionId === 'string' && raw.sessionId.length < 100 ? { sessionId: raw.sessionId } : {}),
+          ...(Array.isArray(raw.reasons) ? { reasons: raw.reasons.filter((reason): reason is string => typeof reason === 'string' && reason.length <= 200).slice(0, 8) } : {}),
+          ...(typeof raw.standing === 'boolean' ? { standing: raw.standing } : {}) } : null;
     default: return null;
   }
 }
@@ -111,6 +149,16 @@ export interface DaemonState {
 
 export interface FeedEntry { seq: number; event: AgentEvent }
 
+/**
+ * Adds an entry to a feed. A run sends the end of its output again and again while it works; only the latest of a run is kept, so a
+ * long run cannot push the task events out of the feed.
+ */
+export function appendFeed(feed: readonly FeedEntry[], entry: FeedEntry, limit = 500): FeedEntry[] {
+  const event = entry.event;
+  const base = event.type === 'run.output' ? feed.filter((item) => !(item.event.type === 'run.output' && item.event.id === event.id)) : feed;
+  return [...base.slice(-(limit - 1)), entry];
+}
+
 export const THEMES = ['system', 'light', 'dark'] as const;
 export type ThemeChoice = (typeof THEMES)[number];
 export const LANGUAGES = ['system', 'ar', 'en'] as const;
@@ -122,11 +170,21 @@ export const DOCK_EDGES: readonly DockEdge[] = ['left', 'right', 'top', 'bottom'
 
 /** The floating Mini & Pets companion. Position is remembered between runs; speak is spoken status through the Windows voices (no cloud). */
 export interface CompanionSettings { enabled: boolean; speak: boolean; tray: boolean; x?: number; y?: number; docked: DockEdge | null }
-export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings; setup: SetupSettings; voice?: VoiceSettings }
+export const NOTIFY_TONES = ['tik', 'tin'] as const;
+export type NotifyTone = (typeof NOTIFY_TONES)[number];
+/** How often a request that is still waiting reminds the owner with the tone again; 0 plays it once. */
+export const REMINDER_CHOICES = [0, 30, 60, 120, 300] as const;
+/**
+ * The approval window (the pop-up that asks the owner to approve or deny, separate from the live monitor): whether it opens by itself, the tone
+ * and its volume, how often a waiting request reminds, and where the window was left (x, y), which is where it opens next time.
+ */
+export interface NotificationSettings { popup: boolean; sound: boolean; tone: NotifyTone; volume: number; repeatSeconds: number; x?: number; y?: number }
+export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings; setup: SetupSettings; voice?: VoiceSettings; notifications?: NotificationSettings }
 /** The setup wizard: when it was last completed (ISO time), or null before the first completion. */
 export interface SetupSettings { completedAt: string | null }
 export const DEFAULT_COMPANION: CompanionSettings = { enabled: true, speak: false, tray: true, docked: null };
-export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION, setup: { completedAt: null }, voice: DEFAULT_VOICE };
+export const DEFAULT_NOTIFICATIONS: NotificationSettings = { popup: true, sound: true, tone: 'tik', volume: 0.5, repeatSeconds: 60 };
+export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION, setup: { completedAt: null }, voice: DEFAULT_VOICE, notifications: DEFAULT_NOTIFICATIONS };
 
 export interface CompanionLayout { mode: CompanionMode; edge: DockEdge | null }
 
@@ -143,6 +201,22 @@ export function parseCompanion(value: unknown): CompanionSettings {
   return { enabled: flag('enabled'), speak: flag('speak'), tray: flag('tray'), docked: (DOCK_EDGES as readonly unknown[]).includes(raw.docked) ? (raw.docked as DockEdge) : null, ...(x !== undefined && y !== undefined ? { x, y } : {}) };
 }
 
+export function parseNotifications(value: unknown): NotificationSettings {
+  const raw = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const flag = (key: 'popup' | 'sound'): boolean => (typeof raw[key] === 'boolean' ? (raw[key] as boolean) : DEFAULT_NOTIFICATIONS[key]);
+  const volume = typeof raw.volume === 'number' && Number.isFinite(raw.volume) ? Math.round(Math.min(1, Math.max(0, raw.volume)) * 100) / 100 : DEFAULT_NOTIFICATIONS.volume;
+  const x = coordinate(raw.x); const y = coordinate(raw.y);
+  return {
+    popup: flag('popup'), sound: flag('sound'), volume,
+    tone: (NOTIFY_TONES as readonly unknown[]).includes(raw.tone) ? (raw.tone as NotifyTone) : DEFAULT_NOTIFICATIONS.tone,
+    repeatSeconds: (REMINDER_CHOICES as readonly unknown[]).includes(raw.repeatSeconds) ? (raw.repeatSeconds as number) : DEFAULT_NOTIFICATIONS.repeatSeconds,
+    ...(x !== undefined && y !== undefined ? { x, y } : {}),
+  };
+}
+
+/** The notification settings of a settings object, with the defaults for a copy that predates them. */
+export const notificationsOf = (settings: UiSettings): NotificationSettings => settings.notifications ?? DEFAULT_NOTIFICATIONS;
+
 export function parseSetup(value: unknown): SetupSettings {
   const raw = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   return { completedAt: typeof raw.completedAt === 'string' && raw.completedAt.length < 40 && !Number.isNaN(Date.parse(raw.completedAt)) ? raw.completedAt : null };
@@ -156,6 +230,7 @@ export function parseSettings(value: unknown): UiSettings {
     companion: parseCompanion(raw.companion),
     setup: parseSetup(raw.setup),
     voice: parseVoiceSettings(raw.voice),
+    notifications: parseNotifications(raw.notifications),
   };
 }
 
@@ -185,7 +260,9 @@ export interface NasBridge {
   };
   /** Speech output and push-to-talk input (shared/voice.ts). Optional so a page without it simply shows no voice controls. */
   voice?: VoiceBridge;
+  /** The approval window and the monitor tell the main process how many requests wait (the window hides itself at 0) and ask it to bring the window forward. Optional like voice. */
+  approval?: { sync(waiting: number): void; show(): void };
 }
 
 export const IPC = { snapshot: 'nas:snapshot', state: 'nas:state', event: 'nas:event', setSettings: 'nas:set-settings', api: 'nas:api', control: 'nas:control', openApp: 'nas:open-app',
-  settings: 'nas:settings', layout: 'nas:layout', getLayout: 'nas:get-layout', move: 'nas:move', drop: 'nas:drop', setMode: 'nas:set-mode', dock: 'nas:dock' } as const;
+  settings: 'nas:settings', layout: 'nas:layout', getLayout: 'nas:get-layout', move: 'nas:move', drop: 'nas:drop', setMode: 'nas:set-mode', dock: 'nas:dock', approvalSync: 'nas:approval-sync', approvalShow: 'nas:approval-show' } as const;

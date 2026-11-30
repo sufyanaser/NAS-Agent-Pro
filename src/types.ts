@@ -41,6 +41,8 @@ export interface Config {
   /** Times a job may be started before an interruption marks it failed. Default 5. */
   maxAttempts?: number;
   remote?: RemoteConfig;
+  /** PowerShell for sessions (`shell_run`). Off unless enabled; risky scripts wait for the owner's approval on the PC (see src/shell.ts). */
+  shell?: { enabled: boolean; timeoutMs: number };
   /** Named programs that command tasks and the coding harness may run. Nothing outside this map is executable. */
   commands?: Record<string, CommandSpec>;
   /** OpenAI-compatible chat endpoint for the native coding harness; local or cloud. */
@@ -162,6 +164,8 @@ export interface RemoteInteractive {
   desktop?: Record<string, DesktopTier>;
   /** Cross-chat navigator and context bridge. */
   bridge: boolean;
+  /** PowerShell in a session, behind the owner's approval for risky scripts (needs the top-level `shell.enabled` too). */
+  shell?: boolean;
 }
 
 export type McpServerConfig = {

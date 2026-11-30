@@ -10,7 +10,7 @@ function parseTiers(raw: unknown, key: string): Record<string, DesktopTier> | un
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${key} must map process names to observe, interact or manage`);
   const out: Record<string, DesktopTier> = {};
   for (const [app, tier] of Object.entries(raw as Record<string, unknown>)) {
-    if (!/^[a-z0-9._-]{1,60}\.exe$/i.test(app) || !TIERS.includes(tier as DesktopTier)) throw new Error(`${key}.${app} must be observe, interact or manage`);
+    if (!/^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i.test(app) || !TIERS.includes(tier as DesktopTier)) throw new Error(`${key}.${app} must be observe, interact or manage`);
     out[app.toLowerCase()] = tier as DesktopTier;
   }
   return out;
@@ -130,7 +130,7 @@ export function loadConfig(path: string): Config {
     }
     remote = { relayUrl: relay.origin, readRoots: remoteRoots('readRoots'), writeRoots: remoteRoots('writeRoots'), allowedKinds: kinds as JobKind[],
       interactive: { sessions: flag('sessions'), commands: remoteCommands as string[], git: flag('git'), memory: flag('memory'),
-        browser: flag('browser'), computer: flag('computer'), bridge: flag('bridge'), ...(interactiveRaw.desktop !== undefined ? { desktop: parseTiers(interactiveRaw.desktop, 'remote.interactive.desktop') } : {}) } };
+        browser: flag('browser'), computer: flag('computer'), bridge: flag('bridge'), ...(flag('shell') ? { shell: true } : {}), ...(interactiveRaw.desktop !== undefined ? { desktop: parseTiers(interactiveRaw.desktop, 'remote.interactive.desktop') } : {}) } };
   }
   const commands: Record<string, CommandSpec> = {};
   if (value.commands !== undefined) {
@@ -209,7 +209,7 @@ export function loadConfig(path: string): Config {
   if (value.computerUse !== undefined) {
     const item = value.computerUse as Record<string, unknown>;
     const apps = item?.allowedApps ?? [];
-    if (!item || typeof item !== 'object' || !Array.isArray(apps) || !apps.every((app) => typeof app === 'string' && /^[a-z0-9._-]{1,60}\.exe$/i.test(app))) {
+    if (!item || typeof item !== 'object' || !Array.isArray(apps) || !apps.every((app) => typeof app === 'string' && /^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i.test(app))) {
       throw new Error('computerUse.allowedApps must list process names such as notepad.exe');
     }
     if (item.screenCapture !== undefined && typeof item.screenCapture !== 'boolean') throw new Error('computerUse.screenCapture must be true or false');
@@ -228,7 +228,7 @@ export function loadConfig(path: string): Config {
         launchPaths[app.toLowerCase()] = path;
       }
     }
-    const processName = /^[a-z0-9._-]{1,60}\.exe$/i;
+    const processName = /^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i;
     const denied = item.deniedApps ?? [];
     if (!Array.isArray(denied) || !denied.every((app) => typeof app === 'string' && processName.test(app))) throw new Error('computerUse.deniedApps must list process names');
     const deniedAll = [...BUILT_IN_DENIED, ...(denied as string[]).map((app) => app.toLowerCase())];
@@ -265,6 +265,15 @@ export function loadConfig(path: string): Config {
     bridge = { enabled: item.enabled === true, claudeCode: item.claudeCode === true,
       web: { platforms: platforms as Array<'chatgpt' | 'claude'>, headless: web.headless === true, minActionDelayMs, responseTimeoutMs } };
   }
+  let shell: Config['shell'];
+  if (value.shell !== undefined) {
+    const item = value.shell as Record<string, unknown>;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('shell must be an object');
+    if (item.enabled !== undefined && typeof item.enabled !== 'boolean') throw new Error('shell.enabled must be true or false');
+    const timeoutMs = item.timeoutMs === undefined ? 120_000 : item.timeoutMs;
+    if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 3_600_000) throw new Error('shell.timeoutMs must be 1000 to 3600000');
+    shell = { enabled: item.enabled === true, timeoutMs };
+  }
   const guardProxyPort = value.guardProxyPort;
   if (guardProxyPort !== undefined && (!Number.isInteger(guardProxyPort) || (guardProxyPort as number) < 1024 || (guardProxyPort as number) > 65535)) {
     throw new Error('guardProxyPort must be an integer from 1024 to 65535');
@@ -275,5 +284,5 @@ export function loadConfig(path: string): Config {
     protectedPaths: (protectedPathsRaw as string[]).map((path) => resolve(path)),
     gitExecutable: value.gitExecutable === undefined ? undefined : resolve(value.gitExecutable as string), bridge,
     mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
-    browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote };
+    browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote, ...(shell ? { shell } : {}) };
 }

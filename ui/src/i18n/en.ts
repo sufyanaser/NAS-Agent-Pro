@@ -1,5 +1,8 @@
 import { bridgeEn } from './bridge.en';
 import { computerEn } from './computer.en';
+import { monitorEn } from './monitor.en';
+import { notifyEn } from './notify.en';
+import { execlogEn } from './execlog.en';
 import { wizardEn } from './wizard.en';
 import { workspaceEn } from './workspace.en';
 import { voiceEn } from './voice.en';
@@ -290,7 +293,7 @@ export const en = {
   'cmd.cancelAsk': 'Cancel {kind} {id}? Type /cancel {prefix} yes to do it.',
   'cmd.haltAsk': 'This stops new tasks from starting. Type /halt yes to do it.',
   'cmd.resumeAsk': 'This lets tasks start again. Type /resume yes to do it.',
-  ...computerEn, ...bridgeEn, ...wizardEn, ...workspaceEn, ...skillsEn,
+  ...computerEn, ...bridgeEn, ...wizardEn, ...workspaceEn, ...skillsEn, ...monitorEn, ...notifyEn, ...execlogEn,
 } as const;
 
 export type MessageKey = keyof typeof en;

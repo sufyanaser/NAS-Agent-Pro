@@ -8,7 +8,8 @@ import { execute, type JobServices } from './operations.js';
 import { startLocalMcpHttp } from './mcp-http.js';
 import { startRelayClient, type RelayClient } from './relay-client.js';
 import { McpHub } from './mcp-hub.js';
-import { AgentEvents } from './events.js';
+import { AgentEvents, sessionFeed } from './events.js';
+import { ActivityLog } from './activity-log.js';
 import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
 import { createWorkbenches, type Workbenches } from './workbench.js';
 import { readStop } from './desktop-guard.js';
@@ -28,7 +29,8 @@ function acquireLock(stateDir: string): () => void {
 }
 
 type Executor = (job: Job, policy: ExecutionPolicy, signal: AbortSignal, config: Config, services?: JobServices) => Promise<string>;
-export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void }
+/** activityLogDir: where the activity log (src/activity-log.ts) is written; without it nothing is logged, so tests leave no files behind. */
+export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void; activityLogDir?: string }
 
 const SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'];
 
@@ -46,6 +48,7 @@ export class Daemon {
   private relay?: RelayClient;
   private guardProxy?: GuardProxy;
   private lastHalted?: boolean;
+  private activity?: ActivityLog;
   private readonly hub: McpHub;
   private readonly benches: Workbenches;
   /** Live feed for a desktop UI or monitor. Nothing in the daemon depends on a listener being present. */
@@ -71,6 +74,7 @@ export class Daemon {
     this.active = controller;
     if (this.stopping) controller.abort();
     let interruption: 'cancel' | 'halt' | 'desktop-stop' | undefined;
+    let completedResult: string | undefined;
     const checkStop = (): void => {
       if (this.ledger.get(job.id)?.cancelRequested) { interruption = 'cancel'; controller.abort(); }
       else if (readStop(this.config.stateDir).stopped) { interruption = 'desktop-stop'; controller.abort(); }
@@ -85,6 +89,7 @@ export class Daemon {
       this.events.emit({ type: 'task.started', at: new Date().toISOString(), id: job.id, kind: job.kind, origin: job.origin ?? 'local', attempt: job.attempts });
       const result = await this.executor(job, policy, controller.signal, this.config,
         { bridge: (job.origin === 'remote' ? this.benches.remote : this.benches.local)?.bridge, computer: this.benches.computerDriver });
+      completedResult = result;
       checkStop();
       // A completed external action cannot be rolled back by cancellation.
       // Never report a job as successful once the emergency stop was observed.
@@ -93,6 +98,10 @@ export class Daemon {
     } catch (error) {
       if (this.ledger.get(job.id)?.cancelRequested || interruption === 'cancel') this.ledger.finish(job.id, 'cancelled', null, 'Cancelled');
       else if (interruption === 'desktop-stop') this.ledger.finish(job.id, 'cancelled', null, 'Cancelled by desktop emergency stop; inspect any external side effects before retrying');
+      else if (controller.signal.aborted && completedResult !== undefined) {
+        const reason = this.stopping ? 'Daemon stopping' : 'Halt switch set';
+        this.ledger.finish(job.id, 'cancelled', completedResult, `${reason} after executor completion; inspect any external side effects; no automatic retry`);
+      }
       else if (controller.signal.aborted) {
         const reason = this.stopping ? 'Daemon stopping' : 'Halt switch set';
         const status = this.ledger.requeue(job.id, reason);
@@ -114,6 +123,8 @@ export class Daemon {
       this.ledger.recover();
       // No command survives a restart: runs still marked as running belong to the previous process.
       for (const bench of [this.benches.local, this.benches.remote]) bench?.sessions?.recoverRuns();
+      // The activity log follows the same two feeds as the desktop UI (the daemon's events and the session runs); it never affects a run.
+      if (this.options.activityLogDir) { this.activity = new ActivityLog(this.options.activityLogDir, this.options.log); this.activity.attach(this.events, sessionFeed); }
       this.benches.monitor?.start(); // read-only following of watched conversations
       if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events, this.benches.local,
         { onerror: (error) => this.options.log?.(`mcp-http error: ${error.message}`) });
@@ -148,6 +159,7 @@ export class Daemon {
     } finally {
       if (handleSignals) for (const signal of SIGNALS) process.removeListener(signal, onSignal);
       this.events.emit({ type: 'daemon.stopping', at: new Date().toISOString() });
+      this.activity?.close();
       await this.hub.close().catch(() => undefined);
       if (this.guardProxy) await this.guardProxy.close().catch(() => undefined);
       if (this.relay) await this.relay.close().catch(() => undefined);

@@ -16,6 +16,9 @@ remote/
 .claude/
 release/
 
+# The daemon's activity log (scripts and outputs of this PC): never committed.
+logs/
+
 # Desktop UI build output and the hash-checked copies of the NASai assets (copied by ui/scripts/sync-assets.mjs, never committed).
 ui/dist/
 ui/dist-electron/

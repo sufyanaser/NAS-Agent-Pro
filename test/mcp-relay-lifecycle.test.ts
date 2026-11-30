@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createMcpHandler } from '@modelcontextprotocol/server';
+import type { Client } from '@modelcontextprotocol/client';
 import { Ledger } from '../src/ledger.js';
 import { ExecutionPolicy } from '../src/policy.js';
 import { createNasMcpServer, memoizedShutdown } from '../src/mcp-server.js';
 import { DEVICE_TOKEN_FILE, answerRelayRpc, standardMcpHeaders, startRelayClient } from '../src/relay-client.js';
 import { HubHealth } from '../src/hub-health.js';
+import { McpHub } from '../src/mcp-hub.js';
 import { startLocalMcpHttp, UI_EVENTS_TOKEN_FILE } from '../src/mcp-http.js';
 import { AgentEvents } from '../src/events.js';
 import { createWorkbenches } from '../src/workbench.js';
@@ -201,6 +203,22 @@ test('HubHealth prevents unhandled rejection after timeout and refresh bypasses 
   } finally {
     process.removeListener('unhandledRejection', onUnhandled);
   }
+});
+
+test('hub drops a terminated session without replaying a tool call', async () => {
+  const hub = new McpHub([{ name: 'editor', transport: 'http', url: 'http://127.0.0.1:3333/mcp', allowedTools: ['edit'], }]);
+  let invocations = 0;
+  let closes = 0;
+  const client = {
+    listTools: async () => ({ tools: [{ name: 'edit' }] }),
+    callTool: async () => { invocations += 1; throw new Error('Session terminated'); },
+    close: async () => { closes += 1; },
+  } as unknown as Client;
+  (hub as unknown as { clients: Map<string, Promise<Client>> }).clients.set('editor', Promise.resolve(client));
+  await assert.rejects(hub.callTool('editor', 'edit', { text: 'once' }), /Session terminated/);
+  assert.equal(invocations, 1);
+  assert.equal(closes, 1);
+  assert.equal(hub.describe()[0]?.connected, false);
 });
 
 test('mcp-http accepts query params, reports onerror, and closes cleanly with open SSE streams', async () => {

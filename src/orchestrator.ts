@@ -57,7 +57,7 @@ const within = z.number().int().min(0).max(15_000).optional().describe('Keep che
 export const ExpectationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('result'), path: z.string().max(200).describe('Dotted path in the step result, for example window.title or windows.0.handle; empty for the whole result'),
     equals: z.unknown().optional(), contains: z.string().max(500).optional(), matches: pattern.optional(), exists: z.boolean().optional() }),
-  z.object({ type: z.literal('window'), app: z.string().regex(/^[a-z0-9._-]{1,60}\.exe$/i), title: z.string().max(200).optional().describe('Text the title contains (case-insensitive)'),
+  z.object({ type: z.literal('window'), app: z.string().regex(/^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i), title: z.string().max(200).optional().describe('Text the title contains (case-insensitive)'),
     titleMatches: pattern.optional(), exists: z.boolean().optional().describe('false: expect no such window'), withinMs: within }),
   z.object({ type: z.literal('text'), window: handle, name: z.string().max(200).optional(), automationId: z.string().max(200).optional(), controlType: z.string().max(60).optional(),
     equals: z.string().max(5_000).optional(), contains: z.string().max(500).optional(), matches: pattern.optional(), withinMs: within }),
@@ -485,17 +485,15 @@ export class TaskOrchestrator {
     return this.report(id);
   }
 
-  /** Immediately aborts every running plan on this orchestrator when emergency stop or daemon halt triggers. */
+  /** Latches cancellation of each active plan; an in-flight external action may already have taken effect. */
   cancelActive(): number {
     if (this.closed) return 0;
     let count = 0;
     for (const id of [...this.active.keys()]) {
-      if (this.endIfStopped(id)) {
-        count += 1;
-      } else {
-        this.db.prepare('UPDATE desktop_tasks SET cancel_requested = 1, updated_at = ? WHERE id = ?').run(now(), id);
-        count += 1;
-      }
+      if (this.terminal(id)) continue;
+      this.db.prepare('UPDATE desktop_tasks SET cancel_requested = 1, updated_at = ? WHERE id = ?').run(now(), id);
+      this.endIfStopped(id);
+      count += 1;
     }
     return count;
   }
@@ -527,8 +525,7 @@ export class TaskOrchestrator {
     const plan = json<Plan>(this.task(id).plan, { steps: [] });
     const first = Number(this.task(id).next_step);
     for (let index = first; index < plan.steps.length; index++) {
-      if (this.closed) return;
-      if (this.endIfStopped(id)) return;
+      if (this.ended(id)) return;
       if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
       let outcome = await this.runStep(id, plan, index, index === first ? options.approvalId : undefined);
       // A step that failed in a way a later attempt can cure (host restarting, application not answering): read-only steps are tried again by themselves, a few
@@ -547,26 +544,25 @@ export class TaskOrchestrator {
           return;
         }
         await this.sleep(id, Math.min(MAX_RETRY_WAIT_MS, Math.max(Number(failed.retry_after_ms ?? 0), backoffDelay(retries, { baseMs: this.retryBaseMs, capMs: MAX_RETRY_WAIT_MS }))));
-        if (this.closed) return;
-        if (this.endIfStopped(id)) return;
+        if (this.ended(id)) return;
         if (Number(this.task(id).cancel_requested) === 1) { this.finish(id, 'cancelled', 'Cancelled by the caller before this step'); return; }
         outcome = await this.runStep(id, plan, index, undefined);
       }
       if (outcome === 'recoverable') outcome = 'failed';
-      if (this.closed) return;
+      if (this.ended(id)) return;
+      if (this.endIfStopped(id)) return;
       if (outcome === 'approval') return;
       if (outcome === 'failed') {
-        if (this.endIfStopped(id)) return;
         if (!plan.steps[index]!.optional) {
           const step = this.db.prepare('SELECT error FROM desktop_task_steps WHERE task_id = ? AND idx = ?').get(id, index) as Row;
           this.finish(id, 'failed', `Step ${index + 1} (${plan.steps[index]!.tool}) failed: ${String(step.error ?? 'unknown error')}`);
           return;
         }
       }
-      if (this.endIfStopped(id)) return;
+      if (this.ended(id)) return;
       this.setTask(id, { next_step: index + 1 });
     }
-    if (this.endIfStopped(id)) return;
+    if (this.ended(id)) return;
     this.finish(id, 'succeeded');
   }
 
@@ -591,7 +587,7 @@ export class TaskOrchestrator {
     this.db.prepare("UPDATE desktop_task_steps SET status = 'running', attempts = attempts + 1, operation_id = ?, started_at = ?, finished_at = NULL, error = NULL, error_code = NULL, recoverable = NULL, retry_after_ms = NULL, fallback = NULL WHERE task_id = ? AND idx = ?")
       .run(`${id}:${index}:${attempt}`, now(), id, index);
     const save = (status: StepStatus, fields: { args?: unknown; result?: string; window?: unknown; error?: string; approvalId?: string; expectations?: ExpectationOutcome[]; evidence?: EvidenceItem[] }) => {
-      if (this.closed) return;
+      if (this.ended(id)) return;
       this.db.prepare(`UPDATE desktop_task_steps SET status = ?, args = ?, result = ?, window = ?, error = ?, approval_id = ?, expectations = ?, evidence = ?, audit_ids = ?,
         finished_at = ?, duration_ms = ? WHERE task_id = ? AND idx = ?`).run(status, fields.args === undefined ? null : JSON.stringify(fields.args), fields.result ?? null,
         fields.window === undefined ? null : JSON.stringify(fields.window), fields.error?.slice(0, 1_000) ?? null, fields.approvalId ?? null,
@@ -609,7 +605,7 @@ export class TaskOrchestrator {
     try { reply = await this.options.caller.call(step.tool, approvalId ? { ...args, approvalId } : args); } catch (error) {
       reply = { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: error instanceof Error ? error.message : String(error) }) }] };
     }
-    if (this.closed) return 'failed';
+    if (this.ended(id)) return 'failed';
     const { value } = parseReply(reply);
     const evidenceOnFailure = plan.evidenceOnFailure !== false;
 
@@ -632,9 +628,11 @@ export class TaskOrchestrator {
     }
 
     if (step.waitMs) await this.sleep(id, step.waitMs);
+    if (this.ended(id)) return 'failed';
     const own: Context = new Map(context);
     if (step.id) own.set(step.id, { result: value, window: null });
     const { outcomes, window } = await this.check(id, step, value, own);
+    if (this.ended(id)) return 'failed';
     const failed = outcomes.find((outcome) => !outcome.passed);
     const evidence: EvidenceItem[] = [];
     if (typeof value.captureId === 'string') evidence.push({ kind: 'capture', tool: step.tool, captureId: value.captureId, picture: value.picture, reason: 'step', at: now() });
@@ -661,10 +659,12 @@ export class TaskOrchestrator {
     const needTools = (step.expect ?? []).some((expectation) => expectation.type === 'window' || expectation.type === 'text');
     const availableTools = needTools ? await this.options.caller.tools() : [];
     for (const [index, expectation] of (step.expect ?? []).entries()) {
+      if (this.ended(id)) break;
       const deadline = Date.now() + ('withinMs' in expectation ? expectation.withinMs ?? 0 : 0);
       let checks = 0;
       let outcome: Omit<ExpectationOutcome, 'index' | 'checks'> & { window?: Record<string, unknown> };
       for (;;) {
+        if (this.ended(id)) return { outcomes, window };
         checks += 1;
         try { outcome = await this.evaluate(expectation, value, context, availableTools); } catch (error) {
           outcome = { type: expectation.type, passed: false, detail: error instanceof Error ? error.message : String(error) };
@@ -734,6 +734,7 @@ export class TaskOrchestrator {
   /** A picture of the window the step worked on, through the connection's own capture tool, so the same rules (and masking) apply. */
   private async capture(id: string, step: PlanStep, args: Record<string, unknown>, value: Record<string, unknown>, matched: Record<string, unknown> | undefined,
     context: Context, reason: EvidenceItem['reason'], show: boolean): Promise<EvidenceItem | undefined> {
+    if (this.ended(id)) return undefined;
     const at = now();
     let window: unknown;
     try { window = step.evidence?.window !== undefined ? resolve(step.evidence.window, context) : undefined; } catch (error) {
@@ -744,12 +745,14 @@ export class TaskOrchestrator {
     window ??= [args.window, stepArgs?.window, targetArgs?.window, valueAt(value, 'window.handle'), matched?.handle].find((item) => typeof item === 'number');
     if (typeof window !== 'number') return reason === 'failure' ? undefined : { kind: 'capture', reason, error: 'No window to picture for this step; name one in evidence.window', at };
     const tools = await this.options.caller.tools();
+    if (this.ended(id)) return undefined;
     const tool = tools.includes('desktop_capture') ? 'desktop_capture' : tools.includes('computer_screenshot') ? 'computer_screenshot' : undefined;
     if (!tool) return { kind: 'capture', reason, window, error: 'This connection has no picture tool', at };
     let reply: ToolReply;
     try { reply = await this.options.caller.call(tool, tool === 'desktop_capture' ? { target: { type: 'window', window } } : { window }); } catch (error) {
       return { kind: 'capture', tool, reason, window, error: error instanceof Error ? error.message : String(error), at };
     }
+    if (this.ended(id)) return undefined;
     const { value: meta, images, meta: metaText } = parseReply(reply);
     if (reply.isError) return { kind: 'capture', tool, reason, window, error: typeof meta.error === 'string' ? meta.error : 'The picture failed', at };
     if (show && images.length > 0 && !this.closed) this.pictures.set(id, [...(metaText ? [{ type: 'text' as const, text: metaText }] : []), images[0]!]);
@@ -772,8 +775,16 @@ export class TaskOrchestrator {
     this.db.prepare(`UPDATE desktop_tasks SET ${keys.map((key) => `${key} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((key) => fields[key]!), now(), id);
   }
 
+  private terminal(id: string): boolean {
+    return TERMINAL.includes(String(this.task(id).status) as TaskStatus);
+  }
+
+  private ended(id: string): boolean {
+    return this.closed || this.terminal(id) || this.endIfStopped(id);
+  }
+
   private finish(id: string, status: TaskStatus, error?: string): void {
-    if (this.closed) return;
+    if (this.closed || this.terminal(id)) return;
     this.setTask(id, { status, error: error?.slice(0, 1_000) ?? null, finished_at: now() });
     recordAudit(this.db, this.origin, 'desktop:task', `${status} ${id}${error ? `: ${error}` : ''}`);
   }
@@ -786,8 +797,11 @@ export class TaskOrchestrator {
   private endIfStopped(id: string): boolean {
     const state = isEmergencyStopped(this.options.stateDir, this.options.isHalted);
     if (!state.stopped) return false;
-    const status = String(this.task(id).status) as TaskStatus;
-    if (TERMINAL.includes(status)) return true;
+    if (this.terminal(id)) return true;
+    this.db.prepare('UPDATE desktop_tasks SET cancel_requested = 1, updated_at = ? WHERE id = ?').run(now(), id);
+    this.db.prepare("UPDATE desktop_task_steps SET status = 'interrupted', error = ?, finished_at = ? WHERE task_id = ? AND status = 'running'")
+      .run('Interrupted by emergency stop; this action may already have taken effect', now(), id);
+    this.pictures.delete(id);
     const detail = state.desktopStopped && state.desktop.at
       ? ` (${state.desktop.at}${state.desktop.by ? `, by ${state.desktop.by}` : ''}${state.desktop.reason ? `: ${state.desktop.reason}` : ''})`
       : '';

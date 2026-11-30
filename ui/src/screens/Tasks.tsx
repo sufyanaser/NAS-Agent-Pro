@@ -11,6 +11,7 @@ import { useRemote } from '../state/remote';
 import { useTaskEventKey } from '../state/task-events';
 import { stripAnsi } from '../state/text';
 import { useDetailFocus } from '../state/visibility';
+import { ExecutionLog } from './ExecutionLog';
 
 type Filter = 'all' | 'active' | 'succeeded' | 'failed' | 'cancelled';
 const FILTERS: readonly Filter[] = ['all', 'active', 'succeeded', 'failed', 'cancelled'];
@@ -68,7 +69,24 @@ function TaskDetail({ id, refreshKey }: { id: string; refreshKey: number }): Rea
   );
 }
 
+type View = 'log' | 'queue';
+
+/** The Tasks screen: the execution log (what conversations ran on this PC) first, and the daemon's task queue beside it. */
 export function Tasks(): ReactNode {
+  const { t } = useApp();
+  // A link with a status filter (#/tasks?status=failed) or ?view=queue opens the queue.
+  const [view, setView] = useState<View>(() => (hashParam(window.location.hash, 'view') === 'queue' || hashParam(window.location.hash, 'status') ? 'queue' : 'log'));
+  return (
+    <>
+      <div className="toolbar">
+        <Segmented<View> legend={t('execlog.viewLegend')} value={view} onChange={setView} options={[{ value: 'log', label: t('execlog.viewLog') }, { value: 'queue', label: t('execlog.viewQueue') }]} />
+      </div>
+      {view === 'log' ? <ExecutionLog /> : <TaskQueue />}
+    </>
+  );
+}
+
+function TaskQueue(): ReactNode {
   const { state, request, t, num, dateTime } = useApp();
   const online = state.link === 'online';
   const taskKey = useTaskEventKey();

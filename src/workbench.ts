@@ -114,7 +114,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const monitor = bridgeOn ? new BridgeMonitor(db) : undefined;
   const localBench: Workbench = {
     origin: 'local', config, policy: local, git: gitReady, browser, computer, vision,
-    sessions: new SessionService({ db, stateDir: config.stateDir, policy: local, config, origin: 'local', commands: nonShell(config) }),
+    sessions: new SessionService({ db, stateDir: config.stateDir, policy: local, config, origin: 'local', commands: nonShell(config), shell: config.shell?.enabled === true }),
     memory: new MemoryService(db, 'local'),
     bridge: bridgeOn ? new BridgeService({ db, config, policy: local, origin: 'local', monitor }) : undefined,
     integrations: new Integrations({ config, db, hub }),
@@ -130,7 +130,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       computer: switches.computer ? computer : undefined,
       vision: (switches.browser && browser) || (switches.computer && computer) ? vision : undefined,
       sessions: switches.sessions ? new SessionService({ db, stateDir: config.stateDir, policy: remote, config, origin: 'remote',
-        commands: switches.commands.filter((name) => nonShell(config).includes(name)) }) : undefined,
+        commands: switches.commands.filter((name) => nonShell(config).includes(name)), shell: config.shell?.enabled === true && switches.shell === true }) : undefined,
       memory: switches.memory ? new MemoryService(db, 'remote') : undefined,
       bridge: bridgeOn && switches.bridge ? new BridgeService({ db, config, policy: remote, origin: 'remote', monitor }) : undefined,
     };

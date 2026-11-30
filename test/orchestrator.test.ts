@@ -477,3 +477,40 @@ test('optional steps, cancellation and references to a missing value are reporte
     assert.equal(cancelled.steps![1]!.status, 'pending');
   } finally { orchestrator.close(); db.close(); }
 }));
+
+
+test('emergency-stopped in-flight plan remains terminal after rapid owner resume and late reply', async () => withRoot(async (root) => {
+  const stateDir = join(root, 'state');
+  const db = openStore(stateDir);
+  let entered!: () => void;
+  let release!: () => void;
+  const enteredPromise = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const calls: string[] = [];
+  const caller: DesktopCaller = {
+    tools: async () => ['computer_windows', 'computer_act'],
+    call: async (name): Promise<ToolReply> => {
+      calls.push(name);
+      if (calls.length === 1) { entered(); await gate; }
+      return reply({ ok: true });
+    },
+  };
+  const orchestrator = new TaskOrchestrator({ db, origin: 'local', stateDir, caller, pollMs: 20 });
+  try {
+    const started = await orchestrator.start({ steps: [
+      { tool: 'computer_windows', expect: [{ type: 'window', app: 'notepad.exe' }] },
+      { tool: 'computer_act' },
+    ] }, 0);
+    await enteredPromise;
+    const id = String(started.report.taskId);
+    setStop(stateDir, 'PC', 'regression stop');
+    assert.equal(orchestrator.cancelActive(), 1);
+    clearStop(stateDir);
+    release();
+    await orchestrator.idle();
+    const ended = (await orchestrator.status(id)).report;
+    assert.equal(ended.status, 'stopped');
+    assert.equal(calls.length, 1, 'neither an expectation call nor another step may execute');
+    await assert.rejects(orchestrator.continue(id, { resume: 'retry' }), /already stopped/);
+  } finally { release(); await orchestrator.idle(); orchestrator.close(); db.close(); }
+}));

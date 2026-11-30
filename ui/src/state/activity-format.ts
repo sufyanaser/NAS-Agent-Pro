@@ -20,5 +20,9 @@ export function describeEvent(lang: Lang, event: AgentEvent): Described {
     case 'task.requeued': return { group: 'tasks', tone: 'warn', id: event.id, text: t('event.task.requeued', { kind: kindName(t, event.kind), reason: event.reason }) };
     case 'halt.changed': return { group: 'system', tone: event.halted ? 'warn' : 'ok', text: t(event.halted ? 'event.halt.on' : 'event.halt.off') };
     case 'relay.changed': return { group: 'system', tone: event.connected ? 'ok' : 'warn', text: t(event.connected ? 'event.relay.up' : 'event.relay.down') };
+    case 'run.started': return { group: 'tasks', tone: 'idle', id: event.id, text: t('event.run.started', { command: event.command, origin: t(event.origin === 'local' ? 'origin.local' : 'origin.remote') }) };
+    case 'run.output': return { group: 'tasks', tone: 'idle', id: event.id, text: t('event.run.output') };
+    case 'run.finished': return { group: 'tasks', tone: event.status === 'succeeded' ? 'ok' : event.status === 'cancelled' ? 'idle' : 'bad', id: event.id, text: t('event.run.finished', { status: t(`monitor.status.${event.status}`) }) };
+    case 'approval.requested': return { group: 'tasks', tone: 'warn', id: event.id, text: t('event.approval.requested', { action: event.action }) };
   }
 }

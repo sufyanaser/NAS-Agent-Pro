@@ -12,6 +12,8 @@ import type { HostLike } from './desktop-host.js';
 import type { WindowManager } from './window-manager.js';
 import { ApprovalRequired, DesktopGuard, approvalAnswer, assertNotEmergencyStopped, deniedApps, listApprovals, readStop, setStop, tierFor, tierOfStep, type ApprovalAction } from './desktop-guard.js';
 import { registerInputTools, type DesktopGate, type InputControl } from './input-control.js';
+import { APP_NAME, requestApp } from './app-grants.js';
+import { publish } from './events.js';
 
 /**
  * Interactive browser and desktop tools for ChatGPT, built on components that already exist: the hosted Playwright MCP
@@ -433,7 +435,7 @@ export class ComputerFacade implements DesktopGate {
     const manage = this.guard.appsAt(origin, 'manage').length > 0;
     const approvalId = z.uuid().optional().describe('The approvalId from an approval_required answer, once the owner approved it');
     const wrap = async (action: () => Promise<unknown>) => { try { return response({ contentTrust: 'untrusted', notice: NOTICE, ...(await action() as object) }); } catch (error) { return fail(error); } };
-    const app = z.string().regex(/^[a-z0-9._-]{1,60}\.exe$/i).describe(`Process name of a permitted application: ${this.guard.appsAt(origin, 'manage').join(', ') || 'none'}`);
+    const app = z.string().regex(/^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i).describe(`Process name of a permitted application: ${this.guard.appsAt(origin, 'manage').join(', ') || 'none'}`);
     server.registerTool('desktop_apps', {
       description: `The permitted applications (${this.guard.appsAt(origin, 'observe').join(', ') || 'none'}): whether a launch path is known, how many processes run, and every open window with its handle, title, display, position, size and state. Window titles are untrusted.${manage ? '' : ' Launching, closing and moving windows are not enabled.'}`,
       inputSchema: z.object({}), annotations: READ,
@@ -503,6 +505,22 @@ export class VisionFacade {
         recordAudit(this.db, origin, 'desktop:view', `${captureId} ${tile ? `tile ${tile.col},${tile.row}` : region ? 'region' : 'whole'} ${Date.now() - started} ms`);
         return { content };
       } catch (error) { return failure(error); }
+    });
+    server.registerTool('desktop_request_app', {
+      description: 'Ask the owner to permit one more application for desktop control on this connection. Give its process name (for example illustrator.exe) and the tier: observe (see and read its windows) or interact (also act inside its windows). The first answer is approval_required with an approvalId: tell the owner which application and why; they approve it on the PC; then call again with the same arguments and that approvalId, and the application is permitted at once and stays permitted. Launching, closing and moving windows (manage) is granted only by the owner in the configuration. Terminals, script hosts, system consoles and credential stores cannot be requested.',
+      inputSchema: z.object({ app: z.string().regex(APP_NAME), tier: z.enum(['observe', 'interact']).default('interact'), approvalId: z.uuid().optional() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    }, ({ app, tier, approvalId }) => {
+      try {
+        if (!this.config) throw new Error('Desktop control is not configured on this PC');
+        return response(requestApp(this.config, this.db, origin, app, tier, approvalId));
+      }
+      catch (error) {
+        if (!(error instanceof ApprovalRequired)) return failure(error);
+        // A new request is announced to the live monitor so the owner sees it at once.
+        if (!approvalId) publish({ type: 'approval.requested', at: new Date().toISOString(), id: error.approval.id, origin, action: 'permit-app', detail: error.approval.detail });
+        return approvalAnswer(error.approval);
+      }
     });
     server.registerTool('desktop_status', {
       description: 'State of the desktop host behind screen pictures: whether it runs, how often it was started, and the latency of each action so far.',

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { DEFAULT_SETTINGS, type DaemonState, type FeedEntry, type NasBridge, type UiSettings } from '../../shared/contracts';
+import { appendFeed, DEFAULT_SETTINGS, type DaemonState, type FeedEntry, type NasBridge, type UiSettings } from '../../shared/contracts';
 import { directionOf, formatDateTime, formatNumber, formatTime, resolveLanguage, translate, type Lang, type MessageKey } from '../i18n';
 
 export type ResolvedTheme = 'light' | 'dark';
@@ -63,7 +63,7 @@ export function AppStateProvider({ bridge, children }: { bridge?: NasBridge; chi
       setState(snapshot.state); setFeed(snapshot.feed); setSettingsState(snapshot.settings); setSystemLanguage(snapshot.systemLanguage); setFirstRun(snapshot.firstRun === true);
     });
     const offState = bridge.onState((next) => setState(next));
-    const offEvent = bridge.onEvent((entry) => setFeed((current) => [...current.slice(-499), entry]));
+    const offEvent = bridge.onEvent((entry) => setFeed((current) => appendFeed(current, entry)));
     const offSettings = bridge.onSettings((next) => setSettingsState(next));
     return () => { active = false; offState(); offEvent(); offSettings(); };
   }, [bridge]);

@@ -1,7 +1,7 @@
 import type { ApiReply } from '../shared/api.js';
 import {
   type GitOperation, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseFileText, parseGit, parseListing, parseLocalCapabilities,
-  parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
+  parseActivity, parseActivityRun, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
 } from '../shared/api-workbench.js';
 import { readDesktopStatus, readHubHealth, readHubServers } from './daemon-reads.js';
 import type { SetupProbes } from './setup-probes.js';
@@ -112,6 +112,9 @@ export function validateWorkbenchRequest(value: unknown): WorkbenchRequest | nul
       return { method: 'ws.rollback', sessionId: session, ...(checkpoint !== undefined ? { checkpointId: checkpoint } : { all: true }), force: raw.force === true };
     }
     case 'ws.git': { const operation = validateGit(raw.operation); return session && operation ? { method: 'ws.git', sessionId: session, operation } : null; }
+    case 'activity.list': return { method: 'activity.list' };
+    case 'activity.run': return id(raw.runId) ? { method: 'activity.run', runId: raw.runId } : null;
+    case 'activity.close': return session ? { method: 'activity.close', sessionId: session } : null;
     case 'setup.local': return { method: 'setup.local' };
     case 'setup.config': return { method: 'setup.config' };
     case 'setup.remote': return { method: 'setup.remote' };
@@ -167,6 +170,13 @@ export async function handleWorkbenchApi(request: WorkbenchRequest, call: CallTo
       case 'ws.checkpoint': return answer('checkpoint_create', { sessionId: request.sessionId, name: request.name });
       case 'ws.rollback': { return answer('rollback', argsOf(request)); }
       case 'ws.git': return { ok: true, value: parseGit(await call('git', { sessionId: request.sessionId, operation: request.operation })) };
+      case 'activity.list': return { ok: true, value: parseActivity(await call('activity_list', {})) };
+      case 'activity.run': return { ok: true, value: parseActivityRun(await call('activity_run', { runId: request.runId })) };
+      case 'activity.close': {
+        const session = parseSession(await call('activity_close_session', { sessionId: request.sessionId }));
+        if (!session) throw new Error('The daemon answered with a session this window does not understand.');
+        return { ok: true, value: session };
+      }
       case 'setup.local': {
         const started = Date.now();
         const raw = await call('get_capabilities', {});

@@ -214,3 +214,38 @@ test('desktop emergency stop cancels an active queued job without automatically 
     fx.cleanup();
   }
 });
+
+
+test('halt observed after executor completion never automatically replays the completed job', async () => {
+  const fx = fixture();
+  const ledger = new Ledger(fx.config.stateDir);
+  let calls = 0;
+  const daemon = new Daemon(fx.config, { handleSignals: false, execute: async () => {
+    calls += 1; ledger.setHalted(true); return '{"completed":true}';
+  } });
+  const id = ledger.submit({ kind: 'verify_file', source: join(fx.config.readRoots[0]!, 'x') });
+  const running = daemon.run();
+  try {
+    await until(() => ledger.get(id)?.status === 'cancelled', 'terminal completion after halt');
+    assert.match(ledger.get(id)?.error ?? '', /no automatic retry/);
+    ledger.setHalted(false);
+    await new Promise((done) => setTimeout(done, 180));
+    assert.equal(calls, 1);
+    assert.equal(ledger.get(id)?.attempts, 1);
+  } finally { daemon.stop(); await running; ledger.close(); fx.cleanup(); }
+});
+
+test('shutdown observed after executor completion does not requeue completed work', async () => {
+  const fx = fixture();
+  const ledger = new Ledger(fx.config.stateDir);
+  const daemon: Daemon = new Daemon(fx.config, { handleSignals: false, execute: async () => {
+    daemon.stop(); return '{"completed":true}';
+  } });
+  const id = ledger.submit({ kind: 'verify_file', source: join(fx.config.readRoots[0]!, 'x') });
+  try {
+    await daemon.run();
+    assert.equal(ledger.get(id)?.status, 'cancelled');
+    assert.match(ledger.get(id)?.error ?? '', /no automatic retry/);
+    assert.equal(ledger.get(id)?.attempts, 1);
+  } finally { ledger.close(); fx.cleanup(); }
+});

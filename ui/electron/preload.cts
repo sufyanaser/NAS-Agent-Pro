@@ -36,6 +36,11 @@ const bridge: NasBridge = {
     setMode: (mode) => ipcRenderer.invoke('nas:set-mode', mode),
     dock: () => ipcRenderer.invoke('nas:dock'),
   },
+  // The approval window: how many requests wait (the main process hides the window at zero) and "bring it back" for the reminder.
+  approval: {
+    sync: (waiting) => ipcRenderer.send('nas:approval-sync', waiting),
+    show: () => ipcRenderer.send('nas:approval-show'),
+  },
   // Voice: fixed requests checked again in the main process (shared/voice.ts parseVoiceRequest); events go only to the window that listens.
   voice: {
     request: (request) => ipcRenderer.invoke('nas:voice', request),
