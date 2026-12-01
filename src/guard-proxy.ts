@@ -33,6 +33,9 @@ export async function startGuardProxy(options: NetGuardOptions, port = 0): Promi
     })();
   });
   server.on('connect', (request, client: Socket, head: Buffer) => {
+    // The HTTP server drops its own error handling for a CONNECT socket. Without a listener from the first moment, a reset from the browser
+    // (Edge does this when a task ends) during the host lookup below is an uncaught exception.
+    client.on('error', () => client.destroy());
     void (async () => {
       const match = /^(\[[0-9a-fA-F:.]+\]|[^:]+):(\d{1,5})$/.exec(request.url ?? '');
       const port = Number(match?.[2] ?? 0);

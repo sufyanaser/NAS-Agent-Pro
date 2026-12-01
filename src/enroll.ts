@@ -62,6 +62,9 @@ export async function registerDevice(config: Config, fetchImpl: typeof fetch = f
   }
 }
 
+/** How long to wait after the relay refuses (401/403/409). One minute: a relay fixed while the daemon runs is picked up quickly, and a refusal is still never hammered. */
+export const REGISTER_SLOW_RETRY_MS = 60_000;
+
 /** Registers in the background until the relay accepts, then stops. A refusal is retried slowly: the relay may be redeployed with enrollment enabled. */
 export function registerUntilAccepted(config: Config, log: (message: string) => void, options: { retryMs?: number; slowRetryMs?: number; fetchImpl?: typeof fetch } = {}): { stop(): void } {
   let stopped = false;
@@ -72,7 +75,7 @@ export function registerUntilAccepted(config: Config, log: (message: string) => 
     if (result.registered) { log('relay: device registered'); return; }
     log(`relay: registration not accepted yet (${result.error ?? 'unknown'})`);
     if (stopped) return;
-    timer = setTimeout(() => { void attempt(); }, /\b(401|403|409)\b/.test(result.error ?? '') ? (options.slowRetryMs ?? 300_000) : (options.retryMs ?? 20_000));
+    timer = setTimeout(() => { void attempt(); }, /\b(401|403|409)\b/.test(result.error ?? '') ? (options.slowRetryMs ?? REGISTER_SLOW_RETRY_MS) : (options.retryMs ?? 20_000));
     timer.unref();
   };
   void attempt();

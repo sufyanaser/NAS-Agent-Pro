@@ -19,6 +19,7 @@ import { listGrants, revokeGrants } from './shell.js';
 import { developerModeStatus, setDeveloperMode } from './developer-mode.js';
 import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
+import { stampLogLine } from './log-format.js';
 import { acquireInstance, DaemonAlreadyRunning, instanceDir, newInstanceRecord, type InstanceHandle } from './instance.js';
 
 /** Exit code of a second daemon start that was refused because one already runs; the Scheduled Task and the launcher treat it as "nothing to do". */
@@ -98,8 +99,8 @@ async function main(): Promise<void> {
       if (error instanceof DaemonAlreadyRunning) { console.error(`[nas-agent] ${error.message}`); process.exitCode = DAEMON_ALREADY_RUNNING_EXIT; return; }
       throw error;
     }
-    console.error(`[nas-agent] daemon ${build.version} (${build.commit.slice(0, 7)}) instance ${instance.record.instanceId} pid ${process.pid}`);
-    try { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`), activityLogDir: activityLogDir(config), instance }).run(); }
+    console.error(stampLogLine(`daemon ${build.version} (${build.commit.slice(0, 7)}) instance ${instance.record.instanceId} pid ${process.pid}`));
+    try { await new Daemon(config, { log: (message) => console.error(stampLogLine(message)), activityLogDir: activityLogDir(config), instance }).run(); }
     finally { instance.release(); }
     return;
   }
