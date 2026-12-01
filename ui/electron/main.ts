@@ -63,6 +63,15 @@ let voice: VoiceGlue | undefined;
 
 const configPath = (): string => resolve(process.env.NAS_AGENT_CONFIG ?? join(projectRoot, 'data', 'config.json'));
 
+/**
+ * The config that control commands (permissions, Developer Mode, owner controls) must use: the live daemon's own config, as the
+ * connection already resolves it. The packaged app's default (app\resources\data) does not exist, so using it fails with ENOENT.
+ */
+const controlConfigPath = (): string => {
+  const live = resolveConnection(configPath());
+  return 'error' in live ? (live.configPath ?? configPath()) : live.configPath;
+};
+
 /** This window's own build, read from VERSION.json of the install (written by the installer from the real Git commit); a development run says "unknown". */
 function appBuild(): { version: string; commit: string } { return readAppBuild(dirname(app.getAppPath()), app.getVersion()); }
 
@@ -77,7 +86,7 @@ function developerModeDeps(): Parameters<typeof enableDeveloperMode>[1] {
   const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
   return {
     run: (args) => {
-      const spec = devModeSpec(args, projectRoot, configPath());
+      const spec = devModeSpec(args, projectRoot, controlConfigPath());
       return spec ? runControl(spec) : Promise.resolve({ ok: false as const, error: 'Refused' });
     },
     pickFolder: async (defaultPath) => {
@@ -115,7 +124,7 @@ function permissionsDeps(): PermissionsDeps {
   };
   return {
     run: (args) => {
-      const spec = permissionsSpec(args, projectRoot, configPath());
+      const spec = permissionsSpec(args, projectRoot, controlConfigPath());
       return spec ? runControl(spec) : Promise.resolve({ ok: false as const, error: 'Refused' });
     },
     pickFile: () => open({ title: arabic ? 'اختر ملف الإعدادات السابق (config.json) لاستيراد صلاحياته' : 'Choose the earlier configuration (config.json) to import its permissions from', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] }),
@@ -349,7 +358,7 @@ app.whenReady().then(() => {
       return managePermissions(request as PermissionsControl, permissionsDeps());
     }
     // Halt and resume, and the desktop emergency stop, resume, approve and deny (approval ids must be UUIDs), and switching Developer Mode off: the daemon's own command line.
-    const spec = ownerControlSpec(method, projectRoot, configPath());
+    const spec = ownerControlSpec(method, projectRoot, controlConfigPath());
     if (!spec) return { ok: false, error: 'Only halt, resume and the desktop owner commands are allowed.' };
     const result = await runControl(spec);
     // The footer shows Developer Mode from the daemon's /health: read it again now so the chip disappears the moment the switch is off.
