@@ -30,6 +30,9 @@ jobs:
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'nasai-brand'
           gh release download brand-assets -R $env:GITHUB_REPOSITORY -p nasai-brand.zip -D $env:RUNNER_TEMP --clobber
+          # The public certificate the installer embeds (not secret); the build needs it even when it does not sign.
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          gh release download brand-assets -R $env:GITHUB_REPOSITORY -p NAS-CodeWorks-Signing.cer -D release --clobber
           Expand-Archive -Path (Join-Path $env:RUNNER_TEMP 'nasai-brand.zip') -DestinationPath $dir -Force
           "NASAI_ASSETS=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
