@@ -24,9 +24,9 @@ describe('approval countdown', () => {
 });
 
 describe('approval window settings', () => {
-  it('defaults keep the countdown off and the window at the bottom right', () => {
+  it('defaults keep the countdown off and the window at the top right, like the news toasts', () => {
     expect(DEFAULT_NOTIFICATIONS.countdown).toEqual({ enabled: false, action: 'deny' });
-    expect(DEFAULT_NOTIFICATIONS.placement).toBe('bottom-right');
+    expect(DEFAULT_NOTIFICATIONS.placement).toBe('top-right');
     expect(DEFAULT_NOTIFICATIONS.layout).toBe('detailed');
     expect(DEFAULT_NOTIFICATIONS.notice).toBe('focus');
   });

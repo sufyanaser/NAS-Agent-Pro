@@ -204,7 +204,7 @@ export interface SetupSettings { completedAt: string | null }
 export const DEFAULT_COMPANION: CompanionSettings = { enabled: true, speak: false, tray: true, docked: null };
 export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
   popup: true, sound: true, tone: 'tik', volume: 0.5, repeatSeconds: 60,
-  placement: 'bottom-right', layout: 'detailed', notice: 'focus', countdown: { enabled: false, action: 'deny' },
+  placement: 'top-right', layout: 'detailed', notice: 'focus', countdown: { enabled: false, action: 'deny' },
 };
 export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION, setup: { completedAt: null }, voice: DEFAULT_VOICE, notifications: DEFAULT_NOTIFICATIONS };
 

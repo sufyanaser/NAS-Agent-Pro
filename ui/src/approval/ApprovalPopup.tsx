@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import { notificationsOf, type ApprovalCountdownAction, type ApprovalLayout } from '../../shared/contracts';
+import { APPROVAL_COUNTDOWN_SECONDS, notificationsOf, type ApprovalCountdownAction, type ApprovalLayout } from '../../shared/contracts';
 import { formatDuration } from '../monitor/runs';
 import { useApp } from '../state/app-state';
 import { countdownLeft } from './countdown';
@@ -41,6 +41,12 @@ function Card({ view, now, busy, layout, countdown, onDecide }: {
         <p className="approval-countdown" role="timer" aria-live="off">
           {t(countdown.action === 'approve' ? 'approval.countdownApprove' : 'approval.countdownDeny', { seconds: countdown.left })}
         </p>
+      ) : null}
+      {countdown !== null ? (
+        // The thin bar under the card drains with the countdown, like the news toasts: full at 30 seconds, empty at zero.
+        <div className="approval-timer" aria-hidden="true">
+          <span style={{ transform: `scaleX(${Math.min(1, Math.max(0, countdown.left / APPROVAL_COUNTDOWN_SECONDS))})` }} />
+        </div>
       ) : null}
       <pre className="monitor-pre approval-script" data-kind="script" dir="ltr" tabIndex={0} aria-label={t('approval.script')}>{view.script}</pre>
       <div className="approval-actions">

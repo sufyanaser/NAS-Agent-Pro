@@ -726,3 +726,13 @@ Record each coherent development or modification task here. Use the date in Asia
 - Checks: UI typecheck PASS, lint PASS, vitest 431/431 PASS (new file `ui/test/renderer/approval-settings.test.ts`), UI build PASS. Electron relaunched from this worktree against the daemon config; a shell_run that needs approval was created and approved by the owner (approval `74915ca1`), and the script then ran (PASS).
 - NOT VERIFIED: screenshot of the new layout with a real waiting request; countdown auto-decision on screen; each placement and the quiet notice on screen; the Settings screen visually.
 - Note: the daemon (task NASAgentPro-Daemon) runs from the main checkout's `dist`, built at 17:48 today; the installed copy (`%LOCALAPPDATA%\Programs\NAS Agent Pro`) was stopped during the restart and is not running.
+
+## 2026-12-01 (later 2) — Claude (Claude Code session) — approval window at top right with a draining 30-second bar; clients told about the countdown
+
+- Owner's request (Arabic): top-right placement, countdown in the style of the news-radar toasts, and a clients' note that a request waits 30 seconds and is then decided automatically, so the connection is not cut.
+- The news-radar source was not found in the repositories on this PC or in the owner's GitHub (code search returned nothing); the look was matched to the owner's screenshot: dark card, coloured accent edge, thin bar that drains.
+- `ui/shared/contracts.ts`: default placement top-right (countdown default unchanged: off, deny). `ui/src/approval/ApprovalPopup.tsx`: draining bar scaled by seconds left out of 30. `ui/src/design/approval.css`: toast look, `approval-timer` bar.
+- `src/desktop-guard.ts`: the pending answer tells the client the owner's window counts down 30 seconds and then decides by itself, so it waits with approval_wait.
+- Checks: UI typecheck PASS, lint PASS, vitest 431/431 PASS; root typecheck PASS, npm test 235/235 PASS. A request created and decided within the countdown (approved, script ran) PASS.
+- NOT VERIFIED: the new card's screenshot (the approval window did not show in the capture); the daemon text (src/desktop-guard.ts) is only in this branch: the running daemon runs the main checkout's dist and needs that build to show the new text.
+- Note: a saved dragged position overrides the placement; use "إعادة موضع النافذة" in Settings to move it to top right.

@@ -7,6 +7,13 @@
 - NOT VERIFIED: the new layout and the countdown on screen with a live waiting request; placements and the quiet notice on screen; the Settings screen visually.
 - Next: create a waiting request with the countdown turned on and check the countdown and the automatic decision on screen; then check each placement.
 
+## 2026-12-01 (later 2) — approval window top right, 30-second countdown bar, client note (Claude session, branch `claude/tool-setup-approval-03ee7f`)
+
+- Top-right default, a bar draining over 30 seconds, and the pending answer tells clients that the owner window decides by itself after 30 seconds.
+- PASS: UI typecheck, lint, vitest 431/431; root typecheck and tests 235/235; a request decided within the countdown and the script ran.
+- NOT VERIFIED: a screenshot of the new card; the daemon text needs the main checkout build (the daemon runs from there).
+- Next: owner confirms the card on screen; then the daemon build from the branch once merged.
+
 ## 2026-12-01 — tool activation check and approval hold for ChatGPT and Claude (Claude session, branch `claude/tool-setup-approval-03ee7f`)
 
 - Worktree `tool-setup-approval-03ee7f` at `c9c1f73`; no code changed; `npm ci` run here (node_modules and dist are local, not committed).

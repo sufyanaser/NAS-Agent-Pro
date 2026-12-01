@@ -239,6 +239,7 @@ export async function awaitDecision(db: DatabaseSync, origin: string, id: string
 /** What a client does next with a request in each state. The owner's continuity rule: an approval never ends the task. */
 const APPROVAL_NEXT: Record<Approval['status'], string> = {
   pending: 'Not a failure and not the end of the task. Record this step as PENDING_APPROVAL and go on now with every part of the request that does not depend on it. '
+    + 'The owner\'s approval window counts down 30 seconds and then decides by itself (approved or denied, as the owner set it), so the wait is short. '
     + 'Then call approval_wait with this approvalId (it waits up to 18 seconds; repeat it up to 6 times). When it answers approved, call the same tool again with exactly the same arguments and this approvalId. '
     + 'If it is still pending after that, finish with a report that lists this step as PENDING_APPROVAL with what it does and this approvalId. Never end your answer only because an approval is waiting.',
   approved: 'Approved by the owner. Call the same tool again now with exactly the same arguments and this approvalId; it runs once.',
