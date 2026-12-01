@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { DEVELOPER_COVERED_REASONS, DEVELOPER_MODE_FILE, developerModeCovers, developerModeStatus, setDeveloperMode } from '../src/developer-mode.js';
 import { classifyScript } from '../src/shell.js';
@@ -24,12 +24,35 @@ function fixture(withMode = true): { root: string; work: string; other: string; 
 
 const reasons = (config: Config, script: string): string[] => classifyScript(config, script).reasons;
 
-test('developer mode is unavailable without the owner\'s config section and refuses to switch on', () => {
+test('developer mode without a config section: the write roots are the ceiling and the owner chooses the folder when switching on', () => {
   const fx = fixture(false);
   try {
-    assert.deepEqual(developerModeStatus(fx.config), { available: false, active: false, workspaces: [] });
-    assert.throws(() => setDeveloperMode(fx.config, true), /not available/);
+    assert.deepEqual(developerModeStatus(fx.config), { available: true, active: false, workspaces: [], roots: [resolve(fx.root)] });
+    assert.throws(() => setDeveloperMode(fx.config, true), /needs a project folder/, 'no folder named: nothing is guessed');
     assert.equal(existsSync(join(fx.config.stateDir, DEVELOPER_MODE_FILE)), false);
+    const t0 = Date.now();
+    for (const bad of [resolve(fx.root, '..'), fx.root.slice(0, 3), join(fx.root, 'missing'), 'relative', fx.config.stateDir, join(fx.root, 'state', 'inner')]) {
+      assert.throws(() => setDeveloperMode(fx.config, true, 1, t0, [bad]), /cannot be switched on|absolute/, bad);
+    }
+    const on = setDeveloperMode(fx.config, true, 1, t0, [fx.other]);
+    assert.equal(on.active, true);
+    assert.deepEqual(on.workspaces, [resolve(fx.other)]);
+    assert.equal(developerModeCovers(fx.config, ['deletes recursively, by force or by wildcard'], fx.other, 'Remove-Item dist -Recurse', t0), true, 'only the chosen folder');
+    assert.equal(developerModeCovers(fx.config, ['deletes recursively, by force or by wildcard'], fx.work, 'Remove-Item dist -Recurse', t0), false, 'not its sibling');
+    assert.equal(setDeveloperMode(fx.config, false, undefined, t0).active, false);
+  } finally { fx.cleanup(); }
+});
+
+test('developer mode with a config list: the list is the ceiling and the default; a folder outside it is refused', () => {
+  const fx = fixture();
+  try {
+    const t0 = Date.now();
+    assert.throws(() => setDeveloperMode(fx.config, true, 1, t0, [fx.other]), /outside the folders the configuration allows/);
+    assert.equal(setDeveloperMode(fx.config, true, 1, t0).active, true, 'no folder named: the configured one');
+    assert.deepEqual(developerModeStatus(fx.config, t0).workspaces, [resolve(fx.work)]);
+    // A config narrowed after the switch went on narrows the switch too.
+    fx.config.developerMode = { workspaces: [fx.other] };
+    assert.equal(developerModeStatus(fx.config, t0).active, false);
   } finally { fx.cleanup(); }
 });
 

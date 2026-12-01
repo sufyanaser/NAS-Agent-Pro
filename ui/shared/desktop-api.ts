@@ -106,10 +106,13 @@ export type DesktopControl =
   | { method: 'desktop-resume' }                  // cli.js desktop-resume
   | { method: 'desktop-approve'; id: string }     // cli.js desktop-approve <uuid>
   | { method: 'desktop-deny'; id: string }        // cli.js desktop-deny <uuid>
-  | { method: 'dev-mode-off' };                   // cli.js dev-mode off (Developer Mode is switched on only from the daemon's own command line)
+  | { method: 'dev-mode-off' }                    // cli.js dev-mode off, at once
+  | { method: 'dev-mode-on'; hours: number };     // only the length: the main process asks the owner for the folder and the consent (electron/dev-mode.ts), then runs cli.js dev-mode on
 export type ControlRequest = 'halt' | 'resume' | DesktopControl;
 
 export const MAX_STOP_REASON = 200;
+/** The longest Developer Mode session the window may ask for (the daemon's own limit, src/developer-mode.ts MAX_DEVELOPER_HOURS). */
+export const MAX_DEV_HOURS = 24;
 
 /** Checks an owner command from the renderer. Anything else, including an approval id that is not a UUID, is refused (null). */
 export function validateControl(value: unknown): ControlRequest | null {
@@ -119,6 +122,7 @@ export function validateControl(value: unknown): ControlRequest | null {
   switch (raw.method) {
     case 'desktop-resume': return { method: 'desktop-resume' };
     case 'dev-mode-off': return { method: 'dev-mode-off' };
+    case 'dev-mode-on': return Number.isInteger(raw.hours) && (raw.hours as number) >= 1 && (raw.hours as number) <= MAX_DEV_HOURS ? { method: 'dev-mode-on', hours: raw.hours as number } : null;
     case 'desktop-stop': {
       if (raw.reason === undefined) return { method: 'desktop-stop' };
       if (typeof raw.reason !== 'string' || raw.reason.length > MAX_STOP_REASON || CONTROL_CHARS.test(raw.reason)) return null;

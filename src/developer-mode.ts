@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import type { Config } from './types.js';
@@ -8,9 +8,11 @@ import { gateScript, realOf } from './developer-gate.js';
  * Developer Mode: one central, owner-controlled policy that lets the shell run, without a new approval each time, the development
  * operations the owner pre-authorized, while everything sensitive keeps asking.
  *
- *  - Available only when the owner's config.json has a `developerMode` section; the config is protected state, no connection can edit it.
- *  - Switched on and off only on the PC (CLI `dev-mode`, the UI footer). The switch is a file in the state directory that is read on every
- *    decision, so turning it off takes effect on the next script, with no restart. No tool, script or connection can reach the file.
+ *  - Switched on and off only on the PC: the CLI (`dev-mode on [hours] --workspace <folder>`) or the UI footer, whose "Enable" button asks
+ *    the Electron main process to show a folder picker and a native confirmation before it runs that command. The folder must lie inside
+ *    the ceiling in config.json (`developerMode.workspaces`, else the write roots); the config is protected state and is never edited.
+ *    The switch is a file in the state directory, with the chosen folders and the expiry, read on every decision, so turning it off takes
+ *    effect on the next script, with no restart. No tool, script or connection can reach the file.
  *  - Time limited: it expires on its own (default 8 hours, at most 24) and an unreadable or expired file means "off".
  *  - Narrow: it covers only the held reasons listed in DEVELOPER_COVERED_REASONS, only for a session workspace inside the authorized
  *    folders, and only for a script that src/developer-gate.ts accepts. That gate does not read PowerShell: it accepts a short list of known
@@ -28,15 +30,18 @@ export const MAX_DEVELOPER_HOURS = 24;
 export const DEVELOPER_COVERED_REASONS: readonly string[] = ['starts another interpreter', 'deletes recursively, by force or by wildcard'];
 
 export interface DeveloperModeStatus {
-  /** The config has a `developerMode` section with at least one usable authorized folder. */
+  /** There is a folder the owner may authorize: the `developerMode.workspaces` of the config, or else its write roots. */
   available: boolean;
   active: boolean;
   enabledAt?: string;
   expiresAt?: string;
+  /** The folders in force while it is on; empty while it is off. */
   workspaces: string[];
+  /** The ceiling: a folder chosen when switching on must lie inside one of these. */
+  roots: string[];
 }
 
-interface DeveloperModeFile { enabled: true; enabledAt: string; expiresAt: string }
+interface DeveloperModeFile { enabled: true; enabledAt: string; expiresAt: string; workspaces?: string[] }
 
 const lower = (value: string): string => process.platform === 'win32' ? value.toLowerCase() : value;
 
@@ -62,10 +67,26 @@ function usableWorkspace(path: string, config: Config): boolean {
   return !protectedRoots(config).some((guarded) => within(full, guarded));
 }
 
-/** The folders the owner authorized: `developerMode.workspaces`, or the write roots when the section names none. Empty when the section is absent. */
+/** The ceiling for what the owner may authorize: `developerMode.workspaces` when the config names them, otherwise the write roots. */
+export function developerRoots(config: Config): string[] {
+  return (config.developerMode?.workspaces ?? config.writeRoots).map((path) => resolve(path));
+}
+
+/** The folders the config itself authorizes (`developerMode.workspaces`): the default when switching on names no folder. Empty without that list. */
 export function developerWorkspaces(config: Config): string[] {
-  if (!config.developerMode) return [];
-  return (config.developerMode.workspaces ?? config.writeRoots).map((path) => resolve(path)).filter((path) => usableWorkspace(path, config));
+  const listed = config.developerMode?.workspaces;
+  return listed ? listed.map((path) => resolve(path)).filter((path) => usableWorkspace(path, config)) : [];
+}
+
+/** A folder the owner may switch Developer Mode on for: a real folder, a project (not a drive, home or agent state), inside the ceiling. */
+export function developerFolderProblem(config: Config, path: string): string | undefined {
+  if (!isAbsolute(path)) return 'the folder must be an absolute path';
+  const full = resolve(path);
+  if (!existsSync(full) || !statSync(full).isDirectory()) return 'the folder does not exist';
+  if (!usableWorkspace(full, config)) return 'a drive, a top-level folder, the home folder and the agent\'s own folders cannot be authorized';
+  const real = realOf(full);
+  if (!developerRoots(config).some((root) => within(real, realOf(root)))) return 'the folder is outside the folders the configuration allows';
+  return undefined;
 }
 
 function readFile(config: Config): DeveloperModeFile | undefined {
@@ -74,25 +95,33 @@ function readFile(config: Config): DeveloperModeFile | undefined {
     if (!existsSync(path)) return undefined;
     const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<DeveloperModeFile>;
     if (value.enabled !== true || typeof value.enabledAt !== 'string' || typeof value.expiresAt !== 'string' || Number.isNaN(Date.parse(value.expiresAt)) || Number.isNaN(Date.parse(value.enabledAt))) return undefined;
+    if (value.workspaces !== undefined && (!Array.isArray(value.workspaces) || !value.workspaces.every((entry) => typeof entry === 'string'))) return undefined;
     return value as DeveloperModeFile;
   } catch { return undefined; }
 }
 
 export function developerModeStatus(config: Config, now = Date.now()): DeveloperModeStatus {
-  const workspaces = developerWorkspaces(config);
-  const available = workspaces.length > 0;
-  const file = available ? readFile(config) : undefined;
-  const active = file !== undefined && Date.parse(file.expiresAt) > now;
-  return { available, active, ...(active && file ? { enabledAt: file.enabledAt, expiresAt: file.expiresAt } : {}), workspaces };
+  const roots = developerRoots(config);
+  const file = roots.length > 0 ? readFile(config) : undefined;
+  // The folders in force are re-checked against today's ceiling, so a config that was narrowed since narrows the switch too.
+  const folders = file ? (file.workspaces ?? developerWorkspaces(config)).filter((path) => developerFolderProblem(config, path) === undefined) : [];
+  const active = file !== undefined && folders.length > 0 && Date.parse(file.expiresAt) > now;
+  return { available: roots.length > 0, active, ...(active && file ? { enabledAt: file.enabledAt, expiresAt: file.expiresAt } : {}), workspaces: active ? folders : [], roots };
 }
 
-/** Switches Developer Mode on (for `hours`) or off. Local owner action only: the caller is the CLI or the UI, never a connection. */
-export function setDeveloperMode(config: Config, on: boolean, hours = config.developerMode?.maxHours ?? DEFAULT_DEVELOPER_HOURS, now = Date.now()): DeveloperModeStatus {
+/**
+ * Switches Developer Mode on (for `hours`, for the folders named or else the config's own list) or off. Local owner action only: the
+ * caller is the CLI or the UI's native confirmation, never a connection.
+ */
+export function setDeveloperMode(config: Config, on: boolean, hours = config.developerMode?.maxHours ?? DEFAULT_DEVELOPER_HOURS, now = Date.now(), folders?: string[]): DeveloperModeStatus {
   const path = join(config.stateDir, DEVELOPER_MODE_FILE);
   if (!on) { rmSync(path, { force: true }); return developerModeStatus(config, now); }
-  if (developerWorkspaces(config).length === 0) throw new Error('Developer Mode is not available: add a "developerMode" section with a project folder to config.json first');
+  if (developerRoots(config).length === 0) throw new Error('Developer Mode is not available: the configuration names no folder it may be used in');
+  const chosen = (folders && folders.length > 0 ? folders : developerWorkspaces(config)).map((entry) => resolve(entry));
+  if (chosen.length === 0) throw new Error('Developer Mode needs a project folder: dev-mode on [hours] --workspace <folder>');
+  for (const folder of chosen) { const problem = developerFolderProblem(config, folder); if (problem) throw new Error(`Developer Mode cannot be switched on for ${folder}: ${problem}`); }
   if (!Number.isFinite(hours) || hours <= 0 || hours > MAX_DEVELOPER_HOURS) throw new Error(`Developer Mode lasts 1 to ${MAX_DEVELOPER_HOURS} hours`);
-  const file: DeveloperModeFile = { enabled: true, enabledAt: new Date(now).toISOString(), expiresAt: new Date(now + hours * 3_600_000).toISOString() };
+  const file: DeveloperModeFile = { enabled: true, enabledAt: new Date(now).toISOString(), expiresAt: new Date(now + hours * 3_600_000).toISOString(), workspaces: chosen };
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(file), { mode: 0o600 });
   renameSync(temp, path);

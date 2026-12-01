@@ -107,12 +107,20 @@ async function main(): Promise<void> {
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
   if (command === 'dev-mode') {
-    // The owner's switch, on the PC only: no connection has a tool for it. `dev-mode on [hours]`, `dev-mode off` (at once), `dev-mode status`.
+    // The owner's switch, on the PC only: no connection has a tool for it. `dev-mode on [hours] [--workspace <folder>]...`, `dev-mode off` (at once), `dev-mode status`.
     const action = rest[0] ?? 'status';
-    if (action === 'on') console.log(JSON.stringify(setDeveloperMode(config, true, rest[1] === undefined ? undefined : Number(rest[1]))));
+    if (action === 'on') {
+      const folders: string[] = []; let hours: number | undefined;
+      for (let i = 1; i < rest.length; i += 1) {
+        if (rest[i] === '--workspace') { const folder = rest[i + 1]; if (!folder) throw new Error('--workspace needs a folder'); folders.push(folder); i += 1; }
+        else if (hours === undefined && /^\d+(?:\.\d+)?$/.test(rest[i]!)) hours = Number(rest[i]);
+        else throw new Error('Usage: dev-mode on [hours] [--workspace <folder>]...');
+      }
+      console.log(JSON.stringify(setDeveloperMode(config, true, hours, undefined, folders)));
+    }
     else if (action === 'off') console.log(JSON.stringify(setDeveloperMode(config, false)));
     else if (action === 'status') console.log(JSON.stringify(developerModeStatus(config)));
-    else throw new Error('Usage: dev-mode on [hours] | off | status');
+    else throw new Error('Usage: dev-mode on [hours] [--workspace <folder>]... | off | status');
     return;
   }
   if (command === 'engines') {

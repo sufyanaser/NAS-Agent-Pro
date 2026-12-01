@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,9 @@ import { Companion } from './companion.js';
 import { runControl } from './control.js';
 import { DaemonLink, resolveConnection } from './daemon-link.js';
 import { readAppBuild } from './instance.js';
-import { ownerControlSpec } from './desktop-api.js';
+import { devModeSpec, ownerControlSpec } from './desktop-api.js';
+import { enableDeveloperMode } from './dev-mode.js';
+import { validateControl } from '../shared/desktop-api.js';
 import { handleApi, mainWindowOnly } from './local-api.js';
 import { MonitorWindow } from './monitor.js';
 import { createProbes } from './setup-probes.js';
@@ -49,6 +51,36 @@ function appBuild(): { version: string; commit: string } { return readAppBuild(d
 function startLink(): DaemonLink {
   const options = { app: appBuild(), resolve: () => resolveConnection(configPath()) };
   return new DaemonLink(resolveConnection(configPath()), options);
+}
+
+/** The native side of "Enable Developer Mode": the owner's folder dialog and confirmation (electron/dev-mode.ts decides the order). */
+function developerModeDeps(): Parameters<typeof enableDeveloperMode>[1] {
+  const arabic = settings.load().language === 'ar' || (settings.load().language === 'system' && app.getLocale().toLowerCase().startsWith('ar'));
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  return {
+    run: (args) => {
+      const spec = devModeSpec(args, projectRoot, configPath());
+      return spec ? runControl(spec) : Promise.resolve({ ok: false as const, error: 'Refused' });
+    },
+    pickFolder: async (defaultPath) => {
+      const options = { title: arabic ? 'اختر مجلد المشروع لوضع المطوّر' : 'Choose the project folder for Developer Mode', properties: ['openDirectory' as const], ...(defaultPath ? { defaultPath } : {}) };
+      const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+      return picked.canceled ? undefined : picked.filePaths[0];
+    },
+    confirm: async ({ folder, hours }) => {
+      const options = {
+        type: 'warning' as const, buttons: arabic ? ['تفعيل', 'إلغاء'] : ['Enable', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+        title: arabic ? 'تفعيل وضع المطوّر' : 'Enable Developer Mode',
+        message: arabic ? `تفعيل وضع المطوّر لمدة ${hours} ساعة على هذا المجلد فقط؟` : `Enable Developer Mode for ${hours} hour(s) on this folder only?`,
+        detail: arabic
+          ? `${folder}\n\nيُشغَّل داخل المجلد: tests وbuild وحذف ملفات المشروع المسموح بها، دون طلب موافقة.\nلا يشمل: الأسرار، إعدادات الوكيل، مجلدات الحالة، الشبكة، والتثبيت. تبقى هذه تتطلب موافقتك.\nهذا ليس sandbox: ما يُشغَّل يعمل بصلاحياتك. يمكن إيقافه فوراً من الـ Footer.`
+          : `${folder}\n\nInside the folder, tests, builds and deleting allowed project files run without asking.\nNot covered: secrets, agent settings, state folders, network, installs. Those still need your approval.\nThis is not a sandbox: what runs has your rights. You can switch it off at once from the footer.`,
+      };
+      const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return answer.response === 0;
+    },
+    refresh: () => link.refreshIdentity(),
+  };
 }
 
 type Sender = 'main' | 'companion' | 'monitor' | 'approval' | null;
@@ -237,6 +269,13 @@ app.whenReady().then(() => {
   });
   ipcMain.handle(IPC.control, async (event, method: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
+    // Switching Developer Mode on is the one command that widens what the daemon may do: the folder and the consent come from native dialogs here, never from the page.
+    // Only the main window may ask for it.
+    const request = validateControl(method);
+    if (request !== null && typeof request === 'object' && request.method === 'dev-mode-on') {
+      if (senderOf(event) !== 'main') return { ok: false, error: 'Developer Mode can be switched on from the main window only.' };
+      return enableDeveloperMode(request.hours, developerModeDeps());
+    }
     // Halt and resume, and the desktop emergency stop, resume, approve and deny (approval ids must be UUIDs), and switching Developer Mode off: the daemon's own command line.
     const spec = ownerControlSpec(method, projectRoot, configPath());
     if (!spec) return { ok: false, error: 'Only halt, resume and the desktop owner commands are allowed.' };

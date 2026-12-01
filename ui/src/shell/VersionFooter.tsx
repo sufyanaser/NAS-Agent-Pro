@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../state/app-state';
 import { footerView, formatUptime } from './version-view';
 
+/** The length offered by the Enable button; the daemon's own configured maximum still applies. */
+const DEFAULT_DEV_HOURS = 8;
+
 /** The fixed bottom bar: the window's version, the connected daemon's version and port. Clicking the version opens the build details. */
 export function VersionFooter(): ReactNode {
   const { state, t, dateTime, bridge } = useApp();
@@ -16,6 +19,17 @@ export function VersionFooter(): ReactNode {
   const unknown = t('version.unknown');
   // Only what the connected daemon itself reports counts; an offline or older daemon shows nothing.
   const developer = daemon?.developerMode?.active ? daemon.developerMode : undefined;
+  const canEnable = !!daemon?.developerMode?.available && !daemon.developerMode.active;
+
+  // Only the length goes to the main process: it asks the owner for the folder and the confirmation in native dialogs.
+  const enableDeveloperMode = (): void => {
+    if (!bridge || switching) return;
+    setSwitching(true); setSwitchError(null);
+    void bridge.control({ method: 'dev-mode-on', hours: DEFAULT_DEV_HOURS }).then((reply) => {
+      setSwitching(false);
+      if (!reply.ok) setSwitchError(reply.error);
+    });
+  };
 
   const disableDeveloperMode = (): void => {
     if (!bridge || switching) return;
@@ -51,6 +65,12 @@ export function VersionFooter(): ReactNode {
           <span className="version-dev-chip" title={t('version.dev.hint')}>{t('version.dev.label')}</span>
           <button type="button" className="btn btn-ghost version-dev-off" disabled={switching} onClick={disableDeveloperMode}>{switching ? t('version.dev.disabling') : t('version.dev.disable')}</button>
           {switchError ? <span className="version-warn" role="alert">{t('version.dev.failed')}{switchError}</span> : null}
+        </span>
+      ) : null}
+      {canEnable ? (
+        <span className="version-dev">
+          <button type="button" className="btn btn-ghost version-dev-on" disabled={switching} title={t('version.dev.hint')} onClick={enableDeveloperMode}>{switching ? t('version.dev.enabling') : t('version.dev.enable')}</button>
+          {switchError ? <span className="version-warn" role="alert">{t('version.dev.enableFailed')}{switchError}</span> : null}
         </span>
       ) : null}
       {view.offline ? <span className="version-warn" role="status">{t('version.offline')}</span> : null}

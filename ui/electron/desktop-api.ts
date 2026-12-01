@@ -50,6 +50,12 @@ export async function handleDesktopRequest(request: DesktopRequest, call: CallTo
  * and deny of the daemon's command line (cli.js desktop-*). These are the owner's actions on the PC and never go through MCP, where a
  * local AI client could call them too. --config comes before the command so that no stop reason can be read as the config option.
  */
+/** The daemon command line for Developer Mode's own two words only (status, on), with --config first. Used by the main process after the owner chose the folder. */
+export function devModeSpec(args: string[], projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
+  if (args[0] !== 'dev-mode' || (args[1] !== 'status' && args[1] !== 'on')) return null;
+  return { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000 };
+}
+
 export function ownerControlSpec(value: unknown, projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
   const command = validateControl(value);
   if (!command) return null;
@@ -60,6 +66,8 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
     case 'desktop-stop': return { command: node, args: command.reason ? [...base, command.reason] : base, timeoutMs: 15_000 };
     case 'desktop-resume': return { command: node, args: base, timeoutMs: 15_000 };
     case 'dev-mode-off': return { command: node, args: [cli, '--config', configPath, 'dev-mode', 'off'], timeoutMs: 15_000 };
+    // Switching on needs the owner's folder and consent, which only the main process can ask for (electron/dev-mode.ts): never a plain command.
+    case 'dev-mode-on': return null;
     case 'desktop-approve': case 'desktop-deny': return { command: node, args: [...base, command.id], timeoutMs: 15_000 };
   }
 }

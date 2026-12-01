@@ -280,7 +280,7 @@ export interface NasBridge {
   /** One of the fixed, validated requests in shared/api.ts. */
   request<M extends ApiMethod>(request: Extract<ApiRequest, { method: M }>): Promise<ApiReply<ApiResults[M]>>;
   /** The owner's commands through the daemon's own command line: the halt switch, and the desktop emergency stop, resume and approvals (shared/desktop-api.ts). */
-  control(method: ControlRequest): Promise<ApiReply<{ output: string }>>;
+  control(method: ControlRequest): Promise<ApiReply<{ output: string; canceled?: boolean }>>;
   /** Brings the main window forward on a screen. Allowed from the companion. */
   openApp(screen?: ScreenId): void;
   /** Only the companion window may use these; they move and resize the companion window itself. */

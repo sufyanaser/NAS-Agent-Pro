@@ -174,3 +174,49 @@ describe('VersionFooter: Developer Mode', () => {
     expect(within(footer).getByRole('button', { name: 'تعطيل فوراً' })).toBeInTheDocument();
   });
 });
+
+describe('VersionFooter: enabling Developer Mode from the window', () => {
+  const dev = (developerMode?: { available: boolean; active: boolean; expiresAt?: string }): DaemonState => state({ diagnostics: diagnostics({}, developerMode ? { developerMode } : {}) });
+  const enable = (): HTMLElement => within(screen.getByRole('contentinfo')).getByRole('button', { name: /enable developer mode/i });
+
+  it('offers it only while it is off and the daemon says it can be switched on', async () => {
+    for (const mode of [{ available: false, active: false }, { available: true, active: true }, undefined]) {
+      const { unmount } = render(<AppStateProvider bridge={bridge(dev(mode))}><AppShell /></AppStateProvider>);
+      await screen.findByRole('navigation');
+      await act(async () => { await Promise.resolve(); });
+      expect(within(screen.getByRole('contentinfo')).queryByRole('button', { name: /enable developer mode/i })).toBeNull();
+      unmount();
+    }
+    await mount(dev({ available: true, active: false }));
+    expect(enable()).toBeEnabled();
+  });
+
+  it('sends only the length: the folder is chosen in the main process, never by this page', async () => {
+    const calls: unknown[] = [];
+    await mount(dev({ available: true, active: false }), undefined, undefined, async (method) => { calls.push(method); return { ok: true as const, value: { output: '{"active":true}' } }; });
+    fireEvent.click(enable());
+    await act(async () => { await Promise.resolve(); });
+    expect(calls).toEqual([{ method: 'dev-mode-on', hours: 8 }]);
+    expect(within(screen.getByRole('contentinfo')).queryByRole('alert')).toBeNull();
+  });
+
+  it('shows nothing when the owner cancels the folder or the confirmation', async () => {
+    await mount(dev({ available: true, active: false }), undefined, undefined, async () => ({ ok: true as const, value: { output: '', canceled: true } }));
+    fireEvent.click(enable());
+    await act(async () => { await Promise.resolve(); });
+    expect(within(screen.getByRole('contentinfo')).queryByRole('alert')).toBeNull();
+    expect(enable()).toBeEnabled();
+  });
+
+  it('says why it could not be switched on, and keeps the button for another try', async () => {
+    await mount(dev({ available: true, active: false }), undefined, undefined, async () => ({ ok: false as const, error: 'Developer Mode cannot be switched on for D:\\x: outside' }));
+    fireEvent.click(enable());
+    expect(await within(screen.getByRole('contentinfo')).findByRole('alert')).toHaveTextContent('cannot be switched on for D:\\x');
+    expect(enable()).toBeEnabled();
+  });
+
+  it('is written in Arabic when the window is Arabic', async () => {
+    await mount(dev({ available: true, active: false }), { ...DEFAULT_SETTINGS, language: 'ar' });
+    expect(within(screen.getByRole('contentinfo')).getByRole('button', { name: /تفعيل وضع المطوّر/ })).toBeInTheDocument();
+  });
+});
