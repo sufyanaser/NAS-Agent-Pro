@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
+import { buildInfo } from './build-info.js';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 import { Ledger } from './ledger.js';
@@ -80,7 +81,7 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
     return job && (origin === 'local' || job.origin === 'remote') ? job : null;
   };
   // Sent to the client at initialize. For a relay client (ChatGPT) it asks for the work to be done here, in the conversation that called.
-  const server = new McpServer({ name: 'nas-agent', version: '0.3.0' }, origin === 'remote' ? { instructions: REMOTE_INSTRUCTIONS } : undefined);
+  const server = new McpServer({ name: 'nas-agent', version: buildInfo().version }, origin === 'remote' ? { instructions: REMOTE_INSTRUCTIONS } : undefined);
   trackToolNames(server);
   const stateDir = options.config?.stateDir ?? options.workbench?.config.stateDir;
   const rawRegisterTool = server.registerTool.bind(server);
@@ -112,7 +113,7 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
   }, async () => {
     const roots = policy.roots();
     return response({
-      name: 'nas-agent', version: '0.3.0', connection: origin, taskKinds: kinds,
+      name: 'nas-agent', version: buildInfo().version, connection: origin, taskKinds: kinds,
       readRoots: roots.read, writeRoots: roots.write,
       engines: [...(options.config?.agentExecutables ? ['codex', 'claude'] : []),
         ...Object.entries(options.config?.engines ?? {}).filter(([, spec]) => origin === 'local' || !spec.write).map(([name]) => name)],

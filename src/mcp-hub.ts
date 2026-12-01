@@ -1,6 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { McpServerConfig } from './types.js';
+import { buildInfo } from './build-info.js';
 import type { ExecutionPolicy } from './policy.js';
 import { guardArguments, redactResult } from './hub-guard.js';
 
@@ -41,7 +42,7 @@ export class McpHub {
     let pending = this.clients.get(name);
     if (!pending) {
       pending = (async () => {
-        const client = new Client({ name: 'nas-agent-hub', version: '0.3.0' });
+        const client = new Client({ name: 'nas-agent-hub', version: buildInfo().version });
         let transport: StdioClientTransport | StreamableHTTPClientTransport;
         if (config.transport === 'stdio') {
           const env: Record<string, string> = {};
