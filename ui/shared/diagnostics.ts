@@ -7,6 +7,8 @@ export type DiagnosticIssue = (typeof DIAGNOSTIC_ISSUES)[number];
 export interface DaemonIdentity {
   instanceId: string; pid: number; port: number; version: string; commit: string; startedAt: string; uptimeSec: number;
   eventVersion: number; protocolVersion: number;
+  /** The central Developer Mode policy as the daemon reports it on /health; absent for a daemon that does not have it. */
+  developerMode?: { available: boolean; active: boolean; expiresAt?: string };
 }
 
 export interface DaemonDiagnostics {

@@ -13,6 +13,7 @@ import type { McpHub } from './mcp-hub.js';
 import { AGENT_EVENT_VERSION, sessionFeed, type AgentEvents } from './events.js';
 import type { Workbench } from './workbench.js';
 import type { InstanceRecord } from './instance.js';
+import { developerModeStatus } from './developer-mode.js';
 
 function localToken(stateDir: string, file = 'mcp-local.token'): string {
   const path = join(stateDir, file);
@@ -70,8 +71,10 @@ export async function startLocalMcpHttp(
       const identity = options.identity();
       if (!identity) { reply.writeHead(503).end(); return; }
       const { instanceId, pid, version, commit, protocolVersion, eventVersion, startedAt } = identity;
+      // Developer Mode is reported as a state only (no folder names): the window's footer shows it and offers the switch-off.
+      const { available, active, expiresAt } = developerModeStatus(config);
       reply.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-        .end(JSON.stringify({ ok: true, instanceId, pid, port, version, commit, protocolVersion, eventVersion, startedAt, uptimeSec: Math.round((Date.now() - Date.parse(startedAt)) / 1000), halted: ledger.halted(), tasks: ledger.counts() }));
+        .end(JSON.stringify({ ok: true, instanceId, pid, port, version, commit, protocolVersion, eventVersion, startedAt, uptimeSec: Math.round((Date.now() - Date.parse(startedAt)) / 1000), halted: ledger.halted(), tasks: ledger.counts(), developerMode: { available, active, ...(expiresAt ? { expiresAt } : {}) } }));
       return;
     }
     if (pathname === '/events' && events && uiToken) {

@@ -277,6 +277,16 @@ export function loadConfig(path: string): Config {
     if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 3_600_000) throw new Error('shell.timeoutMs must be 1000 to 3600000');
     shell = { enabled: item.enabled === true, timeoutMs };
   }
+  let developerMode: Config['developerMode'];
+  if (value.developerMode !== undefined) {
+    const item = value.developerMode as Record<string, unknown>;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('developerMode must be an object');
+    const folders = item.workspaces;
+    if (folders !== undefined && (!Array.isArray(folders) || folders.length === 0 || !folders.every((entry) => typeof entry === 'string' && isAbsolute(entry)))) throw new Error('developerMode.workspaces must be a non-empty list of absolute paths');
+    const maxHours = item.maxHours;
+    if (maxHours !== undefined && (typeof maxHours !== 'number' || !Number.isFinite(maxHours) || maxHours <= 0 || maxHours > 24)) throw new Error('developerMode.maxHours must be above 0 and at most 24');
+    developerMode = { ...(folders ? { workspaces: (folders as string[]).map((path) => resolve(path)) } : {}), ...(maxHours !== undefined ? { maxHours: maxHours as number } : {}) };
+  }
   const guardProxyPort = value.guardProxyPort;
   if (guardProxyPort !== undefined && (!Number.isInteger(guardProxyPort) || (guardProxyPort as number) < 1024 || (guardProxyPort as number) > 65535)) {
     throw new Error('guardProxyPort must be an integer from 1024 to 65535');
@@ -287,5 +297,5 @@ export function loadConfig(path: string): Config {
     protectedPaths: (protectedPathsRaw as string[]).map((path) => resolve(path)),
     gitExecutable: value.gitExecutable === undefined ? undefined : resolve(value.gitExecutable as string), bridge,
     mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
-    browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote, ...(shell ? { shell } : {}) };
+    browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote, ...(shell ? { shell } : {}), ...(developerMode ? { developerMode } : {}) };
 }

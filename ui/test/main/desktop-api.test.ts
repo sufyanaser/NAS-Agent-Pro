@@ -67,6 +67,15 @@ describe('owner commands: validation and the exact command line', () => {
     expect(spec({ method: 'desktop-approve', id: 'x' })).toBeNull();
     expect(spec('desktop-resume')).toBeNull();
   });
+
+  it('Developer Mode can be switched off from the window (daemon CLI dev-mode off), and never switched on', () => {
+    const cli = join('G:\\\\proj', 'dist', 'src', 'cli.js');
+    const spec = (value: unknown) => ownerControlSpec(value, 'G:\\\\proj', 'G:\\\\proj\\\\data\\\\config.json', 'node');
+    expect(spec({ method: 'dev-mode-off' })).toEqual({ command: 'node', args: [cli, '--config', 'G:\\\\proj\\\\data\\\\config.json', 'dev-mode', 'off'], timeoutMs: 15_000 });
+    expect(spec({ method: 'dev-mode-on' })).toBeNull();
+    expect(spec({ method: 'dev-mode-off', hours: 8 })?.args).toEqual([cli, '--config', 'G:\\\\proj\\\\data\\\\config.json', 'dev-mode', 'off']);
+    expect(spec('dev-mode-off')).toBeNull();
+  });
 });
 
 describe('handleApi: each request calls exactly its read-only tool', () => {

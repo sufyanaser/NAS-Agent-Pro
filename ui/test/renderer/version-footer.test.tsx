@@ -18,11 +18,11 @@ const state = (patch: Partial<DaemonState> = {}): DaemonState => ({
   counts: { succeeded: 1, failed: 0, cancelled: 0 }, diagnostics: diagnostics(), ...patch,
 });
 
-function bridge(current: DaemonState, settings: UiSettings = DEFAULT_SETTINGS, systemLanguage = 'en-US'): NasBridge {
+function bridge(current: DaemonState, settings: UiSettings = DEFAULT_SETTINGS, systemLanguage = 'en-US', control?: NasBridge['control']): NasBridge {
   return {
     getSnapshot: async () => ({ state: current, feed: [], settings, systemLanguage }),
     onState: () => () => undefined, onEvent: () => () => undefined, onSettings: () => () => undefined,
-    control: async () => ({ ok: false as const, error: 'not used in this test' }),
+    control: control ?? (async () => ({ ok: false as const, error: 'not used in this test' })),
     openApp: () => undefined,
     companion: { getLayout: async () => ({ mode: 'compact' as const, edge: null }), onLayout: () => () => undefined, moveBy: () => undefined, drop: async () => ({ mode: 'compact' as const, edge: null }), setMode: async () => ({ mode: 'compact' as const, edge: null }), dock: async () => ({ mode: 'docked' as const, edge: 'right' as const }) },
     setSettings: async (next) => next,
@@ -30,9 +30,9 @@ function bridge(current: DaemonState, settings: UiSettings = DEFAULT_SETTINGS, s
   };
 }
 
-async function mount(current: DaemonState, settings?: UiSettings, systemLanguage?: string): Promise<void> {
+async function mount(current: DaemonState, settings?: UiSettings, systemLanguage?: string, control?: NasBridge['control']): Promise<void> {
   window.location.hash = '';
-  render(<AppStateProvider bridge={bridge(current, settings, systemLanguage)}><AppShell /></AppStateProvider>);
+  render(<AppStateProvider bridge={bridge(current, settings, systemLanguage, control)}><AppShell /></AppStateProvider>);
   await screen.findByRole('navigation');
   await act(async () => { await Promise.resolve(); });
 }
@@ -116,5 +116,61 @@ describe('VersionFooter', () => {
     expect(footer.querySelector('bdi.ltr')).toHaveTextContent('NAS Agent Pro v0.3.1 | Daemon v0.3.1 | Port 4405');
     fireEvent.click(screen.getByRole('button', { name: /NAS Agent Pro v0\.3\.1/ }));
     expect(screen.getByRole('dialog', { name: 'تفاصيل البناء' })).toHaveTextContent('inst-0123456789');
+  });
+});
+
+describe('VersionFooter: Developer Mode', () => {
+  const dev = (developerMode?: { available: boolean; active: boolean; expiresAt?: string }): DaemonState => state({ diagnostics: diagnostics({}, developerMode ? { developerMode } : {}) });
+
+  it('shows nothing about Developer Mode while it is off, unavailable, or not reported (an older daemon)', async () => {
+    for (const mode of [{ available: true, active: false }, { available: false, active: false }, undefined]) {
+      const { unmount } = render(<AppStateProvider bridge={bridge(dev(mode))}><AppShell /></AppStateProvider>);
+      await screen.findByRole('navigation');
+      await act(async () => { await Promise.resolve(); });
+      const footer = screen.getByRole('contentinfo');
+      expect(footer).not.toHaveAttribute('data-dev');
+      expect(within(footer).queryByRole('button', { name: /disable now/i })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('shows an active chip beside the version line, which stays exactly as it was', async () => {
+    await mount(dev({ available: true, active: true, expiresAt: '2026-12-02T04:00:00.000Z' }));
+    const footer = screen.getByRole('contentinfo');
+    expect(footer).toHaveAttribute('data-dev', 'true');
+    expect(within(footer).getByText('Developer Mode')).toBeInTheDocument();
+    expect(footer.querySelector('bdi.ltr')).toHaveTextContent('NAS Agent Pro v0.3.1 | Daemon v0.3.1 | Port 4405');
+    expect(footer).not.toHaveAttribute('data-warn');
+  });
+
+  it('switches it off at once with the owner command, and only that command', async () => {
+    const calls: unknown[] = [];
+    await mount(dev({ available: true, active: true }), undefined, undefined, async (method) => { calls.push(method); return { ok: true as const, value: { output: 'Developer Mode is off.' } }; });
+    fireEvent.click(within(screen.getByRole('contentinfo')).getByRole('button', { name: /disable now/i }));
+    await act(async () => { await Promise.resolve(); });
+    expect(calls).toEqual([{ method: 'dev-mode-off' }]);
+    expect(within(screen.getByRole('contentinfo')).queryByRole('alert')).toBeNull();
+  });
+
+  it('says so when it could not be switched off, and keeps the button for another try', async () => {
+    await mount(dev({ available: true, active: true }), undefined, undefined, async () => ({ ok: false as const, error: 'cli exited with 1' }));
+    fireEvent.click(within(screen.getByRole('contentinfo')).getByRole('button', { name: /disable now/i }));
+    expect(await within(screen.getByRole('contentinfo')).findByRole('alert')).toHaveTextContent('cli exited with 1');
+    expect(within(screen.getByRole('contentinfo')).getByRole('button', { name: /disable now/i })).toBeEnabled();
+  });
+
+  it('shows when it expires in the build details', async () => {
+    await mount(dev({ available: true, active: true, expiresAt: '2026-12-02T04:00:00.000Z' }));
+    fireEvent.click(screen.getByRole('button', { name: /NAS Agent Pro v0\.3\.1/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Build details' });
+    expect(dialog).toHaveTextContent('Developer Mode');
+    expect(dialog).toHaveTextContent('2026');
+  });
+
+  it('is written in Arabic when the window is Arabic', async () => {
+    await mount(dev({ available: true, active: true }), { ...DEFAULT_SETTINGS, language: 'ar' });
+    const footer = screen.getByRole('contentinfo');
+    expect(within(footer).getByText('وضع المطوّر')).toBeInTheDocument();
+    expect(within(footer).getByRole('button', { name: 'تعطيل فوراً' })).toBeInTheDocument();
   });
 });

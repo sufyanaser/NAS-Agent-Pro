@@ -4,14 +4,27 @@ import { footerView, formatUptime } from './version-view';
 
 /** The fixed bottom bar: the window's version, the connected daemon's version and port. Clicking the version opens the build details. */
 export function VersionFooter(): ReactNode {
-  const { state, t, dateTime } = useApp();
+  const { state, t, dateTime, bridge } = useApp();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(0);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const root = useRef<HTMLElement>(null);
   const view = footerView(state);
   const diagnostics = state.diagnostics;
   const daemon = view.offline ? undefined : diagnostics?.daemon;
   const unknown = t('version.unknown');
+  // Only what the connected daemon itself reports counts; an offline or older daemon shows nothing.
+  const developer = daemon?.developerMode?.active ? daemon.developerMode : undefined;
+
+  const disableDeveloperMode = (): void => {
+    if (!bridge || switching) return;
+    setSwitching(true); setSwitchError(null);
+    void bridge.control({ method: 'dev-mode-off' }).then((reply) => {
+      setSwitching(false);
+      if (!reply.ok) setSwitchError(reply.error);
+    });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -28,11 +41,18 @@ export function VersionFooter(): ReactNode {
   );
 
   return (
-    <footer className="version-footer" ref={root} data-warn={view.warn ? 'true' : undefined}>
+    <footer className="version-footer" ref={root} data-warn={view.warn ? 'true' : undefined} data-dev={developer ? 'true' : undefined}>
       <button type="button" className="version-btn" aria-expanded={open} aria-controls="version-details" aria-label={`${t('version.details')}: ${view.line}`} onClick={() => { setNow(Date.now()); setOpen((value) => !value); }}>
         <span className="version-dot" aria-hidden="true" />
         <bdi className="ltr mono">{view.line}</bdi>
       </button>
+      {developer ? (
+        <span className="version-dev">
+          <span className="version-dev-chip" title={t('version.dev.hint')}>{t('version.dev.label')}</span>
+          <button type="button" className="btn btn-ghost version-dev-off" disabled={switching} onClick={disableDeveloperMode}>{switching ? t('version.dev.disabling') : t('version.dev.disable')}</button>
+          {switchError ? <span className="version-warn" role="alert">{t('version.dev.failed')}{switchError}</span> : null}
+        </span>
+      ) : null}
       {view.offline ? <span className="version-warn" role="status">{t('version.offline')}</span> : null}
       {view.issues.map((issue) => <span className="version-warn" role="status" key={issue}>{t(`version.warn.${issue}`)}</span>)}
       {open ? (
@@ -52,6 +72,7 @@ export function VersionFooter(): ReactNode {
             {row(t('version.row.started'), daemon ? dateTime(daemon.startedAt) : undefined, false)}
             {row(t('version.row.uptime'), daemon ? formatUptime(daemon.startedAt, now) : undefined)}
             {row(t('version.row.eventVersion'), daemon ? `${daemon.eventVersion} / ${daemon.protocolVersion}` : undefined)}
+            {developer ? row(t('version.row.developer'), developer.expiresAt ? `${t('version.dev.until')} ${dateTime(developer.expiresAt)}` : t('version.dev.noExpiry'), false) : null}
             {diagnostics ? row(t('version.row.source'), t(`version.source.${diagnostics.source}`), false) : null}
             {row(t('version.row.config'), diagnostics?.configPath)}
             {row(t('version.row.state'), diagnostics?.stateDir)}

@@ -235,12 +235,15 @@ app.whenReady().then(() => {
     if (refusal) return { ok: false, error: refusal };
     return handleApi(request, (name, args, timeout) => link.callTool(name, args, timeout), (name, args, timeout) => link.callToolBlocks(name, args, timeout), probes);
   });
-  ipcMain.handle(IPC.control, (event, method: unknown) => {
+  ipcMain.handle(IPC.control, async (event, method: unknown) => {
     if (!senderOf(event)) throw new Error('Refused');
-    // Halt and resume, and the desktop emergency stop, resume, approve and deny (approval ids must be UUIDs): the daemon's own command line.
+    // Halt and resume, and the desktop emergency stop, resume, approve and deny (approval ids must be UUIDs), and switching Developer Mode off: the daemon's own command line.
     const spec = ownerControlSpec(method, projectRoot, configPath());
     if (!spec) return { ok: false, error: 'Only halt, resume and the desktop owner commands are allowed.' };
-    return runControl(spec);
+    const result = await runControl(spec);
+    // The footer shows Developer Mode from the daemon's /health: read it again now so the chip disappears the moment the switch is off.
+    if (method !== null && typeof method === 'object' && (method as { method?: unknown }).method === 'dev-mode-off') await link.refreshIdentity();
+    return result;
   });
   ipcMain.on(IPC.openApp, (event, screen: unknown) => {
     if (!senderOf(event)) return;

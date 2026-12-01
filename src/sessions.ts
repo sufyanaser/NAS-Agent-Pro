@@ -10,6 +10,7 @@ import { applyHunks, parsePatch } from './patch.js';
 import { assertSafeRegex } from './orchestrator.js';
 import { now, recordAudit } from './store.js';
 import { classifyScript, hasGrants, recordGrants, runShell, SHELL_SCRIPT_CHARS } from './shell.js';
+import { developerModeCovers } from './developer-mode.js';
 import { ApprovalRequired, assertNotStopped, awaitDecision, takeApproval, type Approval } from './desktop-guard.js';
 import { EVENT_TEXT_CHARS, publish, type RunContext, type RunVia } from './events.js';
 import { fetchMedia, type MediaRequest } from './media.js';
@@ -582,6 +583,8 @@ export class SessionService {
     if (verdict.decision === 'approval') {
       // An approval the owner already gave for these kinds of change stands; anything else is asked for this exact script.
       if (verdict.standing && hasGrants(this.db, this.origin, verdict.reasons)) tag = 'shell:run-standing';
+      // Developer Mode (owner-enabled, time-limited, only for the authorized folders and only for development reasons): no new approval.
+      else if (developerModeCovers(this.config, verdict.reasons, record.workspace, script)) tag = 'shell:run-developer';
       else {
         let used: string;
         try {
@@ -600,7 +603,7 @@ export class SessionService {
       }
     }
     recordAudit(this.db, this.origin, tag, `${record.workspace}: ${script}`);
-    const via: RunVia = tag === 'shell:run-approved' ? 'approved' : tag === 'shell:run-standing' ? 'standing' : 'direct';
+    const via: RunVia = tag === 'shell:run-approved' ? 'approved' : tag === 'shell:run-standing' ? 'standing' : tag === 'shell:run-developer' ? 'developer' : 'direct';
     const runId = this.launch(record, 'shell', [script], async (signal, report) => {
       const result = await runShell(this.config, script, record.workspace, signal, RUN_OUTPUT_CHARS, report);
       return { status: result.timedOut ? 'timeout' : result.exitCode === 0 ? 'succeeded' : 'failed', exitCode: result.exitCode, output: result.output };

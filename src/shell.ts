@@ -19,7 +19,7 @@ export const SHELL_SCRIPT_CHARS = 8_000;
 /** `standing`: every reason is of a kind the owner's approval may cover from then on; credentials, disks, accounts, elevation, network and hidden commands are asked every time. */
 export interface ShellVerdict { decision: 'run' | 'approval' | 'refuse'; reasons: string[]; standing: boolean }
 
-const NEVER = /\bdesktop-(?:approve|deny|resume)\b|\bremote-(?:approve|revoke|init)\b|desktop_approvals|shell_grants|desktop-(?:grants|revoke-grants)|workbench\.db|ledger\.db|desktop-stop\.json|nasagentpro-daemon|remote-device\.token|mcp-local\.token|ui-events\.token/i;
+const NEVER = /\bdesktop-(?:approve|deny|resume)\b|\bremote-(?:approve|revoke|init)\b|desktop_approvals|shell_grants|desktop-(?:grants|revoke-grants)|workbench\.db|ledger\.db|desktop-stop\.json|nasagentpro-daemon|remote-device\.token|mcp-local\.token|ui-events\.token|\bdev(?:eloper)?-mode\b/i;
 
 /** Pattern, reason, and whether one approval of that reason stands for later scripts (true) or is asked every time (false). */
 const NEEDS_APPROVAL: readonly (readonly [RegExp, string, boolean])[] = [
@@ -33,7 +33,9 @@ const NEEDS_APPROVAL: readonly (readonly [RegExp, string, boolean])[] = [
   [/\bset-executionpolicy\b|\b(?:set|add|remove)-mppreference\b|\b(?:new|remove|disable|enable|set)-netfirewall\w*|\bnetsh(?:\.exe)?\b|\b(?:disable|enable|restart|set|rename)-netadapter\w*/i, 'changes security, firewall or network settings', true],
   [/-verb\s+runas\b|\brunas(?:\.exe)?\b|\bstart-process\b[^\n;|]*-credential\b/i, 'asks for elevation or another account', false],
   [/\b(?:invoke-expression|iex)\b|\bdownload(?:string|file|data)\b|\b(?:invoke-webrequest|invoke-restmethod|iwr|irm|curl|wget|start-bitstransfer|bitsadmin|certutil)\b|\bnet\.webclient\b/i, 'uses the network or runs generated code', false],
-  [/\s-e(?:nc|ncodedcommand)?\s+[a-z0-9+/=]{20,}|frombase64string|\[char\]\s*\d|-join\b|\b(?:powershell|pwsh|cmd|wscript|cscript|mshta|bash|wsl)(?:\.exe)?\b|\b(?:node|python|py)(?:\.exe)?\s+-[ecp]\b/i, 'hides its commands or starts another interpreter', false],
+  [/\s-e(?:nc|ncodedcommand)?\s+[a-z0-9+/=]{20,}|frombase64string|\[char\]\s*\d|-join\b/i, 'hides its commands (encoded or built strings)', false],
+  // Kept apart from the line above so Developer Mode (src/developer-mode.ts) can cover this reason and never the one that hides commands.
+  [/\b(?:powershell|pwsh|cmd|wscript|cscript|mshta|bash|wsl)(?:\.exe)?\b|\b(?:node|python|py)(?:\.exe)?\s+-[ecp]\b/i, 'starts another interpreter', false],
   [/\b(?:un)?register-scheduledtask\b|\bschtasks(?:\.exe)?\s+\/(?:create|delete|change)\b|\b(?:takeown|icacls|cacls)(?:\.exe)?\b|\bset-acl\b/i, 'changes scheduled tasks or permissions', true],
   [/\b(?:winget|choco|scoop|msiexec)(?:\.exe)?\b[^\n;|]*(?:\b(?:install|uninstall|upgrade)\b|\/[ix]\b)|\b(?:install|uninstall)-(?:package|module|windowsfeature)\b|\b(?:enable|disable)-windowsoptionalfeature\b|\bdism(?:\.exe)?\b/i, 'installs or removes software', true],
   [/\b(?:get-credential|cmdkey|vaultcmd|convertfrom-securestring|get-storedcredential)\b|protecteddata/i, 'reads stored credentials', false],

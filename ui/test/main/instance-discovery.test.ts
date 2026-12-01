@@ -95,6 +95,19 @@ describe('readLiveInstance, fetchHealth, readAppBuild', () => {
     expect(await fetchHealth((other.address() as AddressInfo).port)).toBeUndefined();
   });
 
+  it('reads the Developer Mode state the daemon reports, and ignores anything malformed', async () => {
+    const answer = (developerMode: unknown): Promise<number> => new Promise((resolve) => {
+      const body = { ok: true, instanceId: 'i'.repeat(8), pid: 77, port: 1, version: '0.3.1', commit: 'abc1234', protocolVersion: 1, eventVersion: 1, startedAt: new Date().toISOString(), uptimeSec: 5, developerMode };
+      const server = createServer((_request, reply) => { reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body)); });
+      servers.push(server);
+      server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port));
+    });
+    expect((await fetchHealth(await answer({ available: true, active: true, expiresAt: '2026-12-02T04:00:00.000Z' })))?.developerMode).toEqual({ available: true, active: true, expiresAt: '2026-12-02T04:00:00.000Z' });
+    expect((await fetchHealth(await answer({ available: true, active: false })))?.developerMode).toEqual({ available: true, active: false });
+    expect((await fetchHealth(await answer({ available: 'yes', active: 1 })))?.developerMode).toBeUndefined();
+    expect((await fetchHealth(await answer(undefined)))?.developerMode).toBeUndefined();
+  });
+
   it('reads the window\u2019s version and commit from VERSION.json above the application folder', () => {
     const app = join(dir, 'install', 'app', 'resources'); mkdirSync(app, { recursive: true });
     writeFileSync(join(dir, 'install', 'VERSION.json'), JSON.stringify({ version: '0.3.1', commit: 'deadbeef' }));
@@ -144,6 +157,27 @@ describe('DaemonLink diagnostics', () => {
       expect(diagnostics.daemon?.port).toBe(port);
       expect(diagnostics.app.version).toBe('0.3.0');
       expect(diagnostics.issues).toContain('version-mismatch');
+    } finally { link.stop(); }
+  });
+
+  it('refreshIdentity re-reads /health at once, so a Developer Mode switch-off shows without waiting for the next poll', async () => {
+    let developerMode: { available: boolean; active: boolean } = { available: true, active: true };
+    const server = createServer((request, reply) => {
+      if (request.url === '/health') { reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, instanceId: 'c'.repeat(8), pid: 9, port: (server.address() as AddressInfo).port, version: '0.3.1', commit: 'abc1234', protocolVersion: 1, eventVersion: 1, startedAt: new Date().toISOString(), uptimeSec: 1, developerMode })); return; }
+      reply.writeHead(404).end();
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const link = new DaemonLink({ configPath: 'c', stateDir: dir, port, source: 'instance' }, { app: { version: '0.3.1', commit: 'abc1234' }, reconnectMs: [20], relayPollMs: 60_000, healthPollMs: 600_000 });
+    try {
+      link.start();
+      const end = Date.now() + 4_000;
+      while (!link.state.diagnostics?.daemon) { if (Date.now() > end) throw new Error('no diagnostics'); await new Promise((resolve) => setTimeout(resolve, 15)); }
+      expect(link.state.diagnostics.daemon.developerMode?.active).toBe(true);
+      developerMode = { available: true, active: false };
+      await link.refreshIdentity();
+      expect(link.state.diagnostics?.daemon?.developerMode?.active).toBe(false);
     } finally { link.stop(); }
   });
 

@@ -16,6 +16,7 @@ import type { Config } from './types.js';
 import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
 import { openStore } from './store.js';
 import { listGrants, revokeGrants } from './shell.js';
+import { developerModeStatus, setDeveloperMode } from './developer-mode.js';
 import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
 import { acquireInstance, DaemonAlreadyRunning, instanceDir, newInstanceRecord, type InstanceHandle } from './instance.js';
@@ -105,6 +106,15 @@ async function main(): Promise<void> {
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
+  if (command === 'dev-mode') {
+    // The owner's switch, on the PC only: no connection has a tool for it. `dev-mode on [hours]`, `dev-mode off` (at once), `dev-mode status`.
+    const action = rest[0] ?? 'status';
+    if (action === 'on') console.log(JSON.stringify(setDeveloperMode(config, true, rest[1] === undefined ? undefined : Number(rest[1]))));
+    else if (action === 'off') console.log(JSON.stringify(setDeveloperMode(config, false)));
+    else if (action === 'status') console.log(JSON.stringify(developerModeStatus(config)));
+    else throw new Error('Usage: dev-mode on [hours] | off | status');
+    return;
+  }
   if (command === 'engines') {
     const { detectEngines } = await import('./agent-adapters.js');
     console.log(JSON.stringify(detectEngines(config), null, 2));
@@ -151,7 +161,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-enroll, remote-status, remote-approve, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, models, engines, bridge-login');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-enroll, remote-status, remote-approve, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }

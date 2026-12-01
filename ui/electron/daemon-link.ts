@@ -129,6 +129,9 @@ export class DaemonLink extends EventEmitter {
    * Asks the daemon on the connected port who it is (GET /health: instance id, pid, version, commit, uptime) and compares it with this window's own build.
    * The result is the footer and the diagnostics panel; a mismatch or silence is reported there and nothing is changed.
    */
+  /** Re-reads the daemon's identity now instead of at the next poll (after the owner changed something the footer shows, e.g. Developer Mode). */
+  refreshIdentity(): Promise<void> { return this.pollHealth(); }
+
   private async pollHealth(): Promise<void> {
     const connection = this.connection;
     const app = this.options.app;

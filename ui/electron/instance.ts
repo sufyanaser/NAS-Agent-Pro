@@ -15,6 +15,15 @@ export interface InstanceRecord {
 export interface Health {
   instanceId: string; pid: number; port: number; version: string; commit: string; protocolVersion: number; eventVersion: number;
   startedAt: string; uptimeSec: number;
+  developerMode?: { available: boolean; active: boolean; expiresAt?: string };
+}
+
+/** The daemon's Developer Mode report; anything that is not exactly that shape is ignored rather than guessed at. */
+function parseDeveloperMode(value: unknown): Health['developerMode'] {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.available !== 'boolean' || typeof raw.active !== 'boolean') return undefined;
+  return { available: raw.available, active: raw.active, ...(typeof raw.expiresAt === 'string' && raw.expiresAt.length < 100 ? { expiresAt: raw.expiresAt } : {}) };
 }
 
 export function instanceDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -59,6 +68,7 @@ export async function fetchHealth(port: number, fetcher: typeof fetch = fetch, t
       instanceId: raw.instanceId, pid: raw.pid, port: raw.port, version: raw.version, commit: str(raw.commit) ? raw.commit : 'unknown',
       protocolVersion: int(raw.protocolVersion) ? raw.protocolVersion : 0, eventVersion: int(raw.eventVersion) ? raw.eventVersion : 0,
       startedAt: raw.startedAt, uptimeSec: typeof raw.uptimeSec === 'number' ? raw.uptimeSec : 0,
+      ...(parseDeveloperMode(raw.developerMode) ? { developerMode: parseDeveloperMode(raw.developerMode) } : {}),
     };
   } catch { return undefined; }
 }

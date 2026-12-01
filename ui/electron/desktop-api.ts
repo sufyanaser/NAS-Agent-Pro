@@ -59,6 +59,7 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
   switch (command.method) {
     case 'desktop-stop': return { command: node, args: command.reason ? [...base, command.reason] : base, timeoutMs: 15_000 };
     case 'desktop-resume': return { command: node, args: base, timeoutMs: 15_000 };
+    case 'dev-mode-off': return { command: node, args: [cli, '--config', configPath, 'dev-mode', 'off'], timeoutMs: 15_000 };
     case 'desktop-approve': case 'desktop-deny': return { command: node, args: [...base, command.id], timeoutMs: 15_000 };
   }
 }

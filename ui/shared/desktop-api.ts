@@ -105,7 +105,8 @@ export type DesktopControl =
   | { method: 'desktop-stop'; reason?: string }   // cli.js desktop-stop [reason]
   | { method: 'desktop-resume' }                  // cli.js desktop-resume
   | { method: 'desktop-approve'; id: string }     // cli.js desktop-approve <uuid>
-  | { method: 'desktop-deny'; id: string };       // cli.js desktop-deny <uuid>
+  | { method: 'desktop-deny'; id: string }        // cli.js desktop-deny <uuid>
+  | { method: 'dev-mode-off' };                   // cli.js dev-mode off (Developer Mode is switched on only from the daemon's own command line)
 export type ControlRequest = 'halt' | 'resume' | DesktopControl;
 
 export const MAX_STOP_REASON = 200;
@@ -117,6 +118,7 @@ export function validateControl(value: unknown): ControlRequest | null {
   const raw = value as Record<string, unknown>;
   switch (raw.method) {
     case 'desktop-resume': return { method: 'desktop-resume' };
+    case 'dev-mode-off': return { method: 'dev-mode-off' };
     case 'desktop-stop': {
       if (raw.reason === undefined) return { method: 'desktop-stop' };
       if (typeof raw.reason !== 'string' || raw.reason.length > MAX_STOP_REASON || CONTROL_CHARS.test(raw.reason)) return null;

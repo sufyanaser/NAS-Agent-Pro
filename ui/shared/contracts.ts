@@ -33,8 +33,8 @@ export type AgentEvent =
 /** What a run or a request belongs to (src/events.ts, added 2026-11-27): the folder's name, the session label a client may set to the conversation's name, the work item's title. */
 export interface RunContext { project?: string; label?: string; work?: string }
 /** How a script got to run: at once, after the owner approved it, or under an approval of that kind given earlier. */
-export type RunVia = 'direct' | 'approved' | 'standing';
-const RUN_VIAS: readonly RunVia[] = ['direct', 'approved', 'standing'];
+export type RunVia = 'direct' | 'approved' | 'standing' | 'developer';
+const RUN_VIAS: readonly RunVia[] = ['direct', 'approved', 'standing', 'developer'];
 
 export const RUN_STATUSES = ['succeeded', 'failed', 'timeout', 'cancelled'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];

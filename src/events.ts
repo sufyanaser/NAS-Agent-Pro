@@ -19,8 +19,8 @@ export type AgentEvent =
 
 /** What a run or a request belongs to, as far as the daemon knows it. All parts are optional: a client that names nothing leaves only the folder. */
 export interface RunContext { project?: string; label?: string; work?: string }
-/** How a script got to run: at once, after the owner approved this script, or under an approval of that kind the owner gave earlier. */
-export type RunVia = 'direct' | 'approved' | 'standing';
+/** How a script got to run: at once, after the owner approved this script, under an approval of that kind the owner gave earlier, or under Developer Mode (added 2026-12-01; a client that does not know it shows no badge). */
+export type RunVia = 'direct' | 'approved' | 'standing' | 'developer';
 
 export const AGENT_EVENT_VERSION = 1;
 
