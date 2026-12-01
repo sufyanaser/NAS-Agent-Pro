@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "node test/run-e2e.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.2.4"

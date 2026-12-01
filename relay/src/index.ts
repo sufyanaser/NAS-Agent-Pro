@@ -149,7 +149,19 @@ const DefaultHandler = {
       if (url.pathname === '/device/status' && request.method === 'GET') {
         const state = await (await tunnel(env, deviceId).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
         const grants = await oauth.listUserGrants(deviceId);
-        return json({ deviceConnected: state.connected, grants: grants.items.length, origin: originOf(env), connectorUrl: `${originOf(env)}/mcp` });
+        const alias = deviceId === OWNER ? (await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias : undefined;
+        return json({ deviceConnected: state.connected, grants: grants.items.length, origin: originOf(env), connectorUrl: `${originOf(env)}/mcp`, ...(alias === undefined ? {} : { alias }) });
+      }
+      // The owner alias: only the owner's own token may read or change it. A device token, or an OAuth access token, is refused.
+      if (url.pathname === '/device/alias') {
+        if (deviceId !== OWNER) return json({ error: 'only the owner device can manage the alias' }, 403);
+        if (request.method === 'GET') return json(await registryCall<{ alias: string | null }>(env, { op: 'alias-get' }));
+        if (request.method !== 'POST') return json({ error: 'not found' }, 404);
+        const { deviceId: target } = await request.json<{ deviceId?: string | null }>().catch(() => ({}) as { deviceId?: string | null });
+        if (target === null) return json(await registryCall<{ alias: string | null }>(env, { op: 'alias-set', target: null }));
+        if (typeof target !== 'string' || !DEVICE_ID.test(target)) return json({ error: 'deviceId must be a registered 32-hex device id, or null to clear' }, 400);
+        if (!(await registryCall<unknown>(env, { op: 'get', id: target }))) return json({ error: 'that device is not registered' }, 404);
+        return json(await registryCall<{ alias: string | null }>(env, { op: 'alias-set', target }));
       }
       if (url.pathname === '/device/approve' && request.method === 'POST') {
         const { code } = await request.json<{ code?: string }>();
@@ -166,6 +178,8 @@ const DefaultHandler = {
         for (const grant of grants.items) await oauth.revokeGrant(grant.id, deviceId);
         await tunnel(env, deviceId).fetch('https://tunnel/revoke', { method: 'POST' });
         await registryCall(env, { op: 'remove', id: deviceId });
+        // An alias must never point at a device that no longer exists.
+        if ((await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias === deviceId) await registryCall(env, { op: 'alias-set', target: null });
         return json({ unregistered: true, revoked: grants.items.length });
       }
       if (url.pathname === '/device/revoke' && request.method === 'POST') {
@@ -274,6 +288,21 @@ const ApiHandler = {
     if (request.method !== 'POST') return json({ error: 'Only POST is supported on this endpoint' }, 405, { allow: 'POST' });
     const body = await request.text();
     if (body.length > MAX_BODY_BYTES) return json({ error: 'request too large' }, 413);
+    // Owner alias: a grant the owner already holds is served by the device the owner named, with no new authorization. Only owner grants are
+    // affected, and the owner's own revocation still applies to them (it lives in the owner's object, not the target's).
+    let served = deviceId;
+    let route = deviceId === OWNER ? 'owner' : 'device';
+    if (deviceId === OWNER) {
+      const alias = (await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias;
+      if (alias && DEVICE_ID.test(alias)) {
+        const issued = Number(ctx.props?.issuedAt ?? 0);
+        const { revokedBefore } = await (await tunnel(env).fetch('https://tunnel/revocation')).json<{ revokedBefore: number }>();
+        if (!issued || issued <= revokedBefore) return json({ error: 'invalid_token', error_description: 'This authorization was revoked' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
+        const target = await (await tunnel(env, alias).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
+        // An offline target must not take the owner's connectors down with it: the owner PC answers, and the reply says so.
+        if (target.connected) { served = alias; route = 'alias'; } else route = 'owner-fallback';
+      }
+    }
     const headers: Record<string, string> = {
       'x-mcp-protocol-version': request.headers.get('mcp-protocol-version') ?? '',
       'x-grant-issued': String(ctx.props?.issuedAt ?? 0),
@@ -284,7 +313,10 @@ const ApiHandler = {
     if (mcpMethod !== null) headers['x-mcp-method'] = mcpMethod;
     const mcpName = request.headers.get('mcp-name');
     if (mcpName !== null) headers['x-mcp-name'] = mcpName;
-    return tunnel(env, deviceId).fetch('https://tunnel/rpc', { method: 'POST', body, headers });
+    const reply = await tunnel(env, served).fetch('https://tunnel/rpc', { method: 'POST', body, headers });
+    const marked = new Response(reply.body, reply);
+    marked.headers.set('x-nas-route', route);
+    return marked;
   },
 };
 
@@ -334,7 +366,13 @@ export class DeviceTunnel extends DurableObject<Env> {
     }
     if (url.pathname === '/connected') return json({ connected: Boolean(this.activeSocket()) });
     if (url.pathname === '/registry' && request.method === 'POST') {
-      const body = await request.json<{ op: string; id?: string; tokenSha256?: string }>();
+      const body = await request.json<{ op: string; id?: string; tokenSha256?: string; target?: string | null }>();
+      // The owner alias: where the owner's own grants are served. Kept beside the device registry, in the strongly consistent hub.
+      if (body.op === 'alias-get') return json({ alias: (await this.ctx.storage.get<string>('alias:owner')) ?? null });
+      if (body.op === 'alias-set') {
+        if (body.target) await this.ctx.storage.put('alias:owner', body.target); else await this.ctx.storage.delete('alias:owner');
+        return json({ alias: body.target || null });
+      }
       if (!body.id) return json(null);
       const key = `dev:${body.id}`;
       const known = await this.ctx.storage.get<{ tokenSha256: string; createdAt: number }>(key);
@@ -392,6 +430,7 @@ export class DeviceTunnel extends DurableObject<Env> {
       }
       return json(null);
     }
+    if (url.pathname === '/revocation' && request.method === 'GET') return json({ revokedBefore: (await this.ctx.storage.get<number>('revokedBefore')) ?? 0 });
     if (url.pathname === '/revoke' && request.method === 'POST') {
       const revokedBefore = Date.now();
       await this.ctx.storage.put('revokedBefore', revokedBefore);

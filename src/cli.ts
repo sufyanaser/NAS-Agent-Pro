@@ -20,6 +20,7 @@ import { developerModeStatus, setDeveloperMode } from './developer-mode.js';
 import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
 import { stampLogLine } from './log-format.js';
+import { parseAliasArgument } from './relay-alias.js';
 import { acquireInstance, DaemonAlreadyRunning, instanceDir, newInstanceRecord, type InstanceHandle } from './instance.js';
 
 /** Exit code of a second daemon start that was refused because one already runs; the Scheduled Task and the launcher treat it as "nothing to do". */
@@ -74,6 +75,10 @@ async function remoteCommand(command: string, rest: string[], config: Config): P
   else if (command === 'remote-approve') {
     if (!rest[0]) throw new Error('remote-approve requires the code shown on the authorization page');
     console.log(JSON.stringify(await call('/device/approve', { code: rest[0] })));
+  } else if (command === 'remote-alias') {
+    // Owner only (the relay refuses any other token): serve this PC's existing connectors from an installed device, with no re-link.
+    const request = parseAliasArgument(rest[0]);
+    console.log(JSON.stringify(await call('/device/alias', request.action === 'status' ? undefined : { deviceId: request.deviceId })));
   } else if (command === 'remote-revoke') console.log(JSON.stringify(await call('/device/revoke', {})));
   else throw new Error('Unknown remote command');
 }
@@ -170,7 +175,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-enroll, remote-status, remote-approve, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, models, engines, bridge-login');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }

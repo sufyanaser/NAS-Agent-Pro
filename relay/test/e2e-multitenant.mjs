@@ -125,6 +125,50 @@ check('the same id can register again afterwards', (await register(d)).status ==
 check('the other devices are untouched', await toolName(await toolsList(grantOwner.tokens.access_token)) === 'OWNER');
 try { dsock.close(); } catch { /* already closed */ }
 
+// ---- 7. owner alias: the owner's existing connectors move to an installed device with no new authorization ---------------------------------
+const routeOf = async (token) => { const reply = await toolsList(token); return { tool: await toolName(reply), route: reply.headers.get('x-nas-route') }; };
+const bsock = await connect(b);
+const grantB2 = await authorizeOnce(b, 'b2');
+const beforeAlias = await routeOf(grantOwner.tokens.access_token);
+check('before any alias the owner grant reaches the owner PC', beforeAlias.tool === 'OWNER' && beforeAlias.route === 'owner', JSON.stringify(beforeAlias));
+check('a device token cannot set the alias (403)', (await call(a, '/device/alias', { deviceId: b.id })).status === 403);
+check('an OAuth access token cannot set the alias', (await fetch(`${origin}/device/alias`, { method: 'POST', headers: { authorization: `Bearer ${grantOwner.tokens.access_token}`, 'content-type': 'application/json' }, body: JSON.stringify({ deviceId: b.id }) })).status === 401);
+check('the alias cannot point at an unregistered id (404)', (await call(owner, '/device/alias', { deviceId: randomBytes(16).toString('hex') })).status === 404);
+check('the alias cannot point at the owner itself (400)', (await call(owner, '/device/alias', { deviceId: 'owner' })).status === 400);
+check('a malformed alias target is refused (400)', (await call(owner, '/device/alias', { deviceId: 'zz' })).status === 400);
+check('nothing changed after the refused attempts', (await routeOf(grantOwner.tokens.access_token)).tool === 'OWNER');
+const aliasSet = await call(owner, '/device/alias', { deviceId: b.id });
+check('the owner sets the alias to B', aliasSet.status === 200 && (await aliasSet.json()).alias === b.id);
+const afterAlias = await routeOf(grantOwner.tokens.access_token);
+check('the SAME owner token (no re-link) now reaches B', afterAlias.tool === 'B' && afterAlias.route === 'alias', JSON.stringify(afterAlias));
+check('device grants are untouched: A keeps its own PC, B its own', await toolName(await toolsList(grantB2.tokens.access_token)) === 'B' && (await routeOf((await authorizeOnce(a, 'a2')).tokens.access_token)).tool === 'A');
+check('the alias is readable by the owner only', (await (await call(owner, '/device/alias')).json()).alias === b.id && (await call(a, '/device/alias')).status === 403);
+check('owner status reports the alias', (await (await call(owner, '/device/status')).json()).alias === b.id);
+sockets[0].close(); sockets[2].close();
+await sleep(300);
+check('A going offline does not matter; the owner PC going offline does not matter while B serves', (await routeOf(grantOwner.tokens.access_token)).tool === 'B');
+bsock.close();
+await sleep(400);
+const fallback = await routeOf(grantOwner.tokens.access_token);
+check('with B offline the owner grant is answered 503 by the owner path (owner PC is also offline here), never by another device', fallback.tool === 'HTTP 503' && fallback.route !== 'alias', JSON.stringify(fallback));
+const ownerAgain = await connect(owner, true);
+const fallback2 = await routeOf(grantOwner.tokens.access_token);
+check('with B offline and the owner PC up, the owner grant falls back to the owner PC and says so', fallback2.tool === 'OWNER' && fallback2.route === 'owner-fallback', JSON.stringify(fallback2));
+const bBack = await connect(b);
+const back = await routeOf(grantOwner.tokens.access_token);
+check('when B reconnects the owner grant is served by B again', back.tool === 'B' && back.route === 'alias', JSON.stringify(back));
+const ownerRevoked = await (await call(owner, '/device/revoke', {})).json();
+check('revoking the owner while aliased still kills owner grants at once', ownerRevoked.revoked >= 1 && (await toolsList(grantOwner.tokens.access_token)).status === 401, JSON.stringify(ownerRevoked));
+check('and does not touch device grants', await toolName(await toolsList(grantB2.tokens.access_token)) === 'B');
+const grantOwner2 = await authorizeOnce(owner, 'owner2');
+check('a fresh owner authorization after the revoke is aliased too', (await routeOf(grantOwner2.tokens.access_token)).tool === 'B');
+const cleared = await call(owner, '/device/alias', { deviceId: null });
+check('clearing the alias is the rollback', cleared.status === 200 && (await cleared.json()).alias === null && (await routeOf(grantOwner2.tokens.access_token)).tool === 'OWNER');
+await call(owner, '/device/alias', { deviceId: b.id });
+const unregB = await (await call(b, '/device/unregister', {})).json();
+check('unregistering the target clears a dangling alias', unregB.unregistered === true && (await routeOf(grantOwner2.tokens.access_token)).tool === 'OWNER' && (await (await call(owner, '/device/alias')).json()).alias === null, JSON.stringify(unregB));
+for (const extra of [ownerAgain, bBack]) { try { extra.close(); } catch { /* already closed */ } }
+
 for (const socket of [...sockets, csock]) { try { socket.close(); } catch { /* already closed */ } }
 const failed = results.filter((pass) => !pass).length;
 console.log(`SUMMARY pass=${results.length - failed} fail=${failed}`);
