@@ -41,7 +41,11 @@ test('applyPolicy replaces the permission surface of the raw config and keeps ev
   const fx = fixture();
   try {
     const policy = editPolicy(extractPolicy(fx.baseRaw), { op: 'tool', name: 'shell', on: true });
-    const merged = applyPolicy(fx.baseRaw, policy) as Record<string, any>;
+    const merged = applyPolicy(fx.baseRaw, policy) as {
+      shell: { enabled: boolean };
+      remote: { interactive: { shell: boolean }; enrollKey: string; relayUrl: string };
+      stateDir: string;
+    };
     assert.equal(merged.shell.enabled, true);
     assert.equal(merged.remote.interactive.shell, true);
     assert.equal(merged.remote.enrollKey, 'SECRETSECRET123', 'the key stays where it was');
