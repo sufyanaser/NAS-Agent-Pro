@@ -73,8 +73,16 @@ export async function startLocalMcpHttp(
       const { instanceId, pid, version, commit, protocolVersion, eventVersion, startedAt } = identity;
       // Developer Mode is reported as a state only (no folder names): the window's footer shows it and offers the switch-off.
       const { available, active, expiresAt } = developerModeStatus(config);
+      // Permissions in force, as states and counts only (no folder names, no secret): which source applies, the digest of the approved
+      // policy, which tools are on. The window compares the digest with the approved file to show that a restart is pending.
+      const interactive = config.remote?.interactive;
+      const tools = { sessions: interactive?.sessions === true, memory: interactive?.memory === true, git: interactive?.git === true, browser: interactive?.browser === true,
+        computer: interactive?.computer === true, bridge: interactive?.bridge === true, shell: config.shell?.enabled === true && (interactive as { shell?: boolean } | undefined)?.shell === true };
+      const { source, digest, approvedAt, error } = config.permissions ?? { source: 'config' as const };
+      const permissions = { source, ...(digest ? { digest } : {}), ...(approvedAt ? { approvedAt } : {}), ...(error ? { error } : {}), tools,
+        readRoots: config.readRoots.length, writeRoots: config.writeRoots.length, remoteReadRoots: config.remote?.readRoots.length ?? 0, remoteWriteRoots: config.remote?.writeRoots.length ?? 0 };
       reply.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-        .end(JSON.stringify({ ok: true, instanceId, pid, port, version, commit, protocolVersion, eventVersion, startedAt, uptimeSec: Math.round((Date.now() - Date.parse(startedAt)) / 1000), halted: ledger.halted(), tasks: ledger.counts(), developerMode: { available, active, ...(expiresAt ? { expiresAt } : {}) } }));
+        .end(JSON.stringify({ ok: true, instanceId, pid, port, version, commit, protocolVersion, eventVersion, startedAt, uptimeSec: Math.round((Date.now() - Date.parse(startedAt)) / 1000), halted: ledger.halted(), tasks: ledger.counts(), developerMode: { available, active, ...(expiresAt ? { expiresAt } : {}) }, permissions }));
       return;
     }
     if (pathname === '/events' && events && uiToken) {

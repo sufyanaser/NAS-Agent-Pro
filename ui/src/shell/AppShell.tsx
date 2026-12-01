@@ -9,6 +9,7 @@ import { Connect } from '../screens/Connect';
 import { Mcp } from '../screens/Mcp';
 import { Memory } from '../screens/Memory';
 import { Overview } from '../screens/Overview';
+import { Permissions } from '../screens/Permissions';
 import { Planned } from '../screens/Planned';
 import { Settings } from '../screens/Settings';
 import { Skills } from '../screens/Skills';
@@ -35,6 +36,7 @@ function Screen({ route }: { route: RouteSpec }): ReactNode {
     case 'memory': return <Memory />;
     case 'computer': return <Computer />;
     case 'bridge': return <Bridge />;
+    case 'permissions': return <Permissions />;
     case 'workspace': return <Workspace />;
     case 'setup': return <Wizard />;
     case 'skills': return <Skills />;

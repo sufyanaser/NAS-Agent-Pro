@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from 'node:path';
 import type { CommandSpec, Config, DesktopTier, EngineSpec, JobKind, McpServerConfig, ModelConfig, RemoteConfig } from './types.js';
 import { BUILT_IN_DENIED, TIERS } from './desktop-guard.js';
 import { parseSkillsConfig } from './skills-config.js';
+import { applyApproved } from './permissions.js';
 
 /** A map of process names to desktop tiers (observe, interact, manage). */
 function parseTiers(raw: unknown, key: string): Record<string, DesktopTier> | undefined {
@@ -16,9 +17,20 @@ function parseTiers(raw: unknown, key: string): Record<string, DesktopTier> | un
   return out;
 }
 
+/**
+ * config.json, with the owner-approved permission policy (src/permissions.ts) merged over its permission surface when one exists and is
+ * intact. config.json itself is never edited. `config.permissions` reports which of the two is in force and why.
+ */
 export function loadConfig(path: string): Config {
   const configPath = resolve(path);
-  const raw: unknown = JSON.parse(readFileSync(configPath, 'utf8'));
+  const base: unknown = JSON.parse(readFileSync(configPath, 'utf8'));
+  if (!base || typeof base !== 'object') throw new Error('Invalid configuration');
+  const applied = applyApproved(base, configPath);
+  return { ...parseConfig(applied.raw, configPath), permissions: applied.info };
+}
+
+/** Validates a raw configuration object. Exported so the permission policy is checked by the very parser that will load it. */
+export function parseConfig(raw: unknown, configPath: string): Config {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid configuration');
   const value = raw as Record<string, unknown>;
   const roots = (key: string): string[] => {

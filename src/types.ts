@@ -24,8 +24,13 @@ export interface Job extends JobInput {
   attempts: number;
 }
 
+/** Where the permission surface of a loaded configuration comes from (src/permissions.ts). */
+export interface PermissionsInfo { source: 'config' | 'policy'; digest?: string; approvedAt?: string; error?: string }
+
 export interface Config {
   stateDir: string;
+  /** Set by loadConfig: 'policy' when the owner-approved permissions are in force, 'config' otherwise (error says why a policy was ignored). */
+  permissions?: PermissionsInfo;
   readRoots: string[];
   writeRoots: string[];
   pollMs: number;

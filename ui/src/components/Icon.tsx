@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type IconName = 'overview' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings' | 'sun' | 'moon' | 'system' | 'globe' | 'dock' | 'close';
+export type IconName = 'overview' | 'workspace' | 'tasks' | 'mcp' | 'bridge' | 'computer' | 'skills' | 'memory' | 'activity' | 'settings' | 'shield' | 'sun' | 'moon' | 'system' | 'globe' | 'dock' | 'close';
 
 const SHAPES: Record<IconName, ReactNode> = {
   overview: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />,
@@ -13,6 +13,7 @@ const SHAPES: Record<IconName, ReactNode> = {
   memory: <path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />,
   activity: <path d="M3 12h4l3-8 4 16 3-8h4" />,
   settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>,
+  shield: <><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><path d="M9 12l2 2 4-4" /></>,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,
   moon: <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" />,
   system: <path d="M3 5h18v11H3zM8 20h8M12 16v4" />,

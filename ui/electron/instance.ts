@@ -16,6 +16,19 @@ export interface Health {
   instanceId: string; pid: number; port: number; version: string; commit: string; protocolVersion: number; eventVersion: number;
   startedAt: string; uptimeSec: number;
   developerMode?: { available: boolean; active: boolean; expiresAt?: string };
+  permissions?: { source: 'config' | 'policy'; digest?: string; error?: string };
+}
+
+/** Which permissions the daemon runs with: only the source, the digest of the approved policy and the reason it was not applied (never a folder or a tool list). */
+function parsePermissions(value: unknown): Health['permissions'] {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (raw.source !== 'config' && raw.source !== 'policy') return undefined;
+  return {
+    source: raw.source,
+    ...(typeof raw.digest === 'string' && /^[a-f0-9]{64}$/.test(raw.digest) ? { digest: raw.digest } : {}),
+    ...(typeof raw.error === 'string' && raw.error.length > 0 ? { error: raw.error.slice(0, 300) } : {}),
+  };
 }
 
 /** The daemon's Developer Mode report; anything that is not exactly that shape is ignored rather than guessed at. */
@@ -69,6 +82,7 @@ export async function fetchHealth(port: number, fetcher: typeof fetch = fetch, t
       protocolVersion: int(raw.protocolVersion) ? raw.protocolVersion : 0, eventVersion: int(raw.eventVersion) ? raw.eventVersion : 0,
       startedAt: raw.startedAt, uptimeSec: typeof raw.uptimeSec === 'number' ? raw.uptimeSec : 0,
       ...(parseDeveloperMode(raw.developerMode) ? { developerMode: parseDeveloperMode(raw.developerMode) } : {}),
+      ...(parsePermissions(raw.permissions) ? { permissions: parsePermissions(raw.permissions) } : {}),
     };
   } catch { return undefined; }
 }

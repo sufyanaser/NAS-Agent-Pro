@@ -108,6 +108,22 @@ describe('readLiveInstance, fetchHealth, readAppBuild', () => {
     expect((await fetchHealth(await answer(undefined)))?.developerMode).toBeUndefined();
   });
 
+  it('reads which permissions the daemon runs with (the digest, never paths) and ignores anything malformed', async () => {
+    const answer = (permissions: unknown): Promise<number> => new Promise((resolve) => {
+      const body = { ok: true, instanceId: 'i'.repeat(8), pid: 77, port: 1, version: '0.3.3', commit: 'abc1234', protocolVersion: 1, eventVersion: 1, startedAt: new Date().toISOString(), uptimeSec: 5, permissions };
+      const server = createServer((_request, reply) => { reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body)); });
+      servers.push(server);
+      server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port));
+    });
+    const digest = 'c'.repeat(64);
+    expect((await fetchHealth(await answer({ source: 'policy', digest, approvedAt: '2026-12-01T10:00:00.000Z', tools: { git: true }, readRoots: 2 })))?.permissions).toEqual({ source: 'policy', digest });
+    expect((await fetchHealth(await answer({ source: 'config' })))?.permissions).toEqual({ source: 'config' });
+    expect((await fetchHealth(await answer({ source: 'config', error: 'the approved permissions file was changed after approval' })))?.permissions).toEqual({ source: 'config', error: 'the approved permissions file was changed after approval' });
+    expect((await fetchHealth(await answer({ source: 'policy', digest: 'short' })))?.permissions).toEqual({ source: 'policy' });
+    expect((await fetchHealth(await answer({ source: 'other' })))?.permissions).toBeUndefined();
+    expect((await fetchHealth(await answer(undefined)))?.permissions).toBeUndefined();
+  });
+
   it('reads the window\u2019s version and commit from VERSION.json above the application folder', () => {
     const app = join(dir, 'install', 'app', 'resources'); mkdirSync(app, { recursive: true });
     writeFileSync(join(dir, 'install', 'VERSION.json'), JSON.stringify({ version: '0.3.1', commit: 'deadbeef' }));

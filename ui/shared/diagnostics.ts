@@ -9,6 +9,8 @@ export interface DaemonIdentity {
   eventVersion: number; protocolVersion: number;
   /** The central Developer Mode policy as the daemon reports it on /health; absent for a daemon that does not have it. */
   developerMode?: { available: boolean; active: boolean; expiresAt?: string };
+  /** Which permissions the daemon runs with (the approved policy's digest, or config.json); absent for a daemon that does not report it. */
+  permissions?: { source: 'config' | 'policy'; digest?: string; error?: string };
 }
 
 export interface DaemonDiagnostics {

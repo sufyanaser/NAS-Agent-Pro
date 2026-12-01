@@ -8,8 +8,9 @@ import { runNasMcpServer } from './mcp-server.js';
 import { McpHub } from './mcp-hub.js';
 import { ExecutionPolicy } from './policy.js';
 import { randomBytes } from 'node:crypto';
-import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { TOOL_NAMES, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type ToolName } from './permissions.js';
 import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
 import { deviceQuery, registerDevice } from './enroll.js';
 import type { Config } from './types.js';
@@ -44,6 +45,58 @@ function desktopCommand(command: string, rest: string[], config: Config): void {
       default: throw new Error('Desktop commands: desktop-stop [reason], desktop-resume, desktop-status, desktop-approvals, desktop-approve <id>, desktop-deny <id>, desktop-grants, desktop-revoke-grants');
     }
   } finally { db.close(); }
+}
+
+const PERMISSIONS_USAGE = 'permissions status | import <config.json> | tool <sessions|memory|git|browser|computer|bridge|shell> on|off | root read|write add|remove <folder> | ack-broad <folder> | approve <digest> | discard | revoke';
+
+/**
+ * The owner's permission management, on the PC only (src/permissions.ts): edits build a proposal, `approve` makes it the approved policy.
+ * No connection has a tool for any of it, and a session script that names these commands or files is refused (src/shell.ts).
+ */
+function permissionsCommand(rest: string[], config: Config): void {
+  if (!config.configPath) throw new Error('permissions needs a configuration file');
+  const configPath = config.configPath;
+  const base: unknown = JSON.parse(readFileSync(configPath, 'utf8'));
+  const ctx = { stateDir: config.stateDir, configPath, protectedPaths: config.protectedPaths ?? [] };
+  const status = (): void => console.log(JSON.stringify(permissionsStatus(ctx, base, undefined), null, 2));
+  /** The proposal being edited, or the permissions in force when there is none yet. */
+  const working = (): PermissionPolicy => readProposal(config.stateDir)?.policy ?? extractPolicy(applyApproved(base, configPath).raw);
+  const stage = (policy: PermissionPolicy, source: string): void => { stageProposal(config.stateDir, policy, source); status(); };
+  const [action = 'status', a, b, c] = rest;
+  switch (action) {
+    case 'status': status(); break;
+    case 'import': {
+      if (!a) throw new Error('permissions import needs the path of the earlier config.json');
+      const earlier: unknown = JSON.parse(readFileSync(a, 'utf8'));
+      if (!earlier || typeof earlier !== 'object' || Array.isArray(earlier)) throw new Error('The file is not a configuration');
+      stage(extractPolicy(earlier), `import:${basename(a)}`);
+      break;
+    }
+    case 'tool': {
+      if (!(TOOL_NAMES as readonly string[]).includes(a ?? '') || (b !== 'on' && b !== 'off')) throw new Error(`Usage: permissions tool <${TOOL_NAMES.join('|')}> on|off`);
+      stage(editPolicy(working(), { op: 'tool', name: a as ToolName, on: b === 'on' }), 'cli');
+      break;
+    }
+    case 'root': {
+      if ((a !== 'read' && a !== 'write') || (b !== 'add' && b !== 'remove') || !c) throw new Error('Usage: permissions root read|write add|remove <folder>');
+      stage(editPolicy(working(), { op: 'root', kind: a, add: b === 'add', folder: c }), 'cli');
+      break;
+    }
+    case 'ack-broad': {
+      if (!a) throw new Error('Usage: permissions ack-broad <folder>');
+      stage(editPolicy(working(), { op: 'ack-broad', folder: a }), 'cli');
+      break;
+    }
+    case 'approve': {
+      if (!a) throw new Error('permissions approve needs the digest shown by `permissions status`');
+      const record = approveProposal(ctx, base, a, 'cli');
+      console.log(JSON.stringify({ approved: true, digest: record.digest, approvedAt: record.approvedAt, note: 'Restart the daemon to apply; GET /health then reports this digest.' }));
+      break;
+    }
+    case 'discard': discardProposal(config.stateDir); status(); break;
+    case 'revoke': revokeApproved(config.stateDir); console.log(JSON.stringify({ revoked: true, note: 'config.json applies again after the next daemon start.' })); break;
+    default: throw new Error(`Usage: ${PERMISSIONS_USAGE}`);
+  }
 }
 
 async function remoteCommand(command: string, rest: string[], config: Config): Promise<void> {
@@ -112,6 +165,7 @@ async function main(): Promise<void> {
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
+  if (command === 'permissions') { permissionsCommand(rest, config); return; }
   if (command === 'dev-mode') {
     // The owner's switch, on the PC only: no connection has a tool for it. `dev-mode on [hours] [--workspace <folder>]...`, `dev-mode off` (at once), `dev-mode status`.
     const action = rest[0] ?? 'status';
@@ -175,7 +229,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, models, engines, bridge-login');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, permissions, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }

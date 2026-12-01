@@ -1,0 +1,63 @@
+import type { permissionsEn } from './permissions.en';
+
+// الصلاحيات والوصول (src/screens/Permissions.tsx).
+export const permissionsAr: Record<keyof typeof permissionsEn, string> = {
+  'nav.permissions': 'الصلاحيات والوصول',
+  'permissions.title': 'الصلاحيات والوصول',
+  'permissions.intro': 'الأدوات والمجلدات التي يجوز لهذا الوكيل استخدامها. كل تغيير هنا اقتراح فقط: لا يسري شيء حتى تعتمده أنت من نافذة تأكيد على هذا الحاسوب. لا تُعدَّل ملفات الإعدادات يدوياً.',
+  'permissions.separate': 'هذه الصفحة منفصلة عن Developer Mode. Developer Mode مفتاح مؤقت لمجلد مشروع واحد (في الشريط السفلي)، أما هنا فالصلاحيات الدائمة. إعدادات الوكيل والأسرار ومجلدات الحالة ليست جزءاً من أي منهما ولا يمكن إضافتها.',
+  'permissions.noBridge': 'إدارة الصلاحيات متاحة من نافذة سطح المكتب فقط.',
+  'permissions.loading': 'جارٍ قراءة الصلاحيات…',
+  'permissions.reload': 'إعادة القراءة',
+  'permissions.working': 'بانتظار جوابك على هذا الحاسوب…',
+  'permissions.canceled': 'لم يتغيّر شيء.',
+  'permissions.failed': 'تعذّر الإكمال: ',
+
+  'permissions.inForce': 'المعمول به الآن',
+  'permissions.row.source': 'المصدر',
+  'permissions.row.digest': 'معرّف السياسة',
+  'permissions.row.approved': 'تاريخ الاعتماد',
+  'permissions.source.config': 'config.json (لا توجد سياسة معتمدة)',
+  'permissions.source.policy': 'سياسة معتمدة',
+  'permissions.restart': 'تسري الصلاحيات المعتمدة بعد إعادة تشغيل الـ daemon. الـ daemon العامل حالياً ما زال يستخدم السابقة.',
+  'permissions.untrusted': 'ملف الصلاحيات المعتمدة غير موثوق، لذلك يسري config.json بدلاً منه: ',
+
+  'permissions.tools': 'الأدوات',
+  'permissions.toolsHint': 'ما يجوز للجلسات البعيدة فعله على هذا الحاسوب. الأداة المطفأة مرفوضة مهما طُلب.',
+  'permissions.tool.sessions': 'الملفات وجلسات المشاريع',
+  'permissions.tool.memory': 'الذاكرة',
+  'permissions.tool.git': 'Git (إدارة الإصدارات)',
+  'permissions.tool.browser': 'المتصفح',
+  'permissions.tool.computer': 'التحكم بسطح المكتب',
+  'permissions.tool.bridge': 'جسر المحادثات',
+  'permissions.tool.shell': 'Shell (سطر الأوامر)',
+  'permissions.on': 'مفعّلة',
+  'permissions.off': 'مطفأة',
+  'permissions.turnOn': 'اقتراح: تفعيل',
+  'permissions.turnOff': 'اقتراح: إيقاف',
+
+  'permissions.folders': 'المجلدات المصرّح بها',
+  'permissions.foldersHint': 'لا يُسمح افتراضياً بأي قرص أو مجلد من المستوى الأعلى. المجلد الواسع لا يُقبل إلا إذا أقررتَ به بالاسم، ومجلد الكتابة يجب أن يقع داخل مجلد قراءة.',
+  'permissions.readRoots': 'قراءة',
+  'permissions.writeRoots': 'قراءة وكتابة',
+  'permissions.noFolders': 'لا يوجد مجلد',
+  'permissions.addRead': 'إضافة مجلد قراءة…',
+  'permissions.addWrite': 'إضافة مجلد كتابة…',
+  'permissions.remove': 'إزالة',
+
+  'permissions.proposal': 'التغييرات المقترحة',
+  'permissions.proposalFrom': 'مصدر الاقتراح: ',
+  'permissions.noChanges': 'الاقتراح لا يختلف عن المعمول به.',
+  'permissions.problems': 'لا يمكن اعتماد هذا الاقتراح بعد',
+  'permissions.broadUnacknowledged': 'مجلد واسع لم يُقرّ به: ',
+  'permissions.approve': 'مراجعة واعتماد…',
+  'permissions.discard': 'تجاهل الاقتراح',
+
+  'permissions.import': 'استيراد سياسة سابقة…',
+  'permissions.importHint': 'اختر ملف config.json السابق. تُقرأ منه الصلاحيات فقط (الأدوات والمجلدات والأوامر وتطبيقات سطح المكتب)، ولا تُقرأ الأسرار ولا الـ relay ولا إعدادات الوكيل. الناتج اقتراح تراجعه قبل اعتماده.',
+  'permissions.revoke': 'إلغاء السياسة المعتمدة…',
+  'permissions.revokeHint': 'تعود الصلاحيات إلى ما في config.json من التشغيل التالي للـ daemon. تبقى السياسة الملغاة في السجل.',
+
+  'permissions.protected': 'محمي (لا يُسمح به أبداً)',
+  'permissions.protectedHint': 'حالة الوكيل وإعداداته. لا تصل إليها أي صلاحية.',
+};

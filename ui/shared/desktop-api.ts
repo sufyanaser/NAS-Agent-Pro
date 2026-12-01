@@ -4,6 +4,7 @@
 // monitoring of a registry conversation (neither writes into a conversation). The owner's commands (emergency stop, resume, approve,
 // deny) never go through MCP: they are the daemon's own command line, like halt and resume.
 import { UUID } from './api.js';
+import { type PermissionsControl, validatePermissionsControl } from './permissions.js';
 
 // ---- requests --------------------------------------------------------------------------------------------------------------------------
 
@@ -108,7 +109,8 @@ export type DesktopControl =
   | { method: 'desktop-deny'; id: string }        // cli.js desktop-deny <uuid>
   | { method: 'dev-mode-off' }                    // cli.js dev-mode off, at once
   | { method: 'dev-mode-on'; hours: number };     // only the length: the main process asks the owner for the folder and the consent (electron/dev-mode.ts), then runs cli.js dev-mode on
-export type ControlRequest = 'halt' | 'resume' | DesktopControl;
+/** The permission requests (shared/permissions.ts) go through the same channel: the main process handles them, with native dialogs for everything that widens access. */
+export type ControlRequest = 'halt' | 'resume' | DesktopControl | PermissionsControl;
 
 export const MAX_STOP_REASON = 200;
 /** The longest Developer Mode session the window may ask for (the daemon's own limit, src/developer-mode.ts MAX_DEVELOPER_HOURS). */
@@ -119,6 +121,8 @@ export function validateControl(value: unknown): ControlRequest | null {
   if (value === 'halt' || value === 'resume') return value;
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
+  const permissions = validatePermissionsControl(raw);
+  if (permissions !== undefined) return permissions;
   switch (raw.method) {
     case 'desktop-resume': return { method: 'desktop-resume' };
     case 'dev-mode-off': return { method: 'dev-mode-off' };

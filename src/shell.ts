@@ -19,7 +19,7 @@ export const SHELL_SCRIPT_CHARS = 8_000;
 /** `standing`: every reason is of a kind the owner's approval may cover from then on; credentials, disks, accounts, elevation, network and hidden commands are asked every time. */
 export interface ShellVerdict { decision: 'run' | 'approval' | 'refuse'; reasons: string[]; standing: boolean }
 
-const NEVER = /\bdesktop-(?:approve|deny|resume)\b|\bremote-(?:approve|revoke|init)\b|desktop_approvals|shell_grants|desktop-(?:grants|revoke-grants)|workbench\.db|ledger\.db|desktop-stop\.json|nasagentpro-daemon|remote-device\.token|mcp-local\.token|ui-events\.token|\bdev(?:eloper)?-mode\b/i;
+const NEVER = /\bdesktop-(?:approve|deny|resume)\b|\bremote-(?:approve|revoke|init)\b|desktop_approvals|shell_grants|desktop-(?:grants|revoke-grants)|workbench\.db|ledger\.db|desktop-stop\.json|nasagentpro-daemon|remote-device\.token|mcp-local\.token|ui-events\.token|\bdev(?:eloper)?-mode\b|\bpermissions(?:\.exe)?['"`,\s]+(?:approve|revoke|import|discard|propose|tool|root|ack-broad|reset)\b|\bpermissions(?:\.proposed)?\.json\b|\bpermissions\.history\b/i;
 
 /** Pattern, reason, and whether one approval of that reason stands for later scripts (true) or is asked every time (false). */
 const NEEDS_APPROVAL: readonly (readonly [RegExp, string, boolean])[] = [

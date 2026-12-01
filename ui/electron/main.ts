@@ -8,10 +8,12 @@ import { Companion } from './companion.js';
 import { runControl } from './control.js';
 import { DaemonLink, resolveConnection } from './daemon-link.js';
 import { readAppBuild } from './instance.js';
-import { devModeSpec, ownerControlSpec } from './desktop-api.js';
+import { devModeSpec, ownerControlSpec, permissionsSpec } from './desktop-api.js';
 import { enableDeveloperMode } from './dev-mode.js';
+import { managePermissions, type PermissionsDeps } from './permissions.js';
 import { DUPLICATE_EXIT_CODE, duplicateNotice, logDuplicate, readInstance, userDataPath, writeInstance, type UiInstance } from './single-instance.js';
 import { validateControl } from '../shared/desktop-api.js';
+import type { PermissionsControl } from '../shared/permissions.js';
 import { handleApi, mainWindowOnly } from './local-api.js';
 import { MonitorWindow } from './monitor.js';
 import { createProbes } from './setup-probes.js';
@@ -94,6 +96,55 @@ function developerModeDeps(): Parameters<typeof enableDeveloperMode>[1] {
       };
       const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
       return answer.response === 0;
+    },
+    refresh: () => link.refreshIdentity(),
+  };
+}
+
+/** The native side of Permissions & Access: file and folder dialogs and the owner's confirmations (electron/permissions.ts decides the order). */
+function permissionsDeps(): PermissionsDeps {
+  const arabic = settings.load().language === 'ar' || (settings.load().language === 'system' && app.getLocale().toLowerCase().startsWith('ar'));
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const open = async (options: Electron.OpenDialogOptions): Promise<string | undefined> => {
+    const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    return picked.canceled ? undefined : picked.filePaths[0];
+  };
+  const ask = async (options: Electron.MessageBoxOptions): Promise<boolean> => {
+    const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    return answer.response === 0;
+  };
+  return {
+    run: (args) => {
+      const spec = permissionsSpec(args, projectRoot, configPath());
+      return spec ? runControl(spec) : Promise.resolve({ ok: false as const, error: 'Refused' });
+    },
+    pickFile: () => open({ title: arabic ? 'اختر ملف الإعدادات السابق (config.json) لاستيراد صلاحياته' : 'Choose the earlier configuration (config.json) to import its permissions from', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] }),
+    pickFolder: (kind) => open({ title: arabic ? (kind === 'write' ? 'اختر مجلداً للقراءة والكتابة' : 'اختر مجلداً للقراءة') : (kind === 'write' ? 'Choose a folder to allow reading and writing' : 'Choose a folder to allow reading'), properties: ['openDirectory'] }),
+    confirm: (request) => {
+      if (request.kind === 'broad') {
+        return ask({
+          type: 'warning', buttons: arabic ? ['أقرّ بهذا المجلد الواسع', 'إلغاء'] : ['Acknowledge this broad folder', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+          title: arabic ? 'مجلد واسع' : 'Broad folder',
+          message: arabic ? 'هذا المجلد واسع (قرص أو مجلد من المستوى الأعلى أو مجلد المستخدم أو يحوي حالة الوكيل). الإقرار به يمنح وصولاً لكل ما فيه.' : 'This folder is broad (a drive, a top-level folder, the home folder or one that holds agent state). Acknowledging it grants access to everything in it.',
+          detail: `${request.folder}\n\n${arabic ? 'الأفضل اختيار مجلد المشروع نفسه. إعدادات الوكيل والأسرار ومجلدات الحالة تبقى محمية ولا يمكن إضافتها.' : 'A project folder is the better choice. Agent settings, secrets and state folders stay protected and cannot be added.'}`,
+        });
+      }
+      if (request.kind === 'revoke') {
+        return ask({
+          type: 'warning', buttons: arabic ? ['العودة إلى config.json', 'إلغاء'] : ['Go back to config.json', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+          title: arabic ? 'إلغاء السياسة المعتمدة' : 'Revoke the approved policy',
+          message: arabic ? 'إلغاء السياسة المعتمدة والعودة إلى صلاحيات config.json عند التشغيل التالي للـ daemon؟' : 'Revoke the approved policy and use the permissions in config.json again from the next daemon start?',
+          detail: arabic ? 'تُحفَظ السياسة الملغاة في سجل التاريخ. لا يُحذف شيء آخر.' : 'The revoked policy is kept in the history. Nothing else is deleted.',
+        });
+      }
+      const shown = request.lines.slice(0, 30);
+      const more = request.lines.length - shown.length;
+      return ask({
+        type: 'warning', buttons: arabic ? ['اعتماد الصلاحيات', 'إلغاء'] : ['Approve permissions', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+        title: arabic ? 'اعتماد الصلاحيات' : 'Approve permissions',
+        message: arabic ? `اعتماد هذه التغييرات؟ (${request.digest.slice(0, 12)})` : `Approve these changes? (${request.digest.slice(0, 12)})`,
+        detail: `${shown.join('\n') || (arabic ? '(لا فرق عن المعمول به)' : '(no difference from what is in force)')}${more > 0 ? `\n… +${more}` : ''}\n\n${arabic ? 'تسري بعد إعادة تشغيل الـ daemon. الأسرار وإعدادات الوكيل لا تدخل في هذه السياسة.' : 'They apply after the daemon restarts. Secrets and agent settings are never part of this policy.'}`,
+      });
     },
     refresh: () => link.refreshIdentity(),
   };
@@ -291,6 +342,11 @@ app.whenReady().then(() => {
     if (request !== null && typeof request === 'object' && request.method === 'dev-mode-on') {
       if (senderOf(event) !== 'main') return { ok: false, error: 'Developer Mode can be switched on from the main window only.' };
       return enableDeveloperMode(request.hours, developerModeDeps());
+    }
+    // Permissions & Access: the owner's flow with native dialogs (electron/permissions.ts). The main window only; the companion, monitor and approval pages never manage permissions.
+    if (request !== null && typeof request === 'object' && request.method.startsWith('permissions-')) {
+      if (senderOf(event) !== 'main') return { ok: false, error: 'Permissions can be managed from the main window only.' };
+      return managePermissions(request as PermissionsControl, permissionsDeps());
     }
     // Halt and resume, and the desktop emergency stop, resume, approve and deny (approval ids must be UUIDs), and switching Developer Mode off: the daemon's own command line.
     const spec = ownerControlSpec(method, projectRoot, configPath());

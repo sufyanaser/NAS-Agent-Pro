@@ -2,6 +2,7 @@ import {
   type DesktopRequest, type DesktopResults, type ToolBlock, MONITOR_EVENT_LIMIT, SESSION_LIMIT, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopTask,
   parseDesktopTasks, parseDisplays, parseIntegrations, parseMonitorReport, parseRegistered, parseSessions, parseWatch, parseWindowPicture, readableError, validateControl,
 } from '../shared/desktop-api.js';
+import { PERMISSION_TOOLS, absoluteFolder, isDigest } from '../shared/permissions.js';
 import { controlSpec, type ControlSpec } from './control.js';
 import { daemonCliOf } from './daemon-cli.js';
 import { readDesktopStatus, readHubHealth } from './daemon-reads.js';
@@ -56,6 +57,31 @@ export function devModeSpec(args: string[], projectRoot: string, configPath: str
   return { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000 };
 }
 
+const PERMISSIONS_OUTPUT = 64 * 1024;
+const TOOLS_ARG = (PERMISSION_TOOLS as readonly string[]);
+
+/**
+ * The daemon command line for the permission words only (cli.js permissions ...), with --config first. Every argument is checked here again,
+ * whatever called: a fixed word, a tool name, on/off, a read|write kind, a full Windows folder, a .json file, a 64-hex digest. The main
+ * process builds the arguments after the owner chose the folder or the file in a native dialog; the renderer never supplies a path.
+ */
+export function permissionsSpec(args: string[], projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
+  const [head, action, a, b, c, ...extra] = args;
+  if (head !== 'permissions' || extra.length > 0) return null;
+  const only = (...rest: unknown[]): boolean => rest.every((entry) => entry === undefined);
+  let ok = false;
+  switch (action) {
+    case 'status': case 'discard': case 'revoke': ok = only(a, b, c); break;
+    case 'tool': ok = TOOLS_ARG.includes(a ?? '') && (b === 'on' || b === 'off') && only(c); break;
+    case 'root': ok = (a === 'read' || a === 'write') && (b === 'add' || b === 'remove') && absoluteFolder(c) === c; break;
+    case 'ack-broad': ok = absoluteFolder(a) === a && only(b, c); break;
+    case 'import': ok = absoluteFolder(a) === a && /\.json$/i.test(a ?? '') && only(b, c); break;
+    case 'approve': ok = isDigest(a) && only(b, c); break;
+    default: ok = false;
+  }
+  return ok ? { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000, maxOutput: PERMISSIONS_OUTPUT } : null;
+}
+
 export function ownerControlSpec(value: unknown, projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
   const command = validateControl(value);
   if (!command) return null;
@@ -68,6 +94,9 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
     case 'dev-mode-off': return { command: node, args: [cli, '--config', configPath, 'dev-mode', 'off'], timeoutMs: 15_000 };
     // Switching on needs the owner's folder and consent, which only the main process can ask for (electron/dev-mode.ts): never a plain command.
     case 'dev-mode-on': return null;
+    // The permission requests widen or narrow what the daemon may do: they need the owner's native dialogs, so they are the main process's flow (electron/permissions.ts), never a plain command.
+    case 'permissions-status': case 'permissions-import': case 'permissions-tool': case 'permissions-root-add': case 'permissions-root-remove':
+    case 'permissions-discard': case 'permissions-approve': case 'permissions-revoke': return null;
     case 'desktop-approve': case 'desktop-deny': return { command: node, args: [...base, command.id], timeoutMs: 15_000 };
   }
 }
