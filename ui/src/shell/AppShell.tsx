@@ -18,6 +18,7 @@ import { Workspace } from '../workspace/Workspace';
 import { useApp } from '../state/app-state';
 import { ApprovalsProvider, useApprovals } from '../state/approvals';
 import { ROUTES, routeFromHash, type RouteSpec } from './routes';
+import { VersionFooter } from './VersionFooter';
 import type { ThemeChoice } from '../../shared/contracts';
 
 const THEME_ORDER: ThemeChoice[] = ['system', 'light', 'dark'];
@@ -113,6 +114,7 @@ function Shell(): ReactNode {
         <main id="content" className="content" tabIndex={-1}>
           <div className="page" ref={page}><Screen route={route} /></div>
         </main>
+        <VersionFooter />
       </div>
     </div>
   );

@@ -1,0 +1,32 @@
+import type { versionEn } from './version.en';
+
+// شريط الإصدار السفلي وتفاصيل البناء.
+export const versionAr: Record<keyof typeof versionEn, string> = {
+  'version.details': 'عرض تفاصيل البناء',
+  'version.detailsTitle': 'تفاصيل البناء',
+  'version.close': 'إغلاق',
+  'version.unknown': 'غير معروف',
+  'version.row.appVersion': 'إصدار الواجهة',
+  'version.row.appCommit': 'Build Commit للواجهة',
+  'version.row.daemonVersion': 'إصدار الـ Daemon',
+  'version.row.daemonCommit': 'Build Commit للـ Daemon',
+  'version.row.pid': 'PID للـ Daemon',
+  'version.row.instance': 'معرّف Instance ID',
+  'version.row.port': 'المنفذ',
+  'version.row.started': 'وقت بدء الـ Daemon',
+  'version.row.uptime': 'مدة التشغيل',
+  'version.row.eventVersion': 'بروتوكول الأحداث',
+  'version.row.source': 'تم العثور عليه عبر',
+  'version.row.config': 'ملف الإعدادات',
+  'version.row.state': 'مجلد الحالة',
+  'version.row.configured': 'المنفذ ومجلد الحالة في الإعدادات',
+  'version.source.instance': 'سجل الـ Daemon العامل نفسه',
+  'version.source.config': 'ملف الإعدادات',
+  'version.offline': 'الـ Daemon غير متصل',
+  'version.warn.config-differs': 'إعدادات هذه الواجهة تشير إلى Daemon غير الذي يعمل. الواجهة تتبع العامل فعلياً.',
+  'version.warn.version-mismatch': 'إصدار الواجهة يختلف عن إصدار الـ Daemon',
+  'version.warn.commit-mismatch': 'الواجهة والـ Daemon مبنيان من Commit مختلف',
+  'version.warn.event-protocol': 'إصدار بروتوكول الأحداث مختلف بين الواجهة والـ Daemon',
+  'version.warn.no-instance': 'الـ Daemon لا يُعلن هويته (بناء أقدم)',
+  'version.warn.instance-unreachable': 'الـ Daemon المسجَّل لا يستجيب',
+};

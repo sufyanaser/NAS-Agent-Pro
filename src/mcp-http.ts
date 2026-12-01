@@ -12,6 +12,7 @@ import { createNasMcpServer } from './mcp-server.js';
 import type { McpHub } from './mcp-hub.js';
 import { AGENT_EVENT_VERSION, sessionFeed, type AgentEvents } from './events.js';
 import type { Workbench } from './workbench.js';
+import type { InstanceRecord } from './instance.js';
 
 function localToken(stateDir: string, file = 'mcp-local.token'): string {
   const path = join(stateDir, file);
@@ -28,6 +29,8 @@ export const UI_EVENTS_TOKEN_FILE = 'ui-events.token';
 
 export interface LocalMcpHttpOptions {
   onerror?: (error: Error) => void;
+  /** Who this daemon is (src/instance.ts). With it GET /health answers and the event stream's hello names the instance. */
+  identity?: () => InstanceRecord | undefined;
 }
 
 export async function startLocalMcpHttp(
@@ -61,13 +64,25 @@ export async function startLocalMcpHttp(
     catch { reply.writeHead(400).end(); return; }
     const authorization = request.headers.authorization;
     const supplied = authorization?.startsWith('Bearer ') ? Buffer.from(authorization.slice(7)) : Buffer.alloc(0);
+    if (pathname === '/health' && options.identity) {
+      // Identity only, no credential and no path: another start of the daemon, the launcher and the window ask who answers on this port.
+      if (request.method !== 'GET') { reply.writeHead(405, { allow: 'GET' }).end(); return; }
+      const identity = options.identity();
+      if (!identity) { reply.writeHead(503).end(); return; }
+      const { instanceId, pid, version, commit, protocolVersion, eventVersion, startedAt } = identity;
+      reply.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        .end(JSON.stringify({ ok: true, instanceId, pid, port, version, commit, protocolVersion, eventVersion, startedAt, uptimeSec: Math.round((Date.now() - Date.parse(startedAt)) / 1000), halted: ledger.halted(), tasks: ledger.counts() }));
+      return;
+    }
     if (pathname === '/events' && events && uiToken) {
       // Read-only feed for the desktop UI. It has its own token, so a UI never holds the credential that can submit tasks.
       if (request.method !== 'GET') { reply.writeHead(405, { allow: 'GET' }).end(); return; }
       if (supplied.length !== uiToken.length || !timingSafeEqual(supplied, uiToken)) { reply.writeHead(401).end(); return; }
       reply.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
       const send = (name: string, data: unknown): void => { reply.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`); };
-      send('hello', { version: AGENT_EVENT_VERSION, at: new Date().toISOString(), halted: ledger.halted(), tasks: ledger.counts() });
+      const identity = options.identity?.();
+      send('hello', { version: AGENT_EVENT_VERSION, at: new Date().toISOString(), halted: ledger.halted(), tasks: ledger.counts(),
+        ...(identity ? { instance: { instanceId: identity.instanceId, pid: identity.pid, port, version: identity.version, commit: identity.commit, startedAt: identity.startedAt, protocolVersion: identity.protocolVersion } } : {}) });
       const unsubscribe = events.subscribe((event) => send('agent', event));
       const unsubscribeRuns = sessionFeed.subscribe((event) => send('agent', event));
       const beat = setInterval(() => reply.write(': keep-alive\n\n'), 20_000);

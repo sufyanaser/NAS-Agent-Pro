@@ -135,6 +135,8 @@ namespace NasKit
             Sys.DeleteFileRetry(Ids.DesktopLink);
             Sys.DeleteDirRetry(Ids.StartMenuDir, true);
             try { using (RegistryKey run = Registry.CurrentUser.OpenSubKey(Ids.RunKey, true)) { if (run != null) run.DeleteValue(Ids.RunName, false); } } catch (Exception) { }
+            // The daemon's supervising task goes only when it is this copy's (another folder's task is not ours to remove).
+            try { string task = Sys.ExportTask(Ids.DaemonTask); if (task != null && task.IndexOf(dir, StringComparison.OrdinalIgnoreCase) >= 0) Sys.DeleteTask(Ids.DaemonTask); } catch (Exception) { }
             progress(0.45);
             if (!string.IsNullOrEmpty(thumb)) Sys.RemoveCertificate(thumb);
             progress(0.6);

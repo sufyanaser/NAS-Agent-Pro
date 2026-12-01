@@ -16,6 +16,12 @@ import type { Config } from './types.js';
 import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
 import { openStore } from './store.js';
 import { listGrants, revokeGrants } from './shell.js';
+import { buildInfo } from './build-info.js';
+import { AGENT_EVENT_VERSION } from './events.js';
+import { acquireInstance, DaemonAlreadyRunning, instanceDir, newInstanceRecord, type InstanceHandle } from './instance.js';
+
+/** Exit code of a second daemon start that was refused because one already runs; the Scheduled Task and the launcher treat it as "nothing to do". */
+export const DAEMON_ALREADY_RUNNING_EXIT = 3;
 
 /** The owner's desktop controls, on the PC only: the emergency stop and approvals. No connection can resume or approve. */
 function desktopCommand(command: string, rest: string[], config: Config): void {
@@ -81,7 +87,21 @@ async function main(): Promise<void> {
   const config = loadConfig(resolve(configPath));
   args.splice(configIndex, 2);
   const [command, ...rest] = args;
-  if (command === 'daemon') { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`), activityLogDir: activityLogDir(config) }).run(); return; }
+  if (command === 'daemon') {
+    // One daemon per user on this PC: the fixed instance record decides before anything of this copy's own state is opened.
+    const build = buildInfo();
+    let instance: InstanceHandle;
+    try {
+      instance = await acquireInstance(instanceDir(), newInstanceRecord({ version: build.version, commit: build.commit, eventVersion: AGENT_EVENT_VERSION, configPath: resolve(configPath), stateDir: config.stateDir }));
+    } catch (error) {
+      if (error instanceof DaemonAlreadyRunning) { console.error(`[nas-agent] ${error.message}`); process.exitCode = DAEMON_ALREADY_RUNNING_EXIT; return; }
+      throw error;
+    }
+    console.error(`[nas-agent] daemon ${build.version} (${build.commit.slice(0, 7)}) instance ${instance.record.instanceId} pid ${process.pid}`);
+    try { await new Daemon(config, { log: (message) => console.error(`[nas-agent] ${message}`), activityLogDir: activityLogDir(config), instance }).run(); }
+    finally { instance.release(); }
+    return;
+  }
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }

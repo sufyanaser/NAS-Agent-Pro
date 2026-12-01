@@ -4,6 +4,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   appendFeed, type DaemonState, EVENT_VERSION, type FeedEntry, parseAgentEvent, parseCapabilities, parseHello,
 } from '../shared/contracts.js';
+import { diagnose, type DaemonIdentity } from '../shared/diagnostics.js';
+import { fetchHealth, instanceDir, readLiveInstance } from './instance.js';
 import { SseParser } from './sse.js';
 
 export const EVENTS_TOKEN_FILE = 'ui-events.token';
@@ -12,7 +14,36 @@ const FEED_LIMIT = 500;
 const SILENCE_MS = 45_000; // the daemon sends a keep-alive comment every 20 s
 const RECONNECT_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
-export interface DaemonConnection { configPath: string; stateDir: string; port: number; relayUrl?: string }
+export interface DaemonConnection {
+  configPath: string; stateDir: string; port: number; relayUrl?: string;
+  /** instance: the port and state folder came from the running daemon's own record; config: from the configuration file. */
+  source?: 'instance' | 'config';
+  /** Set when this window's configuration names another port or state folder than the daemon that is running. */
+  configured?: { port: number; stateDir: string };
+}
+
+const sameFolder = (a: string, b: string): boolean => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+
+/**
+ * THE daemon is the one that holds the per-user instance record (src/instance.ts in the daemon package). When one runs, the window follows it,
+ * whatever its own configuration file says, and reports the difference; without one it falls back to the configuration (an older daemon, or none yet).
+ * The record is believed only after the daemon on that port answers /health with the same instance id (checked by the diagnostics poll).
+ */
+export function resolveConnection(configPath: string, dir: string = instanceDir()): DaemonConnection | { error: string; configPath?: string } {
+  const live = readLiveInstance(dir);
+  let configured: DaemonConnection | undefined;
+  let configError: string | undefined;
+  try { configured = loadConnection(configPath); } catch (error) { configError = error instanceof Error ? error.message : String(error); }
+  if (live && live.port !== null) {
+    const differs = configured !== undefined && (configured.port !== live.port || !sameFolder(configured.stateDir, live.stateDir));
+    return {
+      configPath: live.configPath || configPath, stateDir: live.stateDir, port: live.port, relayUrl: configured?.relayUrl, source: 'instance',
+      ...(differs && configured ? { configured: { port: configured.port, stateDir: configured.stateDir } } : {}),
+    };
+  }
+  if (configured) return { ...configured, source: 'config' };
+  return { error: configError ?? 'The daemon configuration could not be read.', configPath };
+}
 
 /** Reads only the three settings the UI needs from the daemon's private config. Secrets are not in that file; tokens are separate files. */
 export function loadConnection(configPath: string): DaemonConnection {
@@ -33,7 +64,14 @@ export function readToken(stateDir: string, file: string): string | undefined {
   return /^[a-f0-9]{64}$/.test(token) ? token : undefined;
 }
 
-export interface LinkOptions { fetchImpl?: typeof fetch; relayPollMs?: number; silenceMs?: number; reconnectMs?: number[] }
+export interface LinkOptions {
+  fetchImpl?: typeof fetch; relayPollMs?: number; silenceMs?: number; reconnectMs?: number[];
+  /** This window's own build (VERSION.json / package metadata). With it the link asks the daemon who it is and fills state.diagnostics. */
+  app?: { version: string; commit: string };
+  healthPollMs?: number;
+  /** Called before every (re)connect: after a restart or an upgrade the daemon may have a new port, and the window follows it without being reopened. */
+  resolve?: () => DaemonConnection | { error: string; configPath?: string };
+}
 
 /**
  * Follows the daemon from outside: the read-only event feed with its own token, plus get_capabilities through the local MCP endpoint for
@@ -49,17 +87,21 @@ export class DaemonLink extends EventEmitter {
   private timer?: NodeJS.Timeout;
   private relayTimer?: NodeJS.Timeout;
   private refreshTimer?: NodeJS.Timeout;
+  private healthTimer?: NodeJS.Timeout;
   private readonly fetcher: typeof fetch;
   private readonly silenceMs: number;
   private readonly backoff: number[];
+  private connection: DaemonConnection | { error: string; configPath?: string };
 
-  constructor(private readonly connection: DaemonConnection | { error: string; configPath?: string }, private readonly options: LinkOptions = {}) {
+  constructor(connection: DaemonConnection | { error: string; configPath?: string }, private readonly options: LinkOptions = {}) {
     super();
+    this.connection = connection;
     this.fetcher = options.fetchImpl ?? fetch;
     this.silenceMs = options.silenceMs ?? SILENCE_MS;
     this.backoff = options.reconnectMs ?? RECONNECT_MS;
     if ('error' in connection) this.state = { link: 'unconfigured', detail: connection.error, counts: {}, relay: 'unknown', configPath: connection.configPath };
     else this.state = { link: 'connecting', counts: {}, relay: 'unknown', port: connection.port, configPath: connection.configPath };
+    if (options.app) this.state = { ...this.state, diagnostics: { app: options.app, source: 'error' in connection ? 'config' : (connection.source ?? 'config'), issues: [] } };
   }
 
   start(): void {
@@ -69,12 +111,40 @@ export class DaemonLink extends EventEmitter {
     void this.pollRelay();
     this.relayTimer = setInterval(() => { void this.pollRelay(); }, this.options.relayPollMs ?? 30_000);
     this.relayTimer.unref();
+    if (this.options.app) {
+      void this.pollHealth();
+      this.healthTimer = setInterval(() => { void this.pollHealth(); }, this.options.healthPollMs ?? 15_000);
+      this.healthTimer.unref();
+    }
   }
 
   stop(): void {
     this.stopped = true;
     this.abort?.abort();
     for (const timer of [this.timer, this.relayTimer, this.refreshTimer]) if (timer) clearTimeout(timer);
+    if (this.healthTimer) clearInterval(this.healthTimer);
+  }
+
+  /**
+   * Asks the daemon on the connected port who it is (GET /health: instance id, pid, version, commit, uptime) and compares it with this window's own build.
+   * The result is the footer and the diagnostics panel; a mismatch or silence is reported there and nothing is changed.
+   */
+  private async pollHealth(): Promise<void> {
+    const connection = this.connection;
+    const app = this.options.app;
+    if (this.stopped || 'error' in connection || !app) return;
+    const health = await fetchHealth(connection.port, this.fetcher);
+    if (this.stopped || connection !== this.connection) return;
+    const daemon: DaemonIdentity | undefined = health ? { ...health } : undefined;
+    const source = connection.source ?? 'config';
+    // A record that no daemon answers for is not believed: the window falls back to its configuration at the next connect.
+    const issues = diagnose({ app, source, health: daemon, eventVersion: EVENT_VERSION, configDiffers: connection.configured !== undefined });
+    this.update({
+      diagnostics: {
+        app, source, ...(daemon ? { daemon } : {}), configPath: connection.configPath, stateDir: connection.stateDir,
+        ...(connection.configured ? { configured: connection.configured } : {}), issues,
+      },
+    });
   }
 
   private update(patch: Partial<DaemonState>): void {
@@ -84,6 +154,16 @@ export class DaemonLink extends EventEmitter {
 
   private async connect(): Promise<void> {
     if (this.stopped || 'error' in this.connection) return;
+    // After a restart or an upgrade the daemon may sit on another port or state folder: follow it.
+    if (this.options.resolve) {
+      const next = this.options.resolve();
+      if (!('error' in next) && (next.port !== this.connection.port || next.stateDir !== this.connection.stateDir || next.source !== this.connection.source)) {
+        this.connection = next;
+        this.update({ port: next.port, configPath: next.configPath });
+        void this.pollHealth();
+      }
+    }
+    if ('error' in this.connection) return;
     const { stateDir, port } = this.connection;
     const token = readToken(stateDir, EVENTS_TOKEN_FILE);
     if (!token) {
@@ -137,6 +217,7 @@ export class DaemonLink extends EventEmitter {
       if (hello.version !== EVENT_VERSION) { this.update({ link: 'unauthorized', detail: `The daemon speaks event version ${hello.version}; this UI understands version ${EVENT_VERSION}.`, eventVersion: hello.version }); return; }
       this.update({ link: 'online', detail: undefined, eventVersion: hello.version, halted: hello.halted, counts: hello.tasks, lastEventAt: hello.at });
       void this.refreshCapabilities();
+      void this.pollHealth();
       return;
     }
     if (name !== 'agent') return;

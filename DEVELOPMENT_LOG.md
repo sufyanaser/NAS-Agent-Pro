@@ -2,6 +2,17 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-01 — Claude Code — Daemon unification: one instance per user, identity, version footer, safe installer
+
+- **Branch:** `fix/daemon-unification` (worktree `.claude/worktrees/daemon-unification`, from `034ccff`, the newest line `claude/tool-setup-approval-03ee7f`).
+- **Root cause:** nothing made the daemon a per-user singleton. The lock was `stateDir\daemon.lock` and the port came from each config, so the development daemon (4395) and the installed one (4405) never collided; the launcher assumed "a second daemon refuses to bind the same port", which is false across configs. The window read the port from its own config and so showed whichever daemon that config named. The scheduled task `NASAgentPro-Daemon` pointed at the development folder.
+- **Daemon:** `src/instance.ts` (record `%LOCALAPPDATA%\NAS Agent Pro\instance\instance.json`: exclusive create, stale by dead pid, takeover only when an old record's `/health` does not answer, refusal exit code 3), `src/build-info.ts` + `scripts/gen-build-info.mjs` (`dist/build-info.json`: version, commit, dirty, builtAt), unauthenticated `GET /health` (identity only, no paths) and the instance in the `/events` hello; the event protocol version stays 1.
+- **Window:** it follows the live instance record (re-resolved on every reconnect), polls `/health`, reports version/commit/event mismatches and a configuration that names another daemon; fixed bottom footer `NAS Agent Pro vX | Daemon vY | Port N` with a build-details popover (commits, PID, Instance ID, uptime, config); nothing hardcoded, the window's own build comes from the installer's `VERSION.json`.
+- **Packaging/installer:** `build-release.mjs` ships `build-info.json` with the daemon, refuses a version or commit mismatch between package, UI and build, and writes the full commit to `VERSION.json`; the launcher no longer starts a second daemon when the instance record is live; the installer moves `app`/`runtime` aside and restores them (and the previous task definition) if anything fails, keeps the previous task XML under `%LOCALAPPDATA%\NAS Agent Pro\migration`, and repoints `NASAgentPro-Daemon` to the installed copy; the uninstaller removes that task only when it is its own.
+- **Checks (actual):** root typecheck, lint, build PASS; `npm test` 242/242 (7 new in `test/instance.test.ts`) on the final run, but one earlier run of the same code failed once in `security-hardening` "bridge: redacts secret-looking replies..." with `ECONNRESET` (passed in the other two full runs; cause NOT established, not touched by this change); UI typecheck, lint, vitest 454/454 (new `instance-discovery` 13, `version-footer` 10), build PASS.
+- **Not verified:** C# changes (launcher, installer, uninstaller) are not yet compiled; installer upgrade/rollback, scheduled-task registration, the footer in the installed copy, ChatGPT/Claude approval on the installed window, reboot recovery.
+- **State:** uncommitted at the time of writing; nothing pushed. **Next:** compile the C# kit, build the installer, owner-approved migration and install, verify on the installed copy.
+
 ## 2026-11-30 — Claude Code — Signing certificate and branded installer (0.2.0)
 
 - **Branch:** `integrate/stage-d-fixes` (uncommitted until the commit that carries this entry).

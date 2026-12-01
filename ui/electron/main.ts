@@ -6,7 +6,8 @@ import { IPC, SCREEN_IDS, notificationsOf, parseSettings, type CompanionSettings
 import { ApprovalWindow } from './approval-window.js';
 import { Companion } from './companion.js';
 import { runControl } from './control.js';
-import { DaemonLink, loadConnection } from './daemon-link.js';
+import { DaemonLink, resolveConnection } from './daemon-link.js';
+import { readAppBuild } from './instance.js';
 import { ownerControlSpec } from './desktop-api.js';
 import { handleApi, mainWindowOnly } from './local-api.js';
 import { MonitorWindow } from './monitor.js';
@@ -42,9 +43,12 @@ let voice: VoiceGlue | undefined;
 
 const configPath = (): string => resolve(process.env.NAS_AGENT_CONFIG ?? join(projectRoot, 'data', 'config.json'));
 
+/** This window's own build, read from VERSION.json of the install (written by the installer from the real Git commit); a development run says "unknown". */
+function appBuild(): { version: string; commit: string } { return readAppBuild(dirname(app.getAppPath()), app.getVersion()); }
+
 function startLink(): DaemonLink {
-  try { return new DaemonLink(loadConnection(configPath())); }
-  catch (error) { return new DaemonLink({ error: error instanceof Error ? error.message : String(error), configPath: configPath() }); }
+  const options = { app: appBuild(), resolve: () => resolveConnection(configPath()) };
+  return new DaemonLink(resolveConnection(configPath()), options);
 }
 
 type Sender = 'main' | 'companion' | 'monitor' | 'approval' | null;

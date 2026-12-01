@@ -8,8 +8,27 @@ using System.Windows.Forms;
 
 static class Program
 {
+    // The one machine-wide daemon announces itself in %LOCALAPPDATA%\NAS Agent Pro\instance\instance.json (src/instance.ts).
+    // A live process behind that record means a daemon already runs for this user, whatever folder or configuration it came from: never start another.
+    static bool InstanceRecordLive()
+    {
+        try
+        {
+            string dir = Environment.GetEnvironmentVariable("NAS_AGENT_INSTANCE_DIR");
+            if (string.IsNullOrEmpty(dir)) dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NAS Agent Pro", "instance");
+            string file = Path.Combine(dir, "instance.json");
+            if (!File.Exists(file)) return false;
+            var match = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(file), "\"pid\"\\s*:\\s*(\\d+)");
+            if (!match.Success) return false;
+            using (var process = Process.GetProcessById(int.Parse(match.Groups[1].Value))) return !process.HasExited;
+        }
+        catch (Exception) { return false; } // no such process, or unreadable: the daemon's own lock decides
+    }
+
     static bool DaemonRunning(string cli)
     {
+        if (InstanceRecordLive()) return true;
+        // A daemon from before the instance record existed has none; recognise it by its command line.
         try
         {
             using (var search = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name = 'node.exe'"))
@@ -21,7 +40,7 @@ static class Program
                 }
             }
         }
-        catch (Exception) { /* cannot tell: start it; a second daemon refuses to bind the same port */ }
+        catch (Exception) { /* cannot tell: start it; the daemon refuses to start when another one holds the instance record (exit 3) */ }
         return false;
     }
 

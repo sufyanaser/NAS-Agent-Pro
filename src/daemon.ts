@@ -14,6 +14,7 @@ import { ActivityLog } from './activity-log.js';
 import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
 import { createWorkbenches, type Workbenches } from './workbench.js';
 import { readStop } from './desktop-guard.js';
+import type { InstanceHandle } from './instance.js';
 
 function acquireLock(stateDir: string): () => void {
   const path = join(stateDir, 'daemon.lock');
@@ -31,7 +32,8 @@ function acquireLock(stateDir: string): () => void {
 
 type Executor = (job: Job, policy: ExecutionPolicy, signal: AbortSignal, config: Config, services?: JobServices) => Promise<string>;
 /** activityLogDir: where the activity log (src/activity-log.ts) is written; without it nothing is logged, so tests leave no files behind. */
-export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void; activityLogDir?: string }
+/** instance: the machine-wide lock the caller took before starting (src/instance.ts); the daemon publishes its port on it and answers GET /health with it. The caller releases it. */
+export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void; activityLogDir?: string; instance?: InstanceHandle }
 
 const SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'];
 
@@ -129,7 +131,9 @@ export class Daemon {
       if (this.options.activityLogDir) { this.activity = new ActivityLog(this.options.activityLogDir, this.options.log); this.activity.attach(this.events, sessionFeed); }
       this.benches.monitor?.start(); // read-only following of watched conversations
       if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events, this.benches.local,
-        { onerror: (error) => this.options.log?.(`mcp-http error: ${error.message}`) });
+        { onerror: (error) => this.options.log?.(`mcp-http error: ${error.message}`), identity: this.options.instance ? () => this.options.instance?.record : undefined });
+      const address = this.http?.address();
+      if (address && typeof address === 'object') this.options.instance?.setPort(address.port);
       // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
       if (this.config.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.config.guardProxyPort);
       // An installed copy makes its own device id and registers it on the shared relay; the owner's configuration has no enrollment key and skips this.

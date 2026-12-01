@@ -1,5 +1,12 @@
 # NAS Agent Pro — current status
 
+## 2026-12-01 (evening) — daemon unification and version footer (Claude session, branch `fix/daemon-unification`)
+
+- Two daemons were running (development 4395 and installed 4405) because nothing made the daemon a per-user singleton; the window followed its own config, so approvals shown by the daemon the connector reaches never appeared in the installed window. Fix in the worktree: one instance record per user, `/health` identity, window follows the live instance, footer with version/daemon/port and build details, launcher and installer prevent a second daemon, installer rolls back on failure and repoints the daemon's scheduled task to the installed copy.
+- PASS: root typecheck, lint, build, tests 242/242 (final run); UI typecheck, lint, tests 454/454, build. PARTIAL: one earlier root test run failed once (`security-hardening`, ECONNRESET, cause not established).
+- NOT VERIFIED: compile of the C# kit; installer run, migration, installed footer, live approval in the installed window, reboot recovery.
+- Next: commit on this branch, build the installer, owner-approved migration and install, then live verification. The old development daemon is left running until the installed one is verified ready.
+
 ## 2026-12-01 (later) — approval window settings and 30-second countdown (Claude session, branch `claude/tool-setup-approval-03ee7f`)
 
 - Settings for the approval window: placement (five positions), display (compact or detailed), notice (focus or quiet), a new "chime" tone, and a countdown that decides the request after 30 seconds (approve or deny, off by default).

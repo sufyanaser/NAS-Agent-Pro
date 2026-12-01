@@ -53,6 +53,9 @@ if (!flag('skip-build')) {
 const daemon = join(work, 'daemon');
 mkdirSync(join(daemon, 'dist'), { recursive: true });
 cpSync(join(root, 'dist', 'src'), join(daemon, 'dist', 'src'), { recursive: true });
+// The daemon reports this file as its build identity (src/build-info.ts); a package without it would answer "unknown".
+if (!existsSync(join(root, 'dist', 'build-info.json'))) { console.error('dist/build-info.json is missing; run "npm run build" (do not use --skip-build before a build).'); process.exit(1); }
+copyFileSync(join(root, 'dist', 'build-info.json'), join(daemon, 'dist', 'build-info.json'));
 for (const file of ['package.json', 'package-lock.json']) copyFileSync(join(root, file), join(daemon, file));
 const SCRIPT_SKIP = /^(verify-|measure-|soak|live-validate|probe-|smoke-|build-release|release-kit$)/i;
 cpSync(join(root, 'scripts'), join(daemon, 'scripts'), { recursive: true, filter: (p) => !SCRIPT_SKIP.test(basename(p)) });
@@ -79,7 +82,14 @@ if (!existsSync(csc)) { console.error(`C# compiler not found at ${csc}`); proces
 run(`"${csc}"`, ['/nologo', '/target:winexe', `/out:"${join(stage, 'NAS Agent Pro.exe')}"`, `/win32icon:"${join(ui, 'build', 'nas-agent-pro.ico')}"`,
   '/r:System.Windows.Forms.dll', '/r:System.Management.dll', `"${join(root, 'scripts', 'release-kit', 'launcher.cs')}"`]);
 
-const info = { name: 'NAS Agent Pro', version: pkg.version, commit, branch, builtFromDirtyTree: dirty > 0, builtAt: new Date().toISOString(), node: process.version, electron: electronVersion, signed: false };
+// One identity for the whole package: the window (VERSION.json) and the daemon (dist/build-info.json) must carry the same version and commit.
+const daemonBuild = JSON.parse(readFileSync(join(daemon, 'dist', 'build-info.json'), 'utf8'));
+if (daemonBuild.version !== pkg.version) { console.error(`dist/build-info.json says ${daemonBuild.version} but package.json says ${pkg.version}`); process.exit(1); }
+const uiVersion = JSON.parse(readFileSync(join(ui, 'package.json'), 'utf8')).version;
+if (uiVersion !== pkg.version) { console.error(`ui/package.json says ${uiVersion} but package.json says ${pkg.version}; keep them equal.`); process.exit(1); }
+const fullCommit = git('rev-parse', 'HEAD');
+if (daemonBuild.commit !== 'unknown' && !fullCommit.startsWith(daemonBuild.commit) && !daemonBuild.commit.startsWith(fullCommit)) { console.error(`the daemon was built from ${daemonBuild.commit} but HEAD is ${fullCommit}; rebuild.`); process.exit(1); }
+const info = { name: 'NAS Agent Pro', version: pkg.version, commit: fullCommit, commitShort: commit, branch, builtFromDirtyTree: dirty > 0, builtAt: new Date().toISOString(), node: process.version, electron: electronVersion, signed: false };
 writeFileSync(join(stage, 'VERSION.json'), JSON.stringify(info, null, 2));
 const readme = readFileSync(join(root, 'scripts', 'release-kit', 'README.release.md'), 'utf8').replaceAll('{{version}}', pkg.version).replaceAll('{{commit}}', commit).replaceAll('{{node}}', process.version).replaceAll('{{electron}}', electronVersion);
 writeFileSync(join(stage, 'README.md'), readme);

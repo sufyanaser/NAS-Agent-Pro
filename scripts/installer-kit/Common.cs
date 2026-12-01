@@ -22,6 +22,9 @@ namespace NasKit
         public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public const string RunName = "NASAgentPro";
         public const int DefaultPort = 4405;
+        // The one scheduled task that keeps the single official daemon alive (logon + a 5 minute watchdog). Older installs and development
+        // checkouts registered this same name pointing at their own folder; an install repoints it to this copy so only one daemon is ever supervised.
+        public const string DaemonTask = "NASAgentPro-Daemon";
 
         public static string LocalApp { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         public static string DefaultDir { get { return Path.Combine(LocalApp, @"Programs\NAS Agent Pro"); } }
@@ -89,6 +92,73 @@ namespace NasKit
             catch (Exception ex) { Log("stop processes: " + ex.Message); }
             if (killed > 0) Thread.Sleep(900);
             return killed;
+        }
+
+        // ---- the daemon's scheduled task (schtasks.exe ships with Windows; per-user, no elevation) ----
+        static int Schtasks(string args, out string output)
+        {
+            ProcessStartInfo p = new ProcessStartInfo("schtasks.exe", args);
+            p.UseShellExecute = false; p.CreateNoWindow = true; p.RedirectStandardOutput = true; p.RedirectStandardError = true;
+            p.StandardOutputEncoding = Encoding.Default;
+            using (Process proc = Process.Start(p))
+            {
+                string o = proc.StandardOutput.ReadToEnd(); string e = proc.StandardError.ReadToEnd();
+                proc.WaitForExit();
+                output = o + e;
+                return proc.ExitCode;
+            }
+        }
+
+        /// <summary>The task's current definition as XML, or null when there is none.</summary>
+        public static string ExportTask(string name)
+        {
+            try { string xml; return Schtasks("/Query /TN \"" + name + "\" /XML", out xml) == 0 ? xml : null; }
+            catch (Exception ex) { Log("export task: " + ex.Message); return null; }
+        }
+
+        public static bool ImportTask(string name, string xml)
+        {
+            string file = Path.Combine(Path.GetTempPath(), "NASAgentPro-task-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".xml");
+            try
+            {
+                File.WriteAllText(file, xml, Encoding.Unicode); // schtasks reads UTF-16
+                string output; int code = Schtasks("/Create /TN \"" + name + "\" /XML \"" + file + "\" /F", out output);
+                Log("schtasks create " + name + " -> " + code + " " + output.Trim());
+                return code == 0;
+            }
+            catch (Exception ex) { Log("import task: " + ex.Message); return false; }
+            finally { DeleteFileRetry(file); }
+        }
+
+        public static void DeleteTask(string name)
+        {
+            try { string output; Schtasks("/Delete /TN \"" + name + "\" /F", out output); }
+            catch (Exception ex) { Log("delete task: " + ex.Message); }
+        }
+
+        static string Xml(string s) { return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;"); }
+
+        /// <summary>The supervising task for the daemon of the install folder: at logon and every 5 minutes, never a second copy (IgnoreNew; the daemon's own instance lock refuses a duplicate with exit code 3).</summary>
+        public static string DaemonTaskXml(string dir)
+        {
+            string user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+            string node = Path.Combine(dir, @"runtime\node.exe");
+            string cli = Path.Combine(dir, @"app\resources\daemon\dist\src\cli.js");
+            string cfg = Path.Combine(dir, @"data\config.json");
+            string args = "\"" + cli + "\" daemon --config \"" + cfg + "\"";
+            return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
+                + "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
+                + "  <RegistrationInfo><Description>NAS Agent Pro daemon (the single official instance, installed copy)</Description></RegistrationInfo>\r\n"
+                + "  <Triggers>\r\n"
+                + "    <LogonTrigger><Enabled>true</Enabled><UserId>" + Xml(user) + "</UserId></LogonTrigger>\r\n"
+                + "    <TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary><Repetition><Interval>PT5M</Interval></Repetition><Enabled>true</Enabled></TimeTrigger>\r\n"
+                + "  </Triggers>\r\n"
+                + "  <Principals><Principal id=\"Author\"><UserId>" + Xml(user) + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n"
+                + "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
+                + "<StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Hidden>true</Hidden><Enabled>true</Enabled>"
+                + "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>\r\n"
+                + "  <Actions Context=\"Author\"><Exec><Command>" + Xml(node) + "</Command><Arguments>" + Xml(args) + "</Arguments><WorkingDirectory>" + Xml(dir) + "</WorkingDirectory></Exec></Actions>\r\n"
+                + "</Task>\r\n";
         }
 
         public static void Link(string lnk, string target, string args, string workDir, string icon, string description)
@@ -221,17 +291,87 @@ namespace NasKit
             return b.ToString();
         }
 
+        static readonly string[] Owned = new string[] { "app", "runtime" };
+
+        // Fresh install, upgrade and reinstall are one path: the folders this installer owns are moved aside first and put back if anything fails,
+        // and the daemon's scheduled task is restored to what it was. data\ and logs\ are never touched.
         public static void Run(InstallOptions o, Action<double, int> progress)
         {
             string dir = Normalize(o.Dir);
+            string aside = Path.Combine(dir, ".rollback");
+            string taskBefore = Sys.ExportTask(Ids.DaemonTask);
+            if (taskBefore != null)
+            {
+                // Kept after a successful install too: it is the way back to the previous supervisor (see the rollback procedure).
+                try
+                {
+                    string keep = Path.Combine(Ids.LocalApp, @"NAS Agent Pro\migration");
+                    Directory.CreateDirectory(keep);
+                    File.WriteAllText(Path.Combine(keep, Ids.DaemonTask + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".xml"), taskBefore, Encoding.Unicode);
+                }
+                catch (Exception ex) { Sys.Log("could not keep the previous task definition: " + ex.Message); }
+            }
+            bool movedAside = false;
+            try { RunCore(o, progress, dir, aside, ref movedAside); }
+            catch (Exception ex)
+            {
+                Sys.Log("install failed, rolling back: " + ex);
+                try { Rollback(dir, aside, movedAside, taskBefore); } catch (Exception back) { Sys.Log("rollback failed: " + back); }
+                throw;
+            }
+            Sys.DeleteDirRetry(aside, true);
+        }
+
+        // A folder that a just-stopped process still holds can refuse to move for a moment.
+        static void MoveRetry(string from, string to)
+        {
+            Exception last = null;
+            for (int i = 0; i < 8; i++)
+            {
+                try { Directory.Move(from, to); return; }
+                catch (IOException ex) { last = ex; Thread.Sleep(500); }
+                catch (UnauthorizedAccessException ex) { last = ex; Thread.Sleep(500); }
+            }
+            throw last;
+        }
+
+        static void Rollback(string dir, string aside, bool movedAside, string taskBefore)
+        {
+            Sys.StopProcessesUnder(dir);
+            foreach (string sub in Owned)
+            {
+                Sys.DeleteDirRetry(Path.Combine(dir, sub), true); // whatever was half extracted
+                string kept = Path.Combine(aside, sub);
+                if (movedAside && Directory.Exists(kept)) MoveRetry(kept, Path.Combine(dir, sub));
+            }
+            if (taskBefore != null) Sys.ImportTask(Ids.DaemonTask, taskBefore); else Sys.DeleteTask(Ids.DaemonTask);
+            Sys.DeleteDirRetry(aside, true);
+            // The previous copy was running when we started (its processes were stopped above): bring it back.
+            string launcher = Path.Combine(dir, "NAS Agent Pro.exe");
+            if (movedAside && File.Exists(launcher))
+            {
+                ProcessStartInfo p = new ProcessStartInfo(launcher, "/background");
+                p.WorkingDirectory = dir; p.UseShellExecute = false;
+                Process.Start(p);
+            }
+            Sys.Log("rolled back to the previous copy");
+        }
+
+        static void RunCore(InstallOptions o, Action<double, int> progress, string dir, string aside, ref bool movedAside)
+        {
             Sys.Log("install -> " + dir);
             progress(0.02, 0);
             string old = Sys.ExistingDir();
             if (old != null) Sys.StopProcessesUnder(old);
             Sys.StopProcessesUnder(dir);
             Directory.CreateDirectory(dir);
-            // Upgrade: replace only the folders this installer owns. data\ and logs\ are never touched.
-            foreach (string sub in new string[] { "app", "runtime" }) Sys.DeleteDirRetry(Path.Combine(dir, sub), true);
+            Sys.DeleteDirRetry(aside, true);
+            Directory.CreateDirectory(aside);
+            foreach (string sub in Owned)
+            {
+                string current = Path.Combine(dir, sub);
+                if (Directory.Exists(current)) { MoveRetry(current, Path.Combine(aside, sub)); movedAside = true; }
+            }
 
             progress(0.08, 1);
             byte[] payload = Sys.Resource("payload.zip");
@@ -294,6 +434,12 @@ namespace NasKit
                         s.Open(OpenFlags.ReadWrite); s.Add(c); s.Close();
                     }
                 }
+            }
+            // One supervisor for the single daemon. A task left by an older install or a development checkout (same name, other folder) is repointed here;
+            // when there was none, it is created only if the owner chose start-at-logon.
+            if (Sys.ExportTask(Ids.DaemonTask) != null || o.Autostart)
+            {
+                if (!Sys.ImportTask(Ids.DaemonTask, Sys.DaemonTaskXml(dir))) throw new InvalidOperationException("could not register the scheduled task " + Ids.DaemonTask);
             }
             using (RegistryKey run = Registry.CurrentUser.CreateSubKey(Ids.RunKey))
             {

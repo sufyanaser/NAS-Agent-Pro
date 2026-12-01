@@ -3,6 +3,7 @@
 
 import type { ApiMethod, ApiReply, ApiRequest, ApiResults } from './api.js';
 import type { ControlRequest } from './desktop-api.js';
+import type { DaemonDiagnostics } from './diagnostics.js';
 import { DEFAULT_VOICE, parseVoiceSettings, type VoiceBridge, type VoiceSettings } from './voice.js';
 
 export const EVENT_VERSION = 1;
@@ -145,6 +146,8 @@ export interface DaemonState {
   lastEventAt?: string;
   port?: number;
   configPath?: string;
+  /** Which build this window is, which daemon answers, and what does not match (shared/diagnostics.ts). Filled by the main process from real sources, never constants. */
+  diagnostics?: DaemonDiagnostics;
 }
 
 export interface FeedEntry { seq: number; event: AgentEvent }
