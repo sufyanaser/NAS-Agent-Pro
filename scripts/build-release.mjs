@@ -120,7 +120,8 @@ function gatePackage(packagedDir) {
       if (!script) problems.push('renderer index.html names no bundle');
       else {
         const bundle = asarText(asar, `dist/assets/${script}`);
-        for (const marker of ['permissions-status', 'Permissions & Access', '"permissions"']) if (!bundle.includes(marker)) problems.push(`renderer bundle lacks ${marker} (Permissions screen or navigation)`);
+        // nav.permissions is the navigation entry's title key; it survives minification as a literal.
+        for (const marker of ['permissions-status', 'Permissions & Access', 'nav.permissions']) if (!bundle.includes(marker)) problems.push(`renderer bundle lacks ${marker} (Permissions screen or navigation)`);
       }
     }
   } finally { closeSync(asar.fd); }
