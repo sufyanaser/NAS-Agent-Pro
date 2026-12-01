@@ -29,6 +29,15 @@ function run(cmd, a, o = {}) {
   if (r.status !== 0) throw new Error(`${cmd} failed (${r.status})\n${r.stdout}\n${r.stderr}`);
   return r.stdout;
 }
+
+// A real zip (deflate, one disk) written by .NET. Paths are passed through environment variables, so no drive letter is parsed by a shell.
+function zipFolder(folder, zipPath, includeBase) {
+  rmSync(zipPath, { force: true });
+  const script = "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($env:ZIP_SRC, $env:ZIP_DST, [IO.Compression.CompressionLevel]::Optimal, $env:ZIP_BASE -eq '1')";
+  run('powershell.exe', ['-NoProfile', '-Command', script], {
+    env: { ...process.env, ZIP_SRC: folder, ZIP_DST: zipPath, ZIP_BASE: includeBase ? '1' : '0' },
+  });
+}
 function sha256(file) { return createHash('sha256').update(readFileSync(file)).digest('hex'); }
 function mb(file) { return (statSync(file).size / 1048576).toFixed(1) + ' MB'; }
 function walk(dir, out = []) { for (const e of readdirSync(dir, { withFileTypes: true })) { const p = join(dir, e.name); if (e.isDirectory()) walk(p, out); else out.push(p); } return out; }
@@ -72,15 +81,15 @@ const sums = walk(stage).filter((f) => !/SHA256SUMS\.txt$/i.test(f)).map((f) => 
 writeFileSync(join(stage, 'SHA256SUMS.txt'), sums);
 const portable = join(releaseDir, `NAS-Agent-Pro-${version}-win-x64.zip`);
 rmSync(portable, { force: true });
-// bsdtar reads "G:" in an absolute path as a remote host, so the archives are written with relative paths from their folder.
-run('tar.exe', ['-a', '-cf', `NAS-Agent-Pro-${version}-win-x64.zip`, `NAS-Agent-Pro-${version}`], { cwd: releaseDir });
+// Zip files are written by .NET (ZipFile). bsdtar wrote a tar stream named .zip, which the installer cannot read.
+zipFolder(stage, portable, true);
 writeFileSync(portable + '.sha256', `${sha256(portable)}  ${portable.split('\\').pop()}\n`);
 report.portable = { file: portable, size: mb(portable) };
 
 // 4. Installer payload = the staged folder content at the zip root.
 log('3/6 payload');
 const payload = join(work, 'payload.zip');
-run('tar.exe', ['-a', '-cf', relative(stage, payload), '.'], { cwd: stage });
+zipFolder(stage, payload, false);
 report.payload = mb(payload);
 
 // 5. Build constants + logo (256 px PNG inside the .ico).
