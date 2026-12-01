@@ -71,7 +71,8 @@ try {
   Start-Sleep -Seconds 3
 
   Write-Log "installing into $InstallDir"
-  $proc = Start-Process -FilePath $setup -ArgumentList @('/S', "/D=$InstallDir", '/nolaunch', '/noshortcuts') -PassThru -Wait
+  # One argument string: an array would split "NAS Agent Pro" at the space and the installer would write into "...\Programs\NAS".
+  $proc = Start-Process -FilePath $setup -ArgumentList ('/S "/D={0}" /nolaunch /noshortcuts' -f $InstallDir) -PassThru -Wait
   if ($proc.ExitCode -ne 0) { throw "installer exited with $($proc.ExitCode)" }
   Write-Log 'installed'
 

@@ -736,3 +736,12 @@ Record each coherent development or modification task here. Use the date in Asia
 - Checks: UI typecheck PASS, lint PASS, vitest 431/431 PASS; root typecheck PASS, npm test 235/235 PASS. A request created and decided within the countdown (approved, script ran) PASS.
 - NOT VERIFIED: the new card's screenshot (the approval window did not show in the capture); the daemon text (src/desktop-guard.ts) is only in this branch: the running daemon runs the main checkout's dist and needs that build to show the new text.
 - Note: a saved dragged position overrides the placement; use "إعادة موضع النافذة" in Settings to move it to top right.
+
+## 2026-12-01 (late) — Claude (Claude Code session) — v0.3.0, installer, CI build and auto-update on this PC
+
+- Branch `claude/tool-setup-approval-03ee7f`. Release v0.3.0 published (installer `NAS-Agent-Pro-Setup-0.3.0.exe`, signed locally, with SHA-256).
+- Installer fix: `scripts/build-installer.mjs` wrote the payload and portable zip with bsdtar, producing a tar stream named .zip ("Split or spanned archives are not supported"). Now written with .NET ZipFile. Silent test install into a temp folder PASS (VERSION 0.3.0).
+- CI: `.github/workflows/build-installer.yml` builds on each push (unsigned), publishes `latest-build`. Brand files come from the private release `brand-assets` (NASai zip too large for a secret; public cert `NAS-CodeWorks-Signing.cer`). Run e7f23f6 success.
+- Auto-update: `scripts/auto-update.ps1` (task `NASAgentPro-AutoUpdate`, every 10 min and at logon). Fixed: the installer argument must be one string, otherwise the path with a space installed into `...\Programs\NAS`. Run at 18:53 installed commit e7f23f6 into `%LOCALAPPDATA%\Programs\NAS Agent Pro`; launcher started, processes running.
+- Stray folder `%LOCALAPPDATA%\Programs\NAS` (from the bad run) was kept because its creation time is not clearly from today; check and delete it by hand.
+- NOT VERIFIED: the auto-update on a real new push end to end (a second push after this one); the daemon config of the installed copy; signing of CI builds (unsigned by design).
