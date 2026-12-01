@@ -61,7 +61,8 @@ function csc(out, sources, { resources = [], target = 'winexe', icon = ICO } = {
 // 1. Staged release folder (the portable build) must exist.
 if (flag('--rebuild-release') || !existsSync(stage)) {
   log('release folder missing or rebuild requested: running build-release.mjs');
-  run('node', [join(root, 'scripts', 'build-release.mjs'), '--force', '--skip-build'], { cwd: root, stdio: 'inherit' });
+  // No --skip-build: the release always builds the daemon and the UI from HEAD, and its gate refuses stale outputs.
+  run('node', [join(root, 'scripts', 'build-release.mjs'), '--force'], { cwd: root, stdio: 'inherit' });
 }
 if (!existsSync(join(stage, 'app', 'NAS Agent Pro UI.exe'))) throw new Error('staged release incomplete: ' + stage);
 if (!existsSync(CER)) throw new Error('public certificate not found: ' + CER);

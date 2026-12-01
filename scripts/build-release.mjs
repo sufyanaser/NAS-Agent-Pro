@@ -7,7 +7,7 @@
 //   node scripts/build-release.mjs [--out release] [--force] [--skip-build]
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 
 const PACKAGER = '@electron/packager@19.0.5';
@@ -35,6 +35,103 @@ const run = (command, a, cwd = root) => {
   if (r.status !== 0) { console.error(`FAILED (${r.status}): ${command} ${a.join(' ')}`); process.exit(r.status ?? 1); }
 };
 
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const fail = (title, problems) => {
+  console.error(`RELEASE GATE FAILED: ${title}`);
+  for (const problem of problems) console.error(`  - ${problem}`);
+  process.exit(1);
+};
+
+// Stamps the UI renderer and the Electron main build with the commit and clean state they were built from.
+function stampUiBuild() {
+  const stamp = { commit: git('rev-parse', 'HEAD'), dirty: dirty > 0, builtAt: new Date().toISOString() };
+  for (const dir of [join(ui, 'dist'), join(ui, 'dist-electron')]) writeFileSync(join(dir, 'build-stamp.json'), JSON.stringify(stamp, null, 2));
+}
+
+// Before packaging: the daemon, the renderer and the Electron main must all be built from the current clean HEAD.
+function gateSources() {
+  const head = git('rev-parse', 'HEAD');
+  const problems = [];
+  if (dirty > 0) problems.push(`the working tree has ${dirty} change(s); a release comes from a clean tree`);
+  const daemonStamp = join(root, 'dist', 'build-info.json');
+  if (!existsSync(daemonStamp)) problems.push('dist/build-info.json is missing: run "npm run build"');
+  else {
+    const b = readJson(daemonStamp);
+    if (b.commit !== head) problems.push(`daemon built from ${b.commit}, HEAD is ${head}`);
+    if (b.dirty) problems.push('daemon built from a dirty tree');
+  }
+  for (const [label, dir] of [['UI renderer', join(ui, 'dist')], ['UI Electron main', join(ui, 'dist-electron')]]) {
+    const stampFile = join(dir, 'build-stamp.json');
+    if (!existsSync(stampFile)) { problems.push(`${label} has no build stamp: run the UI build`); continue; }
+    const s = readJson(stampFile);
+    if (s.commit !== head) problems.push(`${label} built from ${s.commit}, HEAD is ${head}`);
+    if (s.dirty) problems.push(`${label} built from a dirty tree`);
+  }
+  for (const file of ['electron/main.js', 'electron/permissions.js', 'electron/control-config.js', 'electron/desktop-api.js', 'electron/dev-mode.js']) {
+    if (!existsSync(join(ui, 'dist-electron', file))) problems.push(`ui/dist-electron/${file} is missing`);
+  }
+  if (!existsSync(join(ui, 'dist', 'index.html'))) problems.push('ui/dist/index.html is missing');
+  if (problems.length) fail('stale or inconsistent build outputs; the installer is not built', problems);
+  console.log(`build gate: sources and outputs match HEAD ${head.slice(0, 7)}`);
+}
+
+// Reads an asar archive's index and file contents directly from the archive.
+function openAsar(path) {
+  const fd = openSync(path, 'r');
+  const pre = Buffer.alloc(16); readSync(fd, pre, 0, 16, 0);
+  const jsonLen = pre.readUInt32LE(12);
+  const header = Buffer.alloc(jsonLen); readSync(fd, header, 0, jsonLen, 16);
+  return { fd, tree: JSON.parse(header.toString('utf8')), dataStart: 16 + jsonLen };
+}
+function asarNode(asar, path) {
+  let node = asar.tree;
+  for (const part of path.split('/')) { node = node?.files?.[part]; if (!node) return undefined; }
+  return node;
+}
+function asarText(asar, path) {
+  const node = asarNode(asar, path);
+  if (!node || node.files) return undefined;
+  const buf = Buffer.alloc(node.size);
+  readSync(asar.fd, buf, 0, node.size, asar.dataStart + Number(node.offset));
+  return buf.toString('utf8');
+}
+
+// After packaging: the archive that will ship must contain the current build, its Permissions & Access screen, navigation, IPC and Developer Mode.
+function gatePackage(packagedDir) {
+  const head = git('rev-parse', 'HEAD');
+  const problems = [];
+  const asarPath = join(packagedDir, 'resources', 'app.asar');
+  if (!existsSync(asarPath)) fail('the package has no app.asar', [asarPath]);
+  const asar = openAsar(asarPath);
+  try {
+    const mustExist = ['dist-electron/electron/main.js', 'dist-electron/electron/permissions.js', 'dist-electron/electron/control-config.js', 'dist-electron/electron/dev-mode.js', 'dist-electron/electron/desktop-api.js', 'dist/index.html', 'dist-electron/build-stamp.json', 'dist/build-stamp.json'];
+    for (const path of mustExist) if (!asarNode(asar, path)) problems.push(`app.asar has no ${path}`);
+    if (problems.length === 0) {
+      for (const stamp of ['dist-electron/build-stamp.json', 'dist/build-stamp.json']) {
+        const s = JSON.parse(asarText(asar, stamp));
+        if (s.commit !== head) problems.push(`app.asar ${stamp} says ${s.commit}, HEAD is ${head}`);
+      }
+      const main = asarText(asar, 'dist-electron/electron/main.js');
+      for (const marker of ['permissionsSpec', 'controlConfigPath', 'devModeSpec']) if (!main.includes(marker)) problems.push(`main process lacks ${marker} (IPC or control path)`);
+      const html = asarText(asar, 'dist/index.html');
+      const script = (html.match(/assets\/(index-[^"']+\.js)/) ?? [])[1];
+      if (!script) problems.push('renderer index.html names no bundle');
+      else {
+        const bundle = asarText(asar, `dist/assets/${script}`);
+        for (const marker of ['permissions-status', 'Permissions & Access', '"permissions"']) if (!bundle.includes(marker)) problems.push(`renderer bundle lacks ${marker} (Permissions screen or navigation)`);
+      }
+    }
+  } finally { closeSync(asar.fd); }
+  const daemonBuild = join(packagedDir, 'resources', 'daemon', 'dist', 'build-info.json');
+  if (!existsSync(daemonBuild)) problems.push('packaged daemon has no build-info.json');
+  else {
+    const b = readJson(daemonBuild);
+    if (b.commit !== head || b.dirty) problems.push(`packaged daemon built from ${b.commit} (dirty=${b.dirty}), HEAD is ${head}`);
+  }
+  if (problems.length) fail('the package does not contain the current build', problems);
+  console.log('package gate: app.asar and daemon contents match HEAD; Permissions screen, navigation, IPC and Developer Mode present');
+}
+
 for (const target of [stage, zip]) {
   if (existsSync(target)) {
     if (!flag('force')) { console.error(`${target} already exists. Choose another --out, or pass --force to replace this release folder only.`); process.exit(1); }
@@ -47,7 +144,11 @@ mkdirSync(work, { recursive: true });
 if (!flag('skip-build')) {
   run('npm', ['run', 'build']);
   run('npm', ['--prefix', 'ui', 'run', 'build']);
+  stampUiBuild();
 }
+// Build gate (before anything is packaged or signed): every output must come from the current clean HEAD. --skip-build reuses
+// existing outputs, so it is only accepted when these stamps and files prove they match HEAD.
+gateSources();
 
 // 1. daemon: compiled code, manifests, helper scripts, docs, production dependencies only
 const daemon = join(work, 'daemon');
@@ -69,6 +170,8 @@ run('npx', ['--yes', PACKAGER, `"${ui}"`, '"NAS Agent Pro UI"', '--platform=win3
   `--icon="${join(ui, 'build', 'nas-agent-pro.ico')}"`, `--extra-resource="${daemon}"`, ...ignore.map((i) => `--ignore="${i}"`)]);
 const packaged = join(work, 'NAS Agent Pro UI-win32-x64');
 if (!existsSync(join(packaged, 'NAS Agent Pro UI.exe'))) { console.error('The packager did not produce NAS Agent Pro UI.exe'); process.exit(1); }
+// Gate on the packaged contents themselves (app.asar entries read from its index, and the daemon folder), not on file names or VERSION.json.
+gatePackage(packaged);
 
 // 3. assemble
 mkdirSync(stage, { recursive: true });
