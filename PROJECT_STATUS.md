@@ -1,5 +1,13 @@
 # NAS Agent Pro — current status
 
+## 2026-12-01 — tool activation check and approval hold for ChatGPT and Claude (Claude session, branch `claude/tool-setup-approval-03ee7f`)
+
+- Worktree `tool-setup-approval-03ee7f` at `c9c1f73`; no code changed; `npm ci` run here (node_modules and dist are local, not committed).
+- PASS: typecheck; build; `npm test` 235/235; `node --test dist/test/approval-hold.test.js` 1/1 (an approval inside the hold runs the script in the same call); `scripts/verify-chatgpt-readiness.mjs` against the owner config 35/35 (live relay `https://nas-agent-relay.sufianaser.workers.dev`, owner path, 83 tools, OAuth PKCE, redirect allow-list includes claude.ai).
+- Daemon task `NASAgentPro-Daemon` is Running; no local HTTP health answer on port 4397 was obtained, but the relay reached the daemon (readiness 35/35).
+- NOT VERIFIED: a live Claude connection (no Claude connector is registered by this check; the owner adds it in Claude with the same URL `.../mcp` and approves); the approval notice appearing in a live ChatGPT or Claude conversation (`approval_wait` and the pending answer were tested only in unit tests); the approval window on screen.
+- Next (owner): add the connector in Claude with `https://nas-agent-relay.sufianaser.workers.dev/mcp`, ask for a `shell_run` that needs approval, and check that the approval window or monitor shows it and that the conversation resumes after approval.
+
 ## 2026-11-30 — connector link inside the installed program (multi-device relay) (Claude chat session)
 
 - Branch `integrate/stage-d-fixes`. Committed locally, NOT pushed, Worker NOT deployed. Owner's goal: install the program, see the ChatGPT link inside it, add it to ChatGPT, approve, and it works.
