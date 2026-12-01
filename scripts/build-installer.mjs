@@ -72,14 +72,15 @@ const sums = walk(stage).filter((f) => !/SHA256SUMS\.txt$/i.test(f)).map((f) => 
 writeFileSync(join(stage, 'SHA256SUMS.txt'), sums);
 const portable = join(releaseDir, `NAS-Agent-Pro-${version}-win-x64.zip`);
 rmSync(portable, { force: true });
-run('tar.exe', ['-a', '-cf', portable, '-C', releaseDir, `NAS-Agent-Pro-${version}`]);
+// bsdtar reads "G:" in an absolute path as a remote host, so the archives are written with relative paths from their folder.
+run('tar.exe', ['-a', '-cf', `NAS-Agent-Pro-${version}-win-x64.zip`, `NAS-Agent-Pro-${version}`], { cwd: releaseDir });
 writeFileSync(portable + '.sha256', `${sha256(portable)}  ${portable.split('\\').pop()}\n`);
 report.portable = { file: portable, size: mb(portable) };
 
 // 4. Installer payload = the staged folder content at the zip root.
 log('3/6 payload');
 const payload = join(work, 'payload.zip');
-run('tar.exe', ['-a', '-cf', payload, '-C', stage, '.']);
+run('tar.exe', ['-a', '-cf', relative(stage, payload), '.'], { cwd: stage });
 report.payload = mb(payload);
 
 // 5. Build constants + logo (256 px PNG inside the .ico).
