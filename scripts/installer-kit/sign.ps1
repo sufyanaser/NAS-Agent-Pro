@@ -7,7 +7,7 @@ param(
   [switch]$NoTimestamp
 )
 $ErrorActionPreference = 'Continue'
-$certs = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object { $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) })
+$certs = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.3' -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) })
 if ($Thumbprint) { $certs = @($certs | Where-Object { $_.Thumbprint -eq $Thumbprint }) }
 else { $certs = @($certs | Where-Object { $_.Subject -like 'CN=Sufyan Nasser Ali*' }) }
 if ($certs.Count -lt 1) { Write-Output 'SIGN_ERROR no matching code-signing certificate'; exit 3 }
