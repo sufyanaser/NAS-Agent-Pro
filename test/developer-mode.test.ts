@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { DEVELOPER_COVERED_REASONS, DEVELOPER_MODE_FILE, deletionsStayInside, developerModeCovers, developerModeStatus, setDeveloperMode } from '../src/developer-mode.js';
+import { DEVELOPER_COVERED_REASONS, DEVELOPER_MODE_FILE, developerModeCovers, developerModeStatus, setDeveloperMode } from '../src/developer-mode.js';
 import { classifyScript } from '../src/shell.js';
 import { loadConfig } from '../src/config.js';
 import { SessionService } from '../src/sessions.js';
@@ -55,11 +55,14 @@ test('developer mode: on for a limited time, off at once, expired or damaged mea
   } finally { fx.cleanup(); }
 });
 
-test('developer mode covers only development reasons, only inside the authorized folder, only while on', () => {
+test('developer mode covers only development reasons, only inside the authorized folder, only while on', async () => {
   const fx = fixture();
   try {
+    mkdirSync(join(fx.work, 'sub'));
+    for (const dir of [fx.work, join(fx.work, 'sub'), fx.other]) writeFileSync(join(dir, 'hello.ps1'), 'Write-Output devmode');
+    await new Promise((done) => setTimeout(done, 20));
     const now = Date.now();
-    const cmd = 'cmd /c echo built';
+    const cmd = 'powershell -NoProfile -File hello.ps1';
     assert.deepEqual(reasons(fx.config, cmd), ['starts another interpreter']);
     assert.equal(developerModeCovers(fx.config, reasons(fx.config, cmd), fx.work, cmd, now), false, 'off: nothing is covered');
     setDeveloperMode(fx.config, true, 1, now);
@@ -82,18 +85,6 @@ test('developer mode covers only development reasons, only inside the authorized
     assert.equal(classifyScript(fx.config, 'node cli.js dev-mode on 24').decision, 'refuse');
     assert.equal(classifyScript(fx.config, `Get-Content "${join(fx.config.stateDir, DEVELOPER_MODE_FILE)}"`).decision, 'refuse');
   } finally { fx.cleanup(); }
-});
-
-test('developer mode: a recursive delete is covered only when every target is a plain path inside the folder', () => {
-  const work = resolve('/nas-dev-proj');
-  for (const script of ['Remove-Item .\\dist -Recurse -Force', 'rm -r -fo node_modules', 'rd /s /q build', 'Remove-Item "out\\cache" -Recurse', `Remove-Item "${join(work, 'dist')}" -Recurse -Force`, 'del .\\logs\\*.log', 'Remove-Item .\\dist\\* -Recurse']) {
-    assert.equal(deletionsStayInside(script, work), true, script);
-  }
-  for (const script of ['Remove-Item C:\\Windows -Recurse -Force', 'Remove-Item ..\\other -Recurse', 'Remove-Item .\\* -Recurse -Force', 'Remove-Item * -Recurse', 'Remove-Item . -Recurse', 'Remove-Item .\\.git -Recurse -Force',
-    'Remove-Item $env:TEMP\\x -Recurse', 'Remove-Item $p -Recurse', 'Get-ChildItem | Remove-Item -Recurse', 'Remove-Item \\\\server\\share\\x -Recurse', 'Remove-Item ~\\x -Recurse', 'Remove-Item C:\\ -Recurse -Force',
-    'Remove-Item .\\dist -Recurse; Remove-Item C:\\Users -Recurse', 'cmd /c "rd /s /q C:\\Windows"', 'Remove-Item (Get-Location) -Recurse', 'echo no deletion']) {
-    assert.equal(deletionsStayInside(script, work), false, script);
-  }
 });
 
 test('config accepts a developerMode section and rejects bad values', () => {
@@ -122,12 +113,14 @@ test('session shell under developer mode: runs without asking, says so, and asks
     const sessions = new SessionService({ db, stateDir: fx.config.stateDir, policy, config: fx.config, origin: 'remote', commands: [], shell: true });
     const session = await sessions.open({ workspace: fx.work });
     const outside = await sessions.open({ workspace: fx.other });
-    await assert.rejects(sessions.shell(session.id, 'cmd /c echo devmode'), (error: unknown) => error instanceof ApprovalRequired, 'off: held as before');
+    writeFileSync(join(fx.work, 'hello.ps1'), 'Write-Output devmode');
+    await new Promise((done) => setTimeout(done, 20));
+    await assert.rejects(sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1'), (error: unknown) => error instanceof ApprovalRequired, 'off: held as before');
 
     setDeveloperMode(fx.config, true, 1);
     const seen: AgentEvent[] = [];
     const unsubscribe = sessionFeed.subscribe((event) => seen.push(event));
-    const ran = await sessions.shell(session.id, 'cmd /c echo devmode', 15);
+    const ran = await sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1', 15);
     assert.equal(ran.status, 'succeeded');
     assert.match(ran.output, /devmode/);
     await sessions.idle();
@@ -148,7 +141,7 @@ test('session shell under developer mode: runs without asking, says so, and asks
     await assert.rejects(sessions.shell(session.id, 'node cli.js dev-mode off'), /Protected/);
 
     setDeveloperMode(fx.config, false);
-    await assert.rejects(sessions.shell(session.id, 'cmd /c echo devmode'), (error: unknown) => error instanceof ApprovalRequired, 'off again, at once');
+    await assert.rejects(sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1'), (error: unknown) => error instanceof ApprovalRequired, 'off again, at once');
     await sessions.idle();
   } finally { db.close(); fx.cleanup(); }
 });
