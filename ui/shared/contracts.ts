@@ -170,20 +170,42 @@ export const DOCK_EDGES: readonly DockEdge[] = ['left', 'right', 'top', 'bottom'
 
 /** The floating Mini & Pets companion. Position is remembered between runs; speak is spoken status through the Windows voices (no cloud). */
 export interface CompanionSettings { enabled: boolean; speak: boolean; tray: boolean; x?: number; y?: number; docked: DockEdge | null }
-export const NOTIFY_TONES = ['tik', 'tin'] as const;
+export const NOTIFY_TONES = ['tik', 'tin', 'chime'] as const;
 export type NotifyTone = (typeof NOTIFY_TONES)[number];
 /** How often a request that is still waiting reminds the owner with the tone again; 0 plays it once. */
 export const REMINDER_CHOICES = [0, 30, 60, 120, 300] as const;
+/** Where the approval window opens when the owner has not dragged it yet. */
+export const APPROVAL_PLACEMENTS = ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'center'] as const;
+export type ApprovalPlacement = (typeof APPROVAL_PLACEMENTS)[number];
+/** compact: the request, its command and the buttons; detailed: also the project, conversation, reasons and the time it waited. */
+export const APPROVAL_LAYOUTS = ['compact', 'detailed'] as const;
+export type ApprovalLayout = (typeof APPROVAL_LAYOUTS)[number];
+/** focus: the window comes to the front and stays above other windows; quiet: it appears without taking focus and keeps normal stacking. */
+export const APPROVAL_NOTICES = ['focus', 'quiet'] as const;
+export type ApprovalNotice = (typeof APPROVAL_NOTICES)[number];
+/** The countdown on a waiting request. The owner chooses what happens when it ends; the duration is fixed. */
+export const APPROVAL_COUNTDOWN_SECONDS = 30;
+export const APPROVAL_COUNTDOWN_ACTIONS = ['approve', 'deny'] as const;
+export type ApprovalCountdownAction = (typeof APPROVAL_COUNTDOWN_ACTIONS)[number];
 /**
  * The approval window (the pop-up that asks the owner to approve or deny, separate from the live monitor): whether it opens by itself, the tone
- * and its volume, how often a waiting request reminds, and where the window was left (x, y), which is where it opens next time.
+ * and its volume, how often a waiting request reminds, where it opens (placement, or the spot the owner dragged it to: x, y), how it looks
+ * (layout), how it appears (notice), and whether a request is decided by itself when its countdown ends (countdown).
  */
-export interface NotificationSettings { popup: boolean; sound: boolean; tone: NotifyTone; volume: number; repeatSeconds: number; x?: number; y?: number }
+export interface NotificationSettings {
+  popup: boolean; sound: boolean; tone: NotifyTone; volume: number; repeatSeconds: number;
+  placement: ApprovalPlacement; layout: ApprovalLayout; notice: ApprovalNotice;
+  countdown: { enabled: boolean; action: ApprovalCountdownAction };
+  x?: number; y?: number;
+}
 export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings; setup: SetupSettings; voice?: VoiceSettings; notifications?: NotificationSettings }
 /** The setup wizard: when it was last completed (ISO time), or null before the first completion. */
 export interface SetupSettings { completedAt: string | null }
 export const DEFAULT_COMPANION: CompanionSettings = { enabled: true, speak: false, tray: true, docked: null };
-export const DEFAULT_NOTIFICATIONS: NotificationSettings = { popup: true, sound: true, tone: 'tik', volume: 0.5, repeatSeconds: 60 };
+export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
+  popup: true, sound: true, tone: 'tik', volume: 0.5, repeatSeconds: 60,
+  placement: 'bottom-right', layout: 'detailed', notice: 'focus', countdown: { enabled: false, action: 'deny' },
+};
 export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION, setup: { completedAt: null }, voice: DEFAULT_VOICE, notifications: DEFAULT_NOTIFICATIONS };
 
 export interface CompanionLayout { mode: CompanionMode; edge: DockEdge | null }
@@ -206,10 +228,19 @@ export function parseNotifications(value: unknown): NotificationSettings {
   const flag = (key: 'popup' | 'sound'): boolean => (typeof raw[key] === 'boolean' ? (raw[key] as boolean) : DEFAULT_NOTIFICATIONS[key]);
   const volume = typeof raw.volume === 'number' && Number.isFinite(raw.volume) ? Math.round(Math.min(1, Math.max(0, raw.volume)) * 100) / 100 : DEFAULT_NOTIFICATIONS.volume;
   const x = coordinate(raw.x); const y = coordinate(raw.y);
+  const countdownRaw = raw.countdown !== null && typeof raw.countdown === 'object' ? (raw.countdown as Record<string, unknown>) : {};
+  const pick = <T extends string>(choices: readonly T[], value: unknown, fallback: T): T => (choices as readonly unknown[]).includes(value) ? (value as T) : fallback;
   return {
     popup: flag('popup'), sound: flag('sound'), volume,
-    tone: (NOTIFY_TONES as readonly unknown[]).includes(raw.tone) ? (raw.tone as NotifyTone) : DEFAULT_NOTIFICATIONS.tone,
+    tone: pick(NOTIFY_TONES, raw.tone, DEFAULT_NOTIFICATIONS.tone),
     repeatSeconds: (REMINDER_CHOICES as readonly unknown[]).includes(raw.repeatSeconds) ? (raw.repeatSeconds as number) : DEFAULT_NOTIFICATIONS.repeatSeconds,
+    placement: pick(APPROVAL_PLACEMENTS, raw.placement, DEFAULT_NOTIFICATIONS.placement),
+    layout: pick(APPROVAL_LAYOUTS, raw.layout, DEFAULT_NOTIFICATIONS.layout),
+    notice: pick(APPROVAL_NOTICES, raw.notice, DEFAULT_NOTIFICATIONS.notice),
+    countdown: {
+      enabled: typeof countdownRaw.enabled === 'boolean' ? countdownRaw.enabled : DEFAULT_NOTIFICATIONS.countdown.enabled,
+      action: pick(APPROVAL_COUNTDOWN_ACTIONS, countdownRaw.action, DEFAULT_NOTIFICATIONS.countdown.action),
+    },
     ...(x !== undefined && y !== undefined ? { x, y } : {}),
   };
 }

@@ -1,26 +1,47 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import { notificationsOf } from '../../shared/contracts';
+import { notificationsOf, type ApprovalCountdownAction, type ApprovalLayout } from '../../shared/contracts';
 import { formatDuration } from '../monitor/runs';
 import { useApp } from '../state/app-state';
+import { countdownLeft } from './countdown';
 import { viewOf, type ApprovalView } from './context';
 import { playTone } from './sound';
 import { usePending } from './usePending';
 
-function Card({ view, now, busy, onDecide }: { view: ApprovalView; now: number; busy: string | null; onDecide: (id: string, approve: boolean) => void }): ReactNode {
+/** The countdown of one request: seconds left, and what happens when they run out. Null when the countdown is off. */
+interface Countdown { left: number; action: ApprovalCountdownAction }
+
+function Card({ view, now, busy, layout, countdown, onDecide }: {
+  view: ApprovalView; now: number; busy: string | null; layout: ApprovalLayout; countdown: Countdown | null; onDecide: (id: string, approve: boolean) => void;
+}): ReactNode {
   const { t } = useApp();
   const deciding = busy === view.id;
+  const detailed = layout === 'detailed';
+  // The countdown decides the request once, when it reaches zero, unless the owner has already chosen (busy) or the request is gone.
+  const fired = useRef(false);
+  useEffect(() => {
+    if (countdown === null || countdown.left > 0 || fired.current || busy !== null) return;
+    fired.current = true;
+    onDecide(view.id, countdown.action === 'approve');
+  }, [countdown, busy, view.id, onDecide]);
   return (
     <article className="approval-card" aria-label={view.project ?? view.action}>
-      <dl className="approval-context">
-        {view.project ? <div><dt>{t('ctx.project')}</dt><dd><bdi className="ltr">{view.project}</bdi></dd></div> : null}
-        <div><dt>{t('ctx.conversation')}</dt><dd>{view.label ? <bdi>{view.label}</bdi> : <span className="muted">{t('ctx.unnamed')}</span>}</dd></div>
-        {view.work ? <div><dt>{t('ctx.work')}</dt><dd><bdi>{view.work}</bdi></dd></div> : null}
-      </dl>
+      {detailed ? (
+        <dl className="approval-context">
+          {view.project ? <div><dt>{t('ctx.project')}</dt><dd><bdi className="ltr">{view.project}</bdi></dd></div> : null}
+          <div><dt>{t('ctx.conversation')}</dt><dd>{view.label ? <bdi>{view.label}</bdi> : <span className="muted">{t('ctx.unnamed')}</span>}</dd></div>
+          {view.work ? <div><dt>{t('ctx.work')}</dt><dd><bdi>{view.work}</bdi></dd></div> : null}
+        </dl>
+      ) : null}
       <p className="approval-meta muted">
         <bdi className="ltr mono">{view.action}</bdi> · {t(view.origin === 'local' ? 'origin.local' : 'origin.remote')} · {t('approval.waiting', { time: formatDuration(now - Date.parse(view.createdAt)) })}
       </p>
-      {view.reasons.length > 0 ? <p className="approval-why">{t('approval.why', { reasons: view.reasons.join('; ') })}</p> : null}
-      {view.standing !== null ? <p className="approval-note muted">{t(view.standing ? 'approval.standing' : 'approval.once')}</p> : null}
+      {detailed && view.reasons.length > 0 ? <p className="approval-why">{t('approval.why', { reasons: view.reasons.join('; ') })}</p> : null}
+      {detailed && view.standing !== null ? <p className="approval-note muted">{t(view.standing ? 'approval.standing' : 'approval.once')}</p> : null}
+      {countdown !== null ? (
+        <p className="approval-countdown" role="timer" aria-live="off">
+          {t(countdown.action === 'approve' ? 'approval.countdownApprove' : 'approval.countdownDeny', { seconds: countdown.left })}
+        </p>
+      ) : null}
       <pre className="monitor-pre approval-script" data-kind="script" dir="ltr" tabIndex={0} aria-label={t('approval.script')}>{view.script}</pre>
       <div className="approval-actions">
         <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => onDecide(view.id, true)}>{deciding ? t('approval.deciding') : t('approval.approve')}</button>
@@ -93,7 +114,11 @@ export function ApprovalPopup(): ReactNode {
       <main className="approval-body">
         {!online ? <p className="notice" data-tone="warn">{t('approval.offline')}</p> : null}
         {online && ready && !waiting ? <p className="muted">{t('monitor.idle')}</p> : null}
-        {views.map((view) => <Card key={view.id} view={view} now={now} busy={busy} onDecide={decide} />)}
+        {views.map((view) => (
+          <Card key={view.id} view={view} now={now} busy={busy} layout={notify.layout}
+            countdown={notify.countdown.enabled ? { left: countdownLeft(view.createdAt, now), action: notify.countdown.action } : null}
+            onDecide={decide} />
+        ))}
         {error ? <p className="notice" role="alert">{error}</p> : null}
       </main>
     </div>

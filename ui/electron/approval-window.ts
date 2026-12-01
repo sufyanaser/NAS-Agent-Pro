@@ -1,6 +1,10 @@
 import { BrowserWindow, screen } from 'electron';
 import { join } from 'node:path';
+import type { ApprovalNotice, ApprovalPlacement } from '../shared/contracts.js';
 import { clampInto } from './geometry.js';
+
+/** How the owner wants the window to open and appear; read when the window is made and again whenever the settings change. */
+export interface ApprovalPrefs { placement: ApprovalPlacement; notice: ApprovalNotice }
 
 export interface ApprovalWindowOptions {
   root: string;
@@ -12,17 +16,30 @@ export interface ApprovalWindowOptions {
   savedPosition: () => { x: number; y: number } | null;
   /** Called, debounced, after the owner moved the window; the main process stores it in the notification settings. */
   savePosition: (position: { x: number; y: number }) => void;
+  /** Where the window opens when the owner has not dragged it, and whether it takes the front. */
+  prefs: () => ApprovalPrefs;
 }
 
-export const APPROVAL_SIZE = { width: 400, height: 330 } as const;
+export const APPROVAL_SIZE = { width: 440, height: 400 } as const;
 const MARGIN = 16;
 const SAVE_DELAY_MS = 400;
 
+/** The top-left corner for a placement inside one work area (logical pixels). */
+export function placementBounds(placement: ApprovalPlacement, area: Electron.Rectangle): Electron.Rectangle {
+  const left = area.x + MARGIN;
+  const right = area.x + area.width - APPROVAL_SIZE.width - MARGIN;
+  const top = area.y + MARGIN;
+  const bottom = area.y + area.height - APPROVAL_SIZE.height - MARGIN;
+  const middle = { x: area.x + Math.round((area.width - APPROVAL_SIZE.width) / 2), y: area.y + Math.round((area.height - APPROVAL_SIZE.height) / 2) };
+  const at = { 'bottom-right': { x: right, y: bottom }, 'bottom-left': { x: left, y: bottom }, 'top-right': { x: right, y: top }, 'top-left': { x: left, y: top }, center: middle }[placement];
+  return { ...APPROVAL_SIZE, ...at };
+}
+
 /**
- * The approval window: a small always-on-top pop-up, apart from the live monitor, that asks the owner to approve or deny what waits. It opens
- * without taking focus (so typing elsewhere is not interrupted), starts at the owner's last position (clamped into a screen that still
- * exists) or at the bottom-right corner, and remembers where he drags it. Closing only hides it; the main process hides it by itself when
- * nothing waits any more and shows it again when the next request or reminder arrives.
+ * The approval window: a small pop-up, apart from the live monitor, that asks the owner to approve or deny what waits. It opens where the owner
+ * chose (placement) or at the spot he last dragged it to (clamped into a screen that still exists), and remembers each new spot. With the
+ * focus notice it comes to the front and stays above other windows; the quiet notice keeps the focus where it is. Closing only hides it; the
+ * main process hides it by itself when nothing waits any more and shows it again when the next request or reminder arrives.
  */
 export class ApprovalWindow {
   private window?: BrowserWindow;
@@ -38,10 +55,14 @@ export class ApprovalWindow {
 
   private startBounds(): Electron.Rectangle {
     const saved = this.options.savedPosition();
-    const areas = this.areas();
-    if (saved) return clampInto({ ...APPROVAL_SIZE, x: saved.x, y: saved.y }, areas);
-    const area = screen.getPrimaryDisplay().workArea;
-    return { ...APPROVAL_SIZE, x: area.x + area.width - APPROVAL_SIZE.width - MARGIN, y: area.y + area.height - APPROVAL_SIZE.height - MARGIN };
+    if (saved) return clampInto({ ...APPROVAL_SIZE, x: saved.x, y: saved.y }, this.areas());
+    return placementBounds(this.options.prefs().placement, screen.getPrimaryDisplay().workArea);
+  }
+
+  /** Applies the owner's placement and notice to a window that already exists (the settings changed while it was open or hidden). */
+  applyPrefs(): void {
+    if (!this.window || this.window.isDestroyed()) return;
+    this.window.setAlwaysOnTop(this.options.prefs().notice === 'focus', 'screen-saver');
   }
 
   show(): void {
@@ -58,11 +79,11 @@ export class ApprovalWindow {
       webPreferences: { preload: this.options.preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: false, autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false },
     });
     this.window = window;
-    window.setAlwaysOnTop(true, 'screen-saver');
+    window.setAlwaysOnTop(this.options.prefs().notice === 'focus', 'screen-saver');
     window.setMenuBarVisibility(false);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (event) => event.preventDefault());
-    window.once('ready-to-show', () => window.showInactive());
+    window.once('ready-to-show', () => { if (this.options.prefs().notice === 'focus') window.show(); else window.showInactive(); });
     const remember = (): void => {
       if (this.saveTimer) clearTimeout(this.saveTimer);
       this.saveTimer = setTimeout(() => {
@@ -81,11 +102,11 @@ export class ApprovalWindow {
 
   hide(): void { if (this.window && !this.window.isDestroyed()) this.window.hide(); }
 
-  /** Moves the window back to where a fresh install puts it (after the owner reset the saved position). */
+  /** Moves the window to the owner's chosen placement (after he reset the saved position or picked another place). */
   resetPosition(): void {
     if (!this.window || this.window.isDestroyed()) return;
-    const area = screen.getPrimaryDisplay().workArea;
-    this.window.setBounds({ ...APPROVAL_SIZE, x: area.x + area.width - APPROVAL_SIZE.width - MARGIN, y: area.y + area.height - APPROVAL_SIZE.height - MARGIN });
+    const { x, y } = placementBounds(this.options.prefs().placement, screen.getPrimaryDisplay().workArea);
+    this.window.setBounds({ ...APPROVAL_SIZE, x, y });
   }
 
   destroy(): void {

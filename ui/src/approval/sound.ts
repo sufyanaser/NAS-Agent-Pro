@@ -14,6 +14,8 @@ export interface ToneStep { frequency: number; gain: number; decay: number }
 export const TONES: Record<NotifyTone, readonly ToneStep[]> = {
   tik: [{ frequency: 2_400, gain: 1, decay: 0.045 }, { frequency: 4_800, gain: 0.22, decay: 0.025 }],
   tin: [{ frequency: 1_319, gain: 1, decay: 0.38 }, { frequency: 2_637, gain: 0.34, decay: 0.22 }, { frequency: 3_951, gain: 0.11, decay: 0.12 }],
+  // chime: two rising notes (G6, C7), a little longer than tin, for owners who want a clearer call than the click.
+  chime: [{ frequency: 1_568, gain: 1, decay: 0.3 }, { frequency: 2_093, gain: 0.6, decay: 0.42 }, { frequency: 3_136, gain: 0.12, decay: 0.2 }],
 };
 
 /** The loudest the tone gets (volume 1). Kept low: the owner set the volume of his speakers for music and calls. */

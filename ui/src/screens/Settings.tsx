@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
-import { NOTIFY_TONES, REMINDER_CHOICES, notificationsOf, type CompanionSettings, type LanguageChoice, type NotificationSettings, type NotifyTone, type ThemeChoice } from '../../shared/contracts';
+import {
+  APPROVAL_COUNTDOWN_ACTIONS, APPROVAL_LAYOUTS, APPROVAL_NOTICES, APPROVAL_PLACEMENTS, NOTIFY_TONES, REMINDER_CHOICES, notificationsOf,
+  type ApprovalCountdownAction, type ApprovalLayout, type ApprovalNotice, type ApprovalPlacement, type CompanionSettings, type LanguageChoice,
+  type NotificationSettings, type NotifyTone, type ThemeChoice,
+} from '../../shared/contracts';
 import { playTone } from '../approval/sound';
 import { Segmented } from '../components/Segmented';
 import { pillOf } from '../components/StatusPill';
@@ -16,11 +20,16 @@ export function Settings(): ReactNode {
   const resetPosition = (): void => setSettings({ ...settings, companion: { enabled: companion.enabled, speak: companion.speak, tray: companion.tray, docked: null } });
   const notify = notificationsOf(settings);
   const setNotify = (patch: Partial<NotificationSettings>): void => setSettings({ ...settings, notifications: { ...notify, ...patch } });
-  // Forgetting the remembered position sends the approval window back to the bottom-right corner (the main process moves it there).
-  const resetApprovalPosition = (): void => {
-    const { popup, sound, tone, volume, repeatSeconds } = notify;
-    setSettings({ ...settings, notifications: { popup, sound, tone, volume, repeatSeconds } });
+  // The spot the owner dragged the window to is forgotten, so the chosen placement applies again (the main process moves the window there).
+  const withoutPosition = (patch: Partial<NotificationSettings>): NotificationSettings => {
+    const next: NotificationSettings = { ...notify, ...patch };
+    delete next.x;
+    delete next.y;
+    return next;
   };
+  const resetApprovalPosition = (): void => setSettings({ ...settings, notifications: withoutPosition({}) });
+  const setPlacement = (placement: ApprovalPlacement): void => setSettings({ ...settings, notifications: withoutPosition({ placement }) });
+  const setCountdown = (patch: Partial<NotificationSettings['countdown']>): void => setNotify({ countdown: { ...notify.countdown, ...patch } });
   return (
     <>
       <p className="page-intro">{t('settings.intro')}</p>
@@ -72,6 +81,31 @@ export function Settings(): ReactNode {
               <Segmented<string> legend={t('settings.notifyRepeat')} value={String(notify.repeatSeconds)} onChange={(value) => setNotify({ repeatSeconds: Number(value) })}
                 options={REMINDER_CHOICES.map((seconds) => ({ value: String(seconds), label: t(`notify.repeat.${seconds}`) }))} />
               <p className="muted">{t('settings.notifyRepeatHint')}</p>
+            </dd>
+            <dt id="set-notify-placement">{t('settings.placement')}</dt>
+            <dd>
+              <select value={notify.placement} aria-labelledby="set-notify-placement" onChange={(event) => setPlacement(event.target.value as ApprovalPlacement)}>
+                {APPROVAL_PLACEMENTS.map((place) => <option key={place} value={place}>{t(`notify.place.${place}`)}</option>)}
+              </select>
+            </dd>
+            <dt id="set-notify-layout">{t('settings.layout')}</dt>
+            <dd>
+              <Segmented<ApprovalLayout> legend={t('settings.layout')} value={notify.layout} onChange={(layout) => setNotify({ layout })}
+                options={APPROVAL_LAYOUTS.map((layout) => ({ value: layout, label: t(`notify.layout.${layout}`) }))} />
+            </dd>
+            <dt id="set-notify-notice">{t('settings.notice')}</dt>
+            <dd>
+              <Segmented<ApprovalNotice> legend={t('settings.notice')} value={notify.notice} onChange={(notice) => setNotify({ notice })}
+                options={APPROVAL_NOTICES.map((notice) => ({ value: notice, label: t(`notify.notice.${notice}`) }))} />
+            </dd>
+          </dl>
+          <label className="switch-row"><input type="checkbox" checked={notify.countdown.enabled} onChange={(event) => setCountdown({ enabled: event.target.checked })} />{t('settings.countdown')}</label>
+          <p className="muted">{t('settings.countdownHint')}</p>
+          <dl className="kv">
+            <dt id="set-notify-countdown">{t('settings.countdownAction')}</dt>
+            <dd>
+              <Segmented<ApprovalCountdownAction> legend={t('settings.countdownAction')} value={notify.countdown.action} onChange={(action) => setCountdown({ action })}
+                options={APPROVAL_COUNTDOWN_ACTIONS.map((action) => ({ value: action, label: t(`notify.countdown.${action}`) }))} />
             </dd>
           </dl>
           <div className="row">

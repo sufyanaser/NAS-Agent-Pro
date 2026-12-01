@@ -190,7 +190,10 @@ function applyNotifications(before: UiSettings | null, after: UiSettings): void 
   const was = before ? notificationsOf(before) : null;
   const now = notificationsOf(after);
   if (!now.popup) approval?.hide();
+  // A chosen placement moves the window there (the spot it was dragged to is forgotten by the settings screen); the notice applies at once.
   if (was && was.x !== undefined && now.x === undefined) approval?.resetPosition();
+  else if (was && was.placement !== now.placement && now.x === undefined) approval?.resetPosition();
+  approval?.applyPrefs();
 }
 
 app.whenReady().then(() => {
@@ -201,6 +204,7 @@ app.whenReady().then(() => {
     root, preload, devServer, background: () => (nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light),
     savedPosition: () => { const { x, y } = notificationsOf(settings.load()); return x !== undefined && y !== undefined ? { x, y } : null; },
     savePosition: saveApprovalPosition,
+    prefs: () => { const { placement, notice } = notificationsOf(settings.load()); return { placement, notice }; },
   });
   voice = registerVoice({ root, isOwnWindow: (event) => senderOf(event) !== null, isOwnContents: (contents) => (mainWindow !== undefined && !mainWindow.isDestroyed() && contents === mainWindow.webContents) || companion.isSender(contents) });
 

@@ -1,5 +1,12 @@
 # NAS Agent Pro — current status
 
+## 2026-12-01 (later) — approval window settings and 30-second countdown (Claude session, branch `claude/tool-setup-approval-03ee7f`)
+
+- Settings for the approval window: placement (five positions), display (compact or detailed), notice (focus or quiet), a new "chime" tone, and a countdown that decides the request after 30 seconds (approve or deny, off by default).
+- PASS: UI typecheck, lint, vitest 431/431 (new tests for the countdown and the settings parsing), UI build. A request that needed approval was created and approved by the owner, and the script ran.
+- NOT VERIFIED: the new layout and the countdown on screen with a live waiting request; placements and the quiet notice on screen; the Settings screen visually.
+- Next: create a waiting request with the countdown turned on and check the countdown and the automatic decision on screen; then check each placement.
+
 ## 2026-12-01 — tool activation check and approval hold for ChatGPT and Claude (Claude session, branch `claude/tool-setup-approval-03ee7f`)
 
 - Worktree `tool-setup-approval-03ee7f` at `c9c1f73`; no code changed; `npm ci` run here (node_modules and dist are local, not committed).
