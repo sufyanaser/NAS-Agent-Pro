@@ -74,6 +74,13 @@ log('1/6 launcher + signing staged binaries');
 const launcher = join(stage, 'NAS Agent Pro.exe');
 csc(launcher, [join(root, 'scripts', 'release-kit', 'launcher.cs')], { icon: ICO });
 sign([launcher, join(stage, 'app', 'NAS Agent Pro UI.exe')]);
+// build-release.mjs stamps "signed": false because nothing is signed yet at that point. Once signing has succeeded (sign() throws otherwise) the
+// stamp must say so, before the checksums and the zip are made, so the shipped VERSION.json matches the shipped binaries.
+if (!flag('--no-sign')) {
+  const versionFile = join(stage, 'VERSION.json');
+  const info = JSON.parse(readFileSync(versionFile, 'utf8'));
+  writeFileSync(versionFile, JSON.stringify({ ...info, signed: true, signedAt: new Date().toISOString() }, null, 2) + '\n');
+}
 
 // 3. Refresh checksums and the portable zip so they match the signed files.
 log('2/6 checksums + portable zip');
