@@ -10,6 +10,7 @@ import { DaemonLink, resolveConnection } from './daemon-link.js';
 import { readAppBuild } from './instance.js';
 import { devModeSpec, ownerControlSpec } from './desktop-api.js';
 import { enableDeveloperMode } from './dev-mode.js';
+import { DUPLICATE_EXIT_CODE, duplicateNotice, logDuplicate, readInstance, userDataPath, writeInstance, type UiInstance } from './single-instance.js';
 import { validateControl } from '../shared/desktop-api.js';
 import { handleApi, mainWindowOnly } from './local-api.js';
 import { MonitorWindow } from './monitor.js';
@@ -25,10 +26,25 @@ const devServer = process.env.VITE_DEV_SERVER_URL;
 const BACKGROUND = { dark: '#080b10', light: '#f4f7f6' } as const;
 const preload = join(here, 'preload.cjs');
 
-const userDataOverride = process.env.NAS_AGENT_UI_USER_DATA?.trim();
-if (userDataOverride) app.setPath('userData', resolve(userDataOverride));
+// A development run has its own data folder (and so its own single-instance lock): it can run beside the installed window. The environment may name the folder.
+app.setPath('userData', userDataPath(app.getPath('userData'), app.isPackaged, process.env.NAS_AGENT_UI_USER_DATA));
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const instanceFile = join(app.getPath('userData'), 'ui-instance.json');
+const duplicateLog = join(app.getPath('userData'), 'ui-single-instance.log');
+const selfInstance = (): UiInstance => ({ pid: process.pid, ...appBuild(), exe: process.execPath, packaged: app.isPackaged, startedAt: new Date().toISOString() });
+
+if (app.requestSingleInstanceLock()) writeInstance(instanceFile, selfInstance());
+else {
+  // Never a silent exit: say who is already running (a record the running window left), write it down, and leave with the duplicate code.
+  const self = selfInstance();
+  const running = readInstance(instanceFile);
+  const notice = duplicateNotice(self, running, Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith('ar'));
+  const line = `second window refused: this v${self.version} (${self.commit}) pid ${self.pid} ${self.exe}; running ${running ? `v${running.version} (${running.commit}) pid ${running.pid} ${running.exe}` : 'unknown'}`;
+  logDuplicate(duplicateLog, line);
+  console.error(line);
+  if (process.env.NAS_AGENT_UI_NO_DIALOG !== '1') dialog.showErrorBox(notice.title, notice.message);
+  app.exit(DUPLICATE_EXIT_CODE);
+}
 
 const settings = new SettingsStore(join(app.getPath('userData'), 'ui-settings.json'));
 const probes = createProbes(projectRoot, () => configPath());
