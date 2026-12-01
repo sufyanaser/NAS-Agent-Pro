@@ -81,7 +81,9 @@ function openAsar(path) {
   const pre = Buffer.alloc(16); readSync(fd, pre, 0, 16, 0);
   const jsonLen = pre.readUInt32LE(12);
   const header = Buffer.alloc(jsonLen); readSync(fd, header, 0, jsonLen, 16);
-  return { fd, tree: JSON.parse(header.toString('utf8')), dataStart: 16 + jsonLen };
+  // File data begins after the header pickle: 8 bytes of prefix plus the payload size stored at offset 4.
+  const dataStart = 8 + pre.readUInt32LE(4);
+  return { fd, tree: JSON.parse(header.toString('utf8')), dataStart };
 }
 function asarNode(asar, path) {
   let node = asar.tree;
