@@ -142,10 +142,10 @@ namespace NasKit
         public static string DaemonTaskXml(string dir)
         {
             string user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
-            string node = Path.Combine(dir, @"runtime\node.exe");
-            string cli = Path.Combine(dir, @"app\resources\daemon\dist\src\cli.js");
-            string cfg = Path.Combine(dir, @"data\config.json");
-            string args = "\"" + cli + "\" daemon --config \"" + cfg + "\"";
+            // The action is the windowless launcher, not node.exe: node is a console program, so a task that runs it directly shows a console window at logon.
+            // The launcher (/background) starts the daemon with no window and appends its stdout and stderr to logs\daemon.log, and it does nothing when the daemon is already running.
+            string launcher = Path.Combine(dir, "NAS Agent Pro.exe");
+            string args = "/background";
             return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
                 + "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
                 + "  <RegistrationInfo><Description>NAS Agent Pro daemon (the single official instance, installed copy)</Description></RegistrationInfo>\r\n"
@@ -157,7 +157,7 @@ namespace NasKit
                 + "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
                 + "<StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Hidden>true</Hidden><Enabled>true</Enabled>"
                 + "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>\r\n"
-                + "  <Actions Context=\"Author\"><Exec><Command>" + Xml(node) + "</Command><Arguments>" + Xml(args) + "</Arguments><WorkingDirectory>" + Xml(dir) + "</WorkingDirectory></Exec></Actions>\r\n"
+                + "  <Actions Context=\"Author\"><Exec><Command>" + Xml(launcher) + "</Command><Arguments>" + Xml(args) + "</Arguments><WorkingDirectory>" + Xml(dir) + "</WorkingDirectory></Exec></Actions>\r\n"
                 + "</Task>\r\n";
         }
 
