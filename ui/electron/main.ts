@@ -7,6 +7,7 @@ import { ApprovalWindow } from './approval-window.js';
 import { Companion } from './companion.js';
 import { runControl } from './control.js';
 import { DaemonLink, resolveConnection } from './daemon-link.js';
+import { liveControlConfig } from './control-config.js';
 import { readAppBuild } from './instance.js';
 import { devModeSpec, ownerControlSpec, permissionsSpec } from './desktop-api.js';
 import { enableDeveloperMode } from './dev-mode.js';
@@ -63,14 +64,8 @@ let voice: VoiceGlue | undefined;
 
 const configPath = (): string => resolve(process.env.NAS_AGENT_CONFIG ?? join(projectRoot, 'data', 'config.json'));
 
-/**
- * The config that control commands (permissions, Developer Mode, owner controls) must use: the live daemon's own config, as the
- * connection already resolves it. The packaged app's default (app\resources\data) does not exist, so using it fails with ENOENT.
- */
-const controlConfigPath = (): string => {
-  const live = resolveConnection(configPath());
-  return 'error' in live ? (live.configPath ?? configPath()) : live.configPath;
-};
+/** The config control commands use: the running daemon's own config (electron/control-config.ts). */
+const controlConfigPath = (): string => liveControlConfig(configPath());
 
 /** This window's own build, read from VERSION.json of the install (written by the installer from the real Git commit); a development run says "unknown". */
 function appBuild(): { version: string; commit: string } { return readAppBuild(dirname(app.getAppPath()), app.getVersion()); }
