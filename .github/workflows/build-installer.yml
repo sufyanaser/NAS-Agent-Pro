@@ -22,6 +22,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The NASai brand files are kept in this private repo as the release asset "brand-assets" (not in the code).
+      - name: Fetch the brand assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'nasai-brand'
+          gh release download brand-assets -R $env:GITHUB_REPOSITORY -p nasai-brand.zip -D $env:RUNNER_TEMP --clobber
+          Expand-Archive -Path (Join-Path $env:RUNNER_TEMP 'nasai-brand.zip') -DestinationPath $dir -Force
+          "NASAI_ASSETS=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
