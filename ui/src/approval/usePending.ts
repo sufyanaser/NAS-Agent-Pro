@@ -11,12 +11,14 @@ export interface PendingState {
   /** False until the daemon has answered once, so a window never mistakes "not asked yet" for "nothing waits". */
   ready: boolean;
   online: boolean;
+  /** Why the daemon's list could not be read at the last try (null when it could). The window says so instead of staying blank. */
+  readError: string | null;
   refresh: () => Promise<void>;
   /** What the approval.requested events said about each request, by id. */
   announced: ReadonlyMap<string, ApprovalMeta>;
 }
 
-/** The requests waiting for the owner, from the daemon's own list (desktop_status); the event only says "ask now" and carries the context. */
+/** The requests waiting for the owner, from the daemon's own list (approvals_pending, which exists with or without computer use); the event only says "ask now" and carries the context. */
 export function usePending(): PendingState {
   const { feed, state, request } = useApp();
   const online = state.link === 'online';
@@ -24,10 +26,12 @@ export function usePending(): PendingState {
   useEffect(() => { ask.current = request; }, [request]);
   const [pending, setPending] = useState<Approval[]>([]);
   const [ready, setReady] = useState(false);
+  const [readError, setReadError] = useState<string | null>(null);
 
   const refresh = useCallback(async (): Promise<void> => {
-    const reply = await ask.current({ method: 'desktop.status' });
-    if (reply.ok) { setPending(reply.value.pendingApprovals ?? []); setReady(true); }
+    const reply = await ask.current({ method: 'approvals.pending' });
+    if (reply.ok) { setPending(reply.value.pendingApprovals); setReady(true); setReadError(null); }
+    else setReadError(reply.error);
   }, []);
 
   const announced = useMemo(() => {
@@ -48,5 +52,5 @@ export function usePending(): PendingState {
     return () => clearInterval(timer);
   }, [online, refresh, announced.last]);
 
-  return { pending, ready, online, refresh, announced: announced.metas };
+  return { pending, ready, online, readError, refresh, announced: announced.metas };
 }

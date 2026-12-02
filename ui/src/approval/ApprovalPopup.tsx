@@ -66,7 +66,7 @@ function Card({ view, now, busy, layout, countdown, onDecide }: {
 export function ApprovalPopup(): ReactNode {
   const { settings, bridge, t } = useApp();
   const notify = notificationsOf(settings);
-  const { pending, ready, online, refresh, announced } = usePending();
+  const { pending, ready, online, readError, refresh, announced } = usePending();
   const views = useMemo(() => pending.map((approval) => viewOf(approval, announced.get(approval.id))), [pending, announced]);
   const waiting = pending.length > 0;
 
@@ -119,6 +119,7 @@ export function ApprovalPopup(): ReactNode {
       </header>
       <main className="approval-body">
         {!online ? <p className="notice" data-tone="warn">{t('approval.offline')}</p> : null}
+        {online && readError !== null ? <p className="notice" data-tone="warn" role="alert">{t('approval.readFailed', { error: readError })}</p> : null}
         {online && ready && !waiting ? <p className="muted">{t('monitor.idle')}</p> : null}
         {views.map((view) => (
           <Card key={view.id} view={view} now={now} busy={busy} layout={notify.layout}

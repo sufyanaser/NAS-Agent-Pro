@@ -90,6 +90,10 @@ describe('handleApi: each request calls exactly its read-only tool', () => {
 
   it('maps the requests to the tools and arguments', async () => {
     expect(await route({ method: 'desktop.status' }, { host: { running: false, starts: 0, restarts: 0, actions: {} } })).toMatchObject({ name: 'desktop_status', args: {}, reply: { ok: true } });
+    expect(await route({ method: 'approvals.pending' }, { pendingApprovals: [{ id: ID, origin: 'remote', action: 'shell', detail: '[x] in G:\\w: y', status: 'pending', createdAt: '2026-11-25T01:00:00.000Z' }] }))
+      .toMatchObject({ name: 'approvals_pending', args: {}, reply: { ok: true, value: { pendingApprovals: [{ id: ID, action: 'shell', decidedAt: null }] } } });
+    expect((await route({ method: 'approvals.pending' }, { pendingApprovals: {} })).reply).toEqual({ ok: true, value: { pendingApprovals: [] } });
+    expect((await route({ method: 'approvals.pending' }, {})).reply).toMatchObject({ ok: false });
     expect(await route({ method: 'desktop.displays' }, { displays: [], virtual: { x: 0, y: 0, width: 1, height: 1 } })).toMatchObject({ name: 'desktop_displays' });
     expect(await route({ method: 'desktop.apps' }, { apps: [], windows: [], tiers: {} })).toMatchObject({ name: 'desktop_apps' });
     expect(await route({ method: 'desktop.tasks' }, { tasks: [] })).toMatchObject({ name: 'desktop_task_status', args: {} });

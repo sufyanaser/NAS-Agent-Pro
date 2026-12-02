@@ -18,7 +18,7 @@ const approval = (id: string, text = detail) => ({ id, origin: 'remote', action:
 
 interface Fake { bridge: NasBridge; sync: ReturnType<typeof vi.fn>; show: ReturnType<typeof vi.fn>; control: ReturnType<typeof vi.fn>; saved: UiSettings[]; pending: { current: ReturnType<typeof approval>[] | null } }
 
-function fake(initial: { pending?: ReturnType<typeof approval>[] | null; feed?: FeedEntry[]; notifications?: Partial<NotificationSettings>; offline?: boolean } = {}): Fake {
+function fake(initial: { pending?: ReturnType<typeof approval>[] | null; feed?: FeedEntry[]; notifications?: Partial<NotificationSettings>; offline?: boolean; noDesktopStatus?: boolean; readFails?: string } = {}): Fake {
   const pending = { current: initial.pending === undefined ? [] : initial.pending };
   const sync = vi.fn(); const show = vi.fn(); const saved: UiSettings[] = [];
   const control = vi.fn(async () => ({ ok: true as const, output: 'ok' }));
@@ -31,7 +31,13 @@ function fake(initial: { pending?: ReturnType<typeof approval>[] | null; feed?: 
     setSettings: async (next: UiSettings) => { saved.push(next); return next; },
     approval: { sync, show },
     request: (async (request: ApiRequest): Promise<ApiReply<unknown>> => {
+      // The waiting requests come from the daemon's own approvals_pending, which exists whether or not computer use is on.
+      if (request.method === 'approvals.pending') {
+        return initial.readFails ? { ok: false, error: initial.readFails } : { ok: true, value: { pendingApprovals: pending.current ?? [] } };
+      }
       if (request.method === 'desktop.status') {
+        // A daemon without a desktop host has no desktop_status tool at all (computer use off, no permitted applications).
+        if (initial.noDesktopStatus) return { ok: false, error: 'Tool desktop_status not found' };
         return { ok: true, value: { host: { running: false, pid: null, elevated: null, starts: 0, restarts: 0, lastStartupMs: null, lastError: null, actions: [] }, imageBudget: null, stop: null, pendingApprovals: pending.current } };
       }
       return { ok: false, error: 'unexpected' };
@@ -115,6 +121,25 @@ describe('the approval window', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The decision was not recorded: approval expired');
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
+  it('shows the request and both buttons when the daemon has no desktop_status tool (computer use off), and decides it by id', async () => {
+    const f = fake({ pending: [approval(A1)], noDesktopStatus: true });
+    await open(f);
+    expect(await screen.findByText('NNS-Reels')).toBeInTheDocument();
+    expect(screen.getByLabelText('What it asks to do')).toHaveTextContent('Remove-Item .\\out -Recurse');
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    await waitFor(() => expect(f.sync).toHaveBeenLastCalledWith(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(f.control).toHaveBeenCalledWith({ method: 'desktop-approve', id: A1 }));
+  });
+
+  it('says why when the waiting requests cannot be read, instead of staying blank, and never tells the main process nothing waits', async () => {
+    const f = fake({ pending: [approval(A1)], readFails: 'Tool approvals_pending not found' });
+    await open(f);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Waiting requests could not be read: Tool approvals_pending not found');
+    expect(f.sync).not.toHaveBeenCalled();
+    expect(screen.queryByText('Nothing is running')).not.toBeInTheDocument();
   });
 
   it('says so when the daemon is not connected', async () => {

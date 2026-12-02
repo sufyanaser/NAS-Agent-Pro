@@ -47,6 +47,12 @@ test('held shell: an approval never ends the call as an error; it runs in the sa
     assert.ok(Date.now() - started >= 900, 'the call was held for the owner');
     assert.ok(existsSync(victim), 'nothing ran before the approval');
     const approvalId = waiting.pending.id;
+    // The owner's window reads the waiting request from the local connection (approvals_pending), with no desktop host configured at all.
+    const listed = local.pendingApprovals();
+    assert.deepEqual(listed.map((item) => item.id), [approvalId]);
+    assert.equal(listed[0]?.origin, 'remote');
+    assert.equal(listed[0]?.action, 'shell');
+    assert.match(listed[0]?.detail ?? '', /Remove-Item \.\\victim -Recurse -Force/);
     const answer = pendingApproval(waiting.pending);
     assert.equal(answer.status, 'pending_approval');
     assert.equal(answer.approvalId, approvalId);

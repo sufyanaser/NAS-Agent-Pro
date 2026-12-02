@@ -187,6 +187,10 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
         description: 'Owner view (PC only): one command run of any connection in full: what was run, its output and the file changes journaled while it ran.',
         inputSchema: z.object({ runId: z.uuid() }), annotations: READ,
       }, ({ runId }) => run(() => ({ ...sessions.activityRun(runId), contentTrust: 'untrusted' })));
+      server.registerTool('approvals_pending', {
+        description: 'Owner view (PC only): the requests waiting for the owner\'s approval, of every connection. Read-only; deciding is the owner\'s command line, never a tool. Available whether or not computer use is on.',
+        inputSchema: z.object({}), annotations: READ,
+      }, () => run(() => ({ pendingApprovals: sessions.pendingApprovals() })));
       server.registerTool('activity_close_session', {
         description: 'Owner view (PC only): close an open session of any connection. Refused while a command is running in it.',
         inputSchema: z.object({ sessionId }), annotations: WRITE,

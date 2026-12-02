@@ -13,6 +13,7 @@ export const BRIDGE_PLATFORMS: readonly BridgePlatform[] = ['chatgpt', 'claude']
 
 export type DesktopRequest =
   | { method: 'desktop.status' }                                    // desktop_status (on the PC: emergency stop, tiers, pending approvals)
+  | { method: 'approvals.pending' }                                 // approvals_pending (PC only; exists with or without computer use)
   | { method: 'desktop.displays' }                                  // desktop_displays
   | { method: 'desktop.apps' }                                      // desktop_apps
   | { method: 'desktop.capture'; window: number }                   // desktop_capture, target window only
@@ -29,7 +30,7 @@ export type DesktopRequest =
   | { method: 'bridge.watch'; id: string; stop?: boolean };         // bridge_watch: start or stop read-only monitoring of a registry conversation
 
 export interface DesktopResults {
-  'desktop.status': DesktopStatus; 'desktop.displays': DisplaysInfo; 'desktop.apps': AppsInfo; 'desktop.capture': WindowPicture;
+  'desktop.status': DesktopStatus; 'approvals.pending': PendingApprovals; 'desktop.displays': DisplaysInfo; 'desktop.apps': AppsInfo; 'desktop.capture': WindowPicture;
   'desktop.tasks': DesktopTaskSummary[]; 'desktop.task': DesktopTaskReport; 'desktop.integrations': IntegrationsReport; 'hub.health': HubHealthReport;
   'bridge.status': BridgeStatus; 'bridge.conversations': Conversation[]; 'bridge.messages': ConversationMessages;
   'bridge.monitor': MonitorReport; 'bridge.sessions': SessionList; 'bridge.register': Conversation; 'bridge.watch': WatchResult;
@@ -66,7 +67,7 @@ export function validateDesktopRequest(raw: Record<string, unknown>): DesktopReq
     return isBool(raw.refresh) ? { method, refresh: raw.refresh } : null;
   };
   switch (raw.method) {
-    case 'desktop.status': case 'desktop.displays': case 'desktop.apps': case 'desktop.tasks': case 'bridge.status':
+    case 'desktop.status': case 'approvals.pending': case 'desktop.displays': case 'desktop.apps': case 'desktop.tasks': case 'bridge.status':
       return { method: raw.method };
     case 'desktop.capture':
       return typeof raw.window === 'number' && Number.isInteger(raw.window) && raw.window >= 0 && raw.window <= MAX_HANDLE ? { method: 'desktop.capture', window: raw.window } : null;
@@ -197,6 +198,15 @@ export function parseApproval(value: unknown): Approval | null {
   const id = str(value.id); const createdAt = str(value.createdAt);
   if (!id || !UUID.test(id) || !createdAt) return null;
   return { id, origin: str(value.origin) ?? 'unknown', action: str(value.action) ?? '', detail: str(value.detail) ?? '', status: str(value.status) ?? 'unknown', createdAt, decidedAt: strOrNull(value.decidedAt) };
+}
+
+/** approvals_pending: the requests waiting for the owner, as the daemon's approval store lists them (the one list every approval window reads). */
+export interface PendingApprovals { pendingApprovals: Approval[] }
+
+export function parsePendingApprovals(value: unknown): PendingApprovals {
+  const raw = need(value, 'approvals_pending');
+  if (!('pendingApprovals' in raw)) throw new Error('The daemon answered approvals_pending without the list of waiting requests.');
+  return { pendingApprovals: objects(raw.pendingApprovals).map(parseApproval).filter((item): item is Approval => item !== null) };
 }
 
 export function parseDesktopStatus(value: unknown): DesktopStatus {

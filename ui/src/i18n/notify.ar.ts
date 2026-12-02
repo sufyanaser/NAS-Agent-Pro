@@ -17,6 +17,7 @@ export const notifyAr: Record<keyof typeof notifyEn, string> = {
   'approval.once': 'الموافقة تخص هذا الطلب فقط.',
   'approval.script': 'ما يطلب تنفيذه',
   'approval.offline': 'الخدمة غير متصلة، لذلك لا يمكن قراءة الطلبات المنتظرة.',
+  'approval.readFailed': 'تعذّرت قراءة الطلبات المنتظرة: {error}',
   'ctx.project': 'المشروع',
   'ctx.conversation': 'المحادثة',
   'ctx.work': 'المهمة',

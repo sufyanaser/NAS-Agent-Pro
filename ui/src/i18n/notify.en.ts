@@ -15,6 +15,7 @@ export const notifyEn = {
   'approval.once': 'Approving covers this request only.',
   'approval.script': 'What it asks to do',
   'approval.offline': 'The daemon is not connected, so waiting requests cannot be read.',
+  'approval.readFailed': 'Waiting requests could not be read: {error}',
   'ctx.project': 'Project',
   'ctx.conversation': 'Conversation',
   'ctx.work': 'Work item',

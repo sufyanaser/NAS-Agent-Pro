@@ -11,7 +11,7 @@ import { assertSafeRegex } from './orchestrator.js';
 import { now, recordAudit } from './store.js';
 import { classifyScript, hasGrants, recordGrants, runShell, SHELL_SCRIPT_CHARS } from './shell.js';
 import { developerModeCovers } from './developer-mode.js';
-import { ApprovalRequired, assertNotStopped, awaitDecision, takeApproval, type Approval } from './desktop-guard.js';
+import { ApprovalRequired, assertNotStopped, awaitDecision, listApprovals, takeApproval, type Approval } from './desktop-guard.js';
 import { EVENT_TEXT_CHARS, publish, type RunContext, type RunVia } from './events.js';
 import { fetchMedia, type MediaRequest } from './media.js';
 
@@ -166,6 +166,9 @@ export class SessionService {
       .map((row) => ({ ...this.mapSession(row), runCount: row.run_count, changeCount: row.change_count }));
     return { items, sessions };
   }
+
+  /** The requests of every origin that wait for the owner's decision. Independent of computer use: shell approvals exist without a desktop host. */
+  pendingApprovals(): Approval[] { return listApprovals(this.db, true); }
 
   /** One run of any origin in full: what was run, its output, and the file changes journaled in its session while it ran. */
   activityRun(runId: string): Record<string, unknown> {

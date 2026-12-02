@@ -1,6 +1,6 @@
 import {
   type DesktopRequest, type DesktopResults, type ToolBlock, MONITOR_EVENT_LIMIT, SESSION_LIMIT, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopTask,
-  parseDesktopTasks, parseDisplays, parseIntegrations, parseMonitorReport, parseRegistered, parseSessions, parseWatch, parseWindowPicture, readableError, validateControl,
+  parseDesktopTasks, parseDisplays, parseIntegrations, parseMonitorReport, parsePendingApprovals, parseRegistered, parseSessions, parseWatch, parseWindowPicture, readableError, validateControl,
 } from '../shared/desktop-api.js';
 import { PERMISSION_TOOLS, absoluteFolder, isDigest } from '../shared/permissions.js';
 import { controlSpec, type ControlSpec } from './control.js';
@@ -23,6 +23,7 @@ export async function handleDesktopRequest(request: DesktopRequest, call: CallTo
   };
   switch (request.method) {
     case 'desktop.status': return readDesktopStatus(call);
+    case 'approvals.pending': return parsePendingApprovals(await read('approvals_pending'));
     case 'desktop.displays': return parseDisplays(await read('desktop_displays'));
     case 'desktop.apps': return parseApps(await read('desktop_apps'));
     case 'desktop.capture': {
