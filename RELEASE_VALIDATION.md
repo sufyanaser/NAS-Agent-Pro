@@ -260,3 +260,5 @@ Consequences to know:
 - **Old installs.** A copy installed by 0.2.x to 0.3.x that was already registered keeps working. One that was never registered can no longer register. The installed copy on this PC still has the key in its settings and will log a 403 for its registration attempt every 60 seconds; that is noise, not a fault.
 - **Not known.** Whether anyone registered devices with the key while it was public. The live relay has no operator endpoint to list devices; the one written for 0.4.0 is not deployed.
 - **Still published.** The `v0.3.0` installer asset holds the key. The key is useless on the relay now; removing the asset is the publisher's decision.
+
+Correction to "Old installs" above: the installed copy on this PC registered successfully at its last start, two minutes before the deletion, and its registration loop ended there. It logs nothing now. The 403 every 60 seconds starts at its next engine start (the engine log showed no 403 at the time of writing).
