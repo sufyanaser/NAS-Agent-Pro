@@ -1,5 +1,16 @@
 # NAS Agent Pro — current status
 
+## 2026-12-09 — 0.4.0 Public Edition: built, signed and validated locally; NOT Public Ready (Claude Code session, branch `release/0.4.0-public-edition`)
+
+- **State.** Version 0.4.0 at `902c0a1`, plus the validation documents at `d4bdcb1`. Installer `release\NAS-Agent-Pro-Setup-0.4.0.exe` (210.1 MB, sha256 `9ceaeb03d665c1fb147d73ba5388cc346859af37d31d5b89a9264eebfc2bf616`, channel stable, signed); update set in `release\channel-stable`. Local commits only: nothing pushed, published or deployed.
+- **What 0.4.0 is.** No key in the installer; each PC makes its own Ed25519 identity (DPAPI); nothing reaches the relay before the owner links the PC (engine, command line and window); signed enrollment and requests; relay limits, rotation, operator removal and ban; the approval countdown can only deny; signed update manifests with channels and downgrade protection; package by allow-list with content gates; secret scanner and CI gates.
+- **Documents.** `PUBLIC_RELEASE_AUDIT.md`, `SECURITY_ARCHITECTURE.md`, `DEVICE_IDENTITY.md`, `PUBLIC_INSTALLATION_GUIDE.md`, `CHANGELOG.md`, `RELEASE_CHECKLIST.md`, `RELEASE_VALIDATION.md`.
+- **PASS.** Secret scan; audit 0; engine 314/314; relay five suites (18, 50, 53, 8, 3); window 543/543; build, content and package gates; signatures; packaged engine in a throwaway profile 19/19; update set with the packaged verifier 8/8. Details: `RELEASE_VALIDATION.md`.
+- **NOT VERIFIED.** Running the installer and uninstaller; clean PC; second Windows user; two real accounts on a deployed relay; a real update; the window on screen; CI on GitHub.
+- **BLOCKED on the owner.** (1) The leaked enrollment key is still valid: delete `ENROLL_KEY_SHA256`, remove the `v0.3.0` asset. (2) Relay deployment: until it happens an installed 0.4.0 cannot enroll on the live relay. (3) Back up the update key at `%LOCALAPPDATA%\NAS CodeWorks\signing\update-signing-key.json` (made in this session; only its public half is in the repository).
+- **This PC.** The engine (2NAS) is still stopped and the task `NASAgentPro-Daemon` is Disabled, as the owner asked. The installed copy is still 0.3.3.
+- **Next.** The owner's decisions above; then `RELEASE_CHECKLIST.md` parts B and C on a second PC; then publishing (part D) only after the owner approves the readiness report.
+
 ## 2026-12-08 (night) — 0.4.0 phase 1b: review fixes (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - Fixed after review: the command line no longer sends anything while the link is off; a running daemon picks up a rotated key and reconnects; `remote-reset-identity yes` is the owner's way out of an unusable key; the daemon re-enrolls when the relay forgot the device. Details: `DEVICE_IDENTITY.md`.
