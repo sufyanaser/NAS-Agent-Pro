@@ -128,7 +128,7 @@ Detail and the brief's full validation list: `RELEASE_VALIDATION.md`.
 | Item | State |
 |---|---|
 | Branch | `release/0.4.0-public-edition`, local only |
-| Against GitHub (`origin/claude/tool-setup-approval-03ee7f`) | 33 commits ahead, 0 behind; nothing pushed |
+| Against GitHub (`origin/claude/tool-setup-approval-03ee7f`) | 34 commits ahead, 0 behind; nothing pushed |
 | `develop` | An ancestor of this branch; can be fast-forwarded. Not moved |
 | Original branch `fix/approval-window-pending` | Unchanged at `3d731b6` |
 | Force push, deleted branches, rewritten history | None |
