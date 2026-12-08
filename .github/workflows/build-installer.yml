@@ -1,29 +1,38 @@
-# Builds the Windows installer on every push to the development branch and publishes it as the rolling release "latest-build".
-# The installed copy on the owner's PC checks that release (scripts/auto-update.ps1) and installs a newer build by itself.
-# The build is NOT code-signed here: the signing key stays on the owner's PC and needs his password. The updater checks the SHA-256 published with the build.
-name: build-installer
+# Developer channel only. Builds an UNSIGNED installer from `develop` and publishes it as the rolling pre-release "latest-build".
+# It runs only when started by hand, and only after every gate in ci.yml has passed.
+#
+# What this is not: a Stable release. The code-signing key and the update-signing key never leave the owner's signing PC, so nothing
+# built here is signed, and an installed copy on the Stable channel refuses it (src/updater.ts accepts only an update manifest signed
+# with the update key, and only for its own channel). Stable releases are built and signed on the owner's PC; see RELEASE_CHECKLIST.md.
+name: build-installer (developer channel)
 
 on:
-  push:
-    branches: [claude/tool-setup-approval-03ee7f]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-installer
   cancel-in-progress: true
 
 jobs:
-  build:
+  gates:
+    uses: ./.github/workflows/ci.yml
+
+  publish-dev:
+    name: publish the developer build
+    needs: gates
+    if: github.ref == 'refs/heads/develop'
     runs-on: windows-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      # The NASai brand files are kept in this private repo as the release asset "brand-assets" (not in the code).
-      - name: Fetch the brand assets
+      # The brand files are a release asset, not part of the code.
+      - name: Fetch the brand assets and the public certificate
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,11 +49,10 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install dependencies
+      - name: Install dependencies (locked)
         run: |
           npm ci
           npm --prefix ui ci
-          npm --prefix relay ci
 
       - name: Build the release folder
         run: node scripts/build-release.mjs --out release --force
@@ -52,7 +60,7 @@ jobs:
       - name: Build the installer (unsigned)
         run: node scripts/build-installer.mjs --no-sign --no-timestamp
 
-      - name: Publish the rolling release
+      - name: Publish the rolling developer pre-release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,8 +71,8 @@ jobs:
           setup="release/NAS-Agent-Pro-Setup-${version}.exe"
           cp "${setup}.sha256" latest-build.sha256 2>/dev/null || sha256sum "$setup" | awk '{print $1"  NAS-Agent-Pro-Setup-latest.exe"}' > latest-build.sha256
           cp "$setup" NAS-Agent-Pro-Setup-latest.exe
-          printf 'commit=%s\nversion=%s\nsigned=false\n' "$sha" "$version" > latest-build.txt
+          printf 'channel=developer\ncommit=%s\nversion=%s\nsigned=false\n' "$sha" "$version" > latest-build.txt
           gh release delete latest-build --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest-build --prerelease --target "$sha" --title "Latest development build" \
+          gh release create latest-build --prerelease --target "$sha" --title "Developer build (unsigned, not for general use)" \
             --notes "$(cat latest-build.txt)" \
             NAS-Agent-Pro-Setup-latest.exe latest-build.sha256 latest-build.txt

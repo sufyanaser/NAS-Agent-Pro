@@ -186,19 +186,20 @@ export type ApprovalLayout = (typeof APPROVAL_LAYOUTS)[number];
 /** focus: the window comes to the front and stays above other windows; quiet: it appears without taking focus and keeps normal stacking. */
 export const APPROVAL_NOTICES = ['focus', 'quiet'] as const;
 export type ApprovalNotice = (typeof APPROVAL_NOTICES)[number];
-/** The countdown on a waiting request. The owner chooses what happens when it ends; the duration is fixed. */
+/**
+ * The countdown on a waiting request. When it ends the request is denied; the duration is fixed. Time running out can never approve:
+ * an approval is only ever the owner's own click. (Up to 0.3.x the owner could choose "approve" here; that choice no longer exists.)
+ */
 export const APPROVAL_COUNTDOWN_SECONDS = 30;
-export const APPROVAL_COUNTDOWN_ACTIONS = ['approve', 'deny'] as const;
-export type ApprovalCountdownAction = (typeof APPROVAL_COUNTDOWN_ACTIONS)[number];
 /**
  * The approval window (the pop-up that asks the owner to approve or deny, separate from the live monitor): whether it opens by itself, the tone
  * and its volume, how often a waiting request reminds, where it opens (placement, or the spot the owner dragged it to: x, y), how it looks
- * (layout), how it appears (notice), and whether a request is decided by itself when its countdown ends (countdown).
+ * (layout), how it appears (notice), and whether a request is denied by itself when its countdown ends (countdown).
  */
 export interface NotificationSettings {
   popup: boolean; sound: boolean; tone: NotifyTone; volume: number; repeatSeconds: number;
   placement: ApprovalPlacement; layout: ApprovalLayout; notice: ApprovalNotice;
-  countdown: { enabled: boolean; action: ApprovalCountdownAction };
+  countdown: { enabled: boolean };
   x?: number; y?: number;
 }
 export interface UiSettings { theme: ThemeChoice; language: LanguageChoice; companion: CompanionSettings; setup: SetupSettings; voice?: VoiceSettings; notifications?: NotificationSettings }
@@ -207,7 +208,7 @@ export interface SetupSettings { completedAt: string | null }
 export const DEFAULT_COMPANION: CompanionSettings = { enabled: true, speak: false, tray: true, docked: null };
 export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
   popup: true, sound: true, tone: 'tik', volume: 0.5, repeatSeconds: 60,
-  placement: 'top-right', layout: 'detailed', notice: 'focus', countdown: { enabled: false, action: 'deny' },
+  placement: 'top-right', layout: 'detailed', notice: 'focus', countdown: { enabled: false },
 };
 export const DEFAULT_SETTINGS: UiSettings = { theme: 'system', language: 'system', companion: DEFAULT_COMPANION, setup: { completedAt: null }, voice: DEFAULT_VOICE, notifications: DEFAULT_NOTIFICATIONS };
 
@@ -241,8 +242,9 @@ export function parseNotifications(value: unknown): NotificationSettings {
     layout: pick(APPROVAL_LAYOUTS, raw.layout, DEFAULT_NOTIFICATIONS.layout),
     notice: pick(APPROVAL_NOTICES, raw.notice, DEFAULT_NOTIFICATIONS.notice),
     countdown: {
-      enabled: typeof countdownRaw.enabled === 'boolean' ? countdownRaw.enabled : DEFAULT_NOTIFICATIONS.countdown.enabled,
-      action: pick(APPROVAL_COUNTDOWN_ACTIONS, countdownRaw.action, DEFAULT_NOTIFICATIONS.countdown.action),
+      // Settings saved by 0.3.x may say `action: "approve"`. That owner asked for approval by timeout, which no longer exists; turning it
+      // into denial by timeout would start refusing their requests after 30 seconds without their asking. The countdown goes off instead.
+      enabled: typeof countdownRaw.enabled === 'boolean' && countdownRaw.action !== 'approve' ? countdownRaw.enabled : DEFAULT_NOTIFICATIONS.countdown.enabled,
     },
     ...(x !== undefined && y !== undefined ? { x, y } : {}),
   };

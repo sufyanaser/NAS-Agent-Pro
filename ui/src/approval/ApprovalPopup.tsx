@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import { APPROVAL_COUNTDOWN_SECONDS, notificationsOf, type ApprovalCountdownAction, type ApprovalLayout } from '../../shared/contracts';
+import { APPROVAL_COUNTDOWN_SECONDS, notificationsOf, type ApprovalLayout } from '../../shared/contracts';
 import { formatDuration } from '../monitor/runs';
 import { useApp } from '../state/app-state';
 import { countdownLeft } from './countdown';
@@ -7,8 +7,8 @@ import { viewOf, type ApprovalView } from './context';
 import { playTone } from './sound';
 import { usePending } from './usePending';
 
-/** The countdown of one request: seconds left, and what happens when they run out. Null when the countdown is off. */
-interface Countdown { left: number; action: ApprovalCountdownAction }
+/** The countdown of one request: seconds left before it is denied. Null when the countdown is off. */
+interface Countdown { left: number }
 
 function Card({ view, now, busy, layout, countdown, onDecide }: {
   view: ApprovalView; now: number; busy: string | null; layout: ApprovalLayout; countdown: Countdown | null; onDecide: (id: string, approve: boolean) => void;
@@ -16,12 +16,13 @@ function Card({ view, now, busy, layout, countdown, onDecide }: {
   const { t } = useApp();
   const deciding = busy === view.id;
   const detailed = layout === 'detailed';
-  // The countdown decides the request once, when it reaches zero, unless the owner has already chosen (busy) or the request is gone.
+  // The countdown denies the request once, when it reaches zero, unless the owner has already chosen (busy) or the request is gone.
+  // It passes a literal false: no setting, stored value or code path lets time running out approve anything.
   const fired = useRef(false);
   useEffect(() => {
     if (countdown === null || countdown.left > 0 || fired.current || busy !== null) return;
     fired.current = true;
-    onDecide(view.id, countdown.action === 'approve');
+    onDecide(view.id, false);
   }, [countdown, busy, view.id, onDecide]);
   return (
     <article className="approval-card" aria-label={view.project ?? view.action}>
@@ -39,7 +40,7 @@ function Card({ view, now, busy, layout, countdown, onDecide }: {
       {detailed && view.standing !== null ? <p className="approval-note muted">{t(view.standing ? 'approval.standing' : 'approval.once')}</p> : null}
       {countdown !== null ? (
         <p className="approval-countdown" role="timer" aria-live="off">
-          {t(countdown.action === 'approve' ? 'approval.countdownApprove' : 'approval.countdownDeny', { seconds: countdown.left })}
+          {t('approval.countdownDeny', { seconds: countdown.left })}
         </p>
       ) : null}
       {countdown !== null ? (
@@ -123,7 +124,7 @@ export function ApprovalPopup(): ReactNode {
         {online && ready && !waiting ? <p className="muted">{t('monitor.idle')}</p> : null}
         {views.map((view) => (
           <Card key={view.id} view={view} now={now} busy={busy} layout={notify.layout}
-            countdown={notify.countdown.enabled ? { left: countdownLeft(view.createdAt, now), action: notify.countdown.action } : null}
+            countdown={notify.countdown.enabled ? { left: countdownLeft(view.createdAt, now) } : null}
             onDecide={decide} />
         ))}
         {error ? <p className="notice" role="alert">{error}</p> : null}

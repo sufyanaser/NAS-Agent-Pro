@@ -25,7 +25,7 @@ describe('approval countdown', () => {
 
 describe('approval window settings', () => {
   it('defaults keep the countdown off and the window at the top right, like the news toasts', () => {
-    expect(DEFAULT_NOTIFICATIONS.countdown).toEqual({ enabled: false, action: 'deny' });
+    expect(DEFAULT_NOTIFICATIONS.countdown).toEqual({ enabled: false });
     expect(DEFAULT_NOTIFICATIONS.placement).toBe('top-right');
     expect(DEFAULT_NOTIFICATIONS.layout).toBe('detailed');
     expect(DEFAULT_NOTIFICATIONS.notice).toBe('focus');
@@ -34,13 +34,13 @@ describe('approval window settings', () => {
   it('keeps valid choices and replaces unknown ones with the defaults', () => {
     const parsed = parseNotifications({
       placement: 'top-left', layout: 'compact', notice: 'quiet', tone: 'chime',
-      countdown: { enabled: true, action: 'approve' },
+      countdown: { enabled: true },
     });
     expect(parsed.placement).toBe('top-left');
     expect(parsed.layout).toBe('compact');
     expect(parsed.notice).toBe('quiet');
     expect(parsed.tone).toBe('chime');
-    expect(parsed.countdown).toEqual({ enabled: true, action: 'approve' });
+    expect(parsed.countdown).toEqual({ enabled: true });
 
     const fallback = parseNotifications({ placement: 'sideways', layout: 'huge', notice: 'loud', tone: 'bell', countdown: { enabled: 'yes', action: 'maybe' } });
     expect(fallback.placement).toBe(DEFAULT_NOTIFICATIONS.placement);
@@ -48,6 +48,15 @@ describe('approval window settings', () => {
     expect(fallback.notice).toBe(DEFAULT_NOTIFICATIONS.notice);
     expect(fallback.tone).toBe(DEFAULT_NOTIFICATIONS.tone);
     expect(fallback.countdown).toEqual(DEFAULT_NOTIFICATIONS.countdown);
+  });
+
+  it('a countdown saved by an older version as "approve" is switched off, not turned into "deny"', () => {
+    // That owner asked for approval by timeout, which no longer exists. Denying their requests after 30 seconds would be a change they
+    // never chose, so the request waits for them instead. A saved "deny" keeps working, and no "action" is carried forward.
+    expect(parseNotifications({ countdown: { enabled: true, action: 'approve' } }).countdown).toEqual({ enabled: false });
+    expect(parseNotifications({ countdown: { enabled: true, action: 'deny' } }).countdown).toEqual({ enabled: true });
+    expect(parseNotifications({ countdown: { enabled: false, action: 'approve' } }).countdown).toEqual({ enabled: false });
+    expect(parseNotifications({}).countdown).toEqual({ enabled: false });
   });
 
   it('has a sound for every tone it offers', () => {

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import {
-  APPROVAL_COUNTDOWN_ACTIONS, APPROVAL_LAYOUTS, APPROVAL_NOTICES, APPROVAL_PLACEMENTS, NOTIFY_TONES, REMINDER_CHOICES, notificationsOf,
-  type ApprovalCountdownAction, type ApprovalLayout, type ApprovalNotice, type ApprovalPlacement, type CompanionSettings, type LanguageChoice,
+  APPROVAL_LAYOUTS, APPROVAL_NOTICES, APPROVAL_PLACEMENTS, NOTIFY_TONES, REMINDER_CHOICES, notificationsOf,
+  type ApprovalLayout, type ApprovalNotice, type ApprovalPlacement, type CompanionSettings, type LanguageChoice,
   type NotificationSettings, type NotifyTone, type ThemeChoice,
 } from '../../shared/contracts';
 import { playTone } from '../approval/sound';
@@ -29,7 +29,7 @@ export function Settings(): ReactNode {
   };
   const resetApprovalPosition = (): void => setSettings({ ...settings, notifications: withoutPosition({}) });
   const setPlacement = (placement: ApprovalPlacement): void => setSettings({ ...settings, notifications: withoutPosition({ placement }) });
-  const setCountdown = (patch: Partial<NotificationSettings['countdown']>): void => setNotify({ countdown: { ...notify.countdown, ...patch } });
+  const setCountdown = (enabled: boolean): void => setNotify({ countdown: { enabled } });
   return (
     <>
       <p className="page-intro">{t('settings.intro')}</p>
@@ -99,15 +99,8 @@ export function Settings(): ReactNode {
                 options={APPROVAL_NOTICES.map((notice) => ({ value: notice, label: t(`notify.notice.${notice}`) }))} />
             </dd>
           </dl>
-          <label className="switch-row"><input type="checkbox" checked={notify.countdown.enabled} onChange={(event) => setCountdown({ enabled: event.target.checked })} />{t('settings.countdown')}</label>
-          <p className="muted">{t('settings.countdownHint')}</p>
-          <dl className="kv">
-            <dt id="set-notify-countdown">{t('settings.countdownAction')}</dt>
-            <dd>
-              <Segmented<ApprovalCountdownAction> legend={t('settings.countdownAction')} value={notify.countdown.action} onChange={(action) => setCountdown({ action })}
-                options={APPROVAL_COUNTDOWN_ACTIONS.map((action) => ({ value: action, label: t(`notify.countdown.${action}`) }))} />
-            </dd>
-          </dl>
+          <label className="switch-row"><input type="checkbox" checked={notify.countdown.enabled} onChange={(event) => setCountdown(event.target.checked)} aria-describedby="set-notify-countdown-hint" />{t('settings.countdown')}</label>
+          <p className="muted" id="set-notify-countdown-hint">{t('settings.countdownHint')}</p>
           <div className="row">
             <button type="button" className="btn" onClick={() => playTone(notify.tone, notify.volume)}>{t('settings.notifyTest')}</button>
             <button type="button" className="btn" onClick={resetApprovalPosition}>{t('settings.notifyReset')}</button>

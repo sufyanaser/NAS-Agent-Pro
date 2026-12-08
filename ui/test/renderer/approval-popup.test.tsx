@@ -114,6 +114,26 @@ describe('the approval window', () => {
     await waitFor(() => expect(f.control).toHaveBeenLastCalledWith({ method: 'desktop-deny', id: A1 }));
   });
 
+  it('when the countdown ends the request is denied, and time running out never approves', async () => {
+    // `at` is long past, so the 30 seconds are over the moment the window opens. The settings object is handed over as an older version
+    // could have stored it, with "approve" as the choice: the window must still deny.
+    const stored = { enabled: true, action: 'approve' } as unknown as NotificationSettings['countdown'];
+    const f = fake({ pending: [approval(A1)], notifications: { countdown: stored } });
+    await open(f);
+    await waitFor(() => expect(f.control).toHaveBeenCalledWith({ method: 'desktop-deny', id: A1 }));
+    expect(f.control).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'desktop-approve' }));
+    expect(f.control).toHaveBeenCalledTimes(1);
+  });
+
+  it('with the countdown off a request waits for the owner and nothing is decided', async () => {
+    const f = fake({ pending: [approval(A1)] });
+    await open(f);
+    await screen.findByText('NNS-Reels');
+    await act(async () => { await new Promise((done) => setTimeout(done, 150)); });
+    expect(f.control).not.toHaveBeenCalled();
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument();
+  });
+
   it('shows the daemon\'s refusal and keeps the request when the decision was not recorded', async () => {
     const f = fake({ pending: [approval(A1)] });
     f.control.mockResolvedValueOnce({ ok: false as const, error: 'approval expired' } as never);
