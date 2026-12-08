@@ -191,3 +191,18 @@ Before a 0.4.0 copy can link: delete `ENROLL_KEY_SHA256`, set `ADMIN_TOKEN_SHA25
 | Where the deliverables are | `G:\PROJECTS\NAS Agent Pro\.claude\worktrees\daemon-unification\release\` (ignored by Git, inside a worktree: removing the worktree removes them). A copy of the installer, its `.sha256` and `channel-stable\` is in `G:\PROJECTS\NAS Agent Pro\release\0.4.0\` |
 | Do not distribute | `release\_superseded-0.4.0-902c0a1\` and `release\_older-builds-with-shared-key\` |
 | Dates | The whole session ran on 2026-12-08; earlier entries dated 2026-12-09 were corrected |
+
+## 13. Upgrade install on this PC (owner approved)
+
+| Item | Status |
+|---|---|
+| 0.4.0 installed over 0.3.3 in 5 seconds; `VERSION.json` 0.4.0, stable, signed | PASS |
+| Settings, permissions and the existing device credential unchanged (hashes compared) | PASS |
+| Scheduled task registered again and enabled; uninstall entry 0.4.0 | PASS |
+| Engine up on 0.4.0; the live relay link back with its 3 grants; a live Claude connector reached the 0.4.0 engine through the live relay | PASS |
+| `update-check` on the installed copy reaches the Stable channel address | PASS (nothing is published there yet) |
+| Engine crash, then recovery through the scheduled task | PASS (1.8 s; one engine only) |
+| Fresh install, clean PC, uninstaller, start at logon, key-pair install on a deployed relay, a real update | NOT VERIFIED |
+| The leaked enrollment key | **Confirmed live**: the relay accepted a registration with it during this upgrade |
+
+2NAS is running again on this PC, on 0.4.0. The window was opened by the installer.

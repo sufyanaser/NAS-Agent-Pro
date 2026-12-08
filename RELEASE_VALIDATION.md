@@ -199,3 +199,41 @@ The page a user sees in the browser printed a developer command (`npm run cli --
 ### 7.6 Not done
 
 Brief section 09 asks for a review of the current official ChatGPT and Claude connector documentation before settling the authentication mechanism. No documentation was consulted in this session; the existing OAuth flow of the relay was kept as it was.
+
+## 8. Upgrade install on the build PC (run with the owner's approval, 2026-12-08)
+
+The signed 0.4.0 installer (sha256 `2829ddb3...8fcc`, `Valid` signature) was run silently over the installed 0.3.3 copy: `Setup.exe /S "/D=%LOCALAPPDATA%\Programs\NAS Agent Pro"`. The engine was stopped and its task disabled before the run. This PC is not a clean PC: it has the developer's tools, and its install carries a device token from 0.3.x.
+
+| Check | Result |
+|---|---|
+| The installer finished and logged `install done` | PASS, 5 seconds |
+| `VERSION.json` now says 0.4.0, channel `stable`, commit `4242930`, `signed: true` | PASS |
+| The settings file is byte-for-byte the same (SHA-256 before and after) | PASS |
+| The state folder's identity and permission files are the same (SHA-256 of `remote-device.id`, `remote-device.token`, `permissions.json`) | PASS |
+| No new key-pair identity was made for an install that already has a device token | PASS (no `device-identity.json`; `remote-identity` reports `legacy`) |
+| The scheduled task was registered again and enabled: launcher `/background`, at logon and every 5 minutes, least privilege | PASS |
+| Uninstall entry in Windows: 0.4.0, NAS CodeWorks | PASS |
+| Installed launcher, window and uninstaller carry the publisher's valid signature | PASS |
+| Installed package: three user documents, four scripts | PASS |
+| No rollback folder left behind | PASS |
+| The engine started from the installed copy and answers `/health` with 0.4.0 and commit `4242930`; Developer Mode off | PASS |
+| The window started | PASS (process running; not looked at) |
+| `remote-status`: connected to the live relay, 3 grants kept | PASS |
+| A live Claude connector reached the upgraded engine through the live relay (`get_capabilities` answered `version 0.4.0`, `connection remote`) | PASS |
+| `update-check` on the installed copy found its own `VERSION.json` and asked the Stable channel on GitHub | PASS (`No release is published on the stable channel`, as expected) |
+| Simulated crash: the engine process was ended; `Start-ScheduledTask` brought it back | PASS, 1.8 seconds, new process, no console window |
+| Starting the task again while the engine runs leaves one engine | PASS |
+| After the recovery the relay link is back | PASS |
+
+What this changes in sections 3 and 4:
+
+| Case | Was | Now |
+|---|---|---|
+| Upgrade install | NOT VERIFIED | PASS on the build PC (0.3.3 to 0.4.0) |
+| Settings, permissions and the existing credential kept by an upgrade | NOT VERIFIED | PASS |
+| Recovery after the engine crashes | NOT VERIFIED | PASS through the task when started by hand; the 5-minute trigger firing by itself was not waited for |
+| Remote link of an install made by an earlier version | PASS in workerd only | PASS against the live relay |
+
+Still NOT VERIFIED: a fresh install (a PC with no earlier copy), a clean PC without developer tools, the uninstaller, start at Windows logon, a key-pair install against a deployed relay, a real update from a published release.
+
+Also learned: the engine logged `relay: device registered` at the upgrade. The live relay therefore still accepts the enrollment key that this install's settings hold, which is the key found in the published `v0.3.0` installer. The leaked key is confirmed to be the live one.

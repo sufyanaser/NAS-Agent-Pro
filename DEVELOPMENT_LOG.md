@@ -881,3 +881,14 @@ Record each coherent development or modification task here. Use the date in Asia
 - Dates: the whole session ran on 2026-12-08. Entries that said 2026-12-09, and the labels "evening", "night", "late night", were wrong and are now numbered (1) to (11).
 - The worktree's `release\enroll.key` was moved into `release\_older-builds-with-shared-key\` (not deleted). A copy of the 0.4.0 installer, its checksum, build report and `channel-stable\` is in the main checkout's `release\0.4.0\` (ignored by Git).
 - `RELEASE_VALIDATION.md` section 7 and `FINAL_REPORT.md` section 12 hold these additions, including what was not done: the review of current ChatGPT and Claude connector documentation.
+
+## 2026-12-08 (12) — Claude (Claude Code session) — 0.4.0 installed over 0.3.3 on the build PC (owner approved)
+
+- The owner approved running the installer. `NAS-Agent-Pro-Setup-0.4.0.exe /S "/D=%LOCALAPPDATA%\Programs\NAS Agent Pro"` over the installed 0.3.3; engine stopped and task disabled beforehand. No source change.
+- PASS: installer log `install done` after 5 s; `VERSION.json` 0.4.0, stable, `4242930`, signed; settings file and the state folder's `remote-device.id`, `remote-device.token`, `permissions.json` unchanged (SHA-256 before and after); no key-pair identity made for this token install (`remote-identity`: `legacy`); task registered again and Ready (launcher `/background`, logon and 5-minute triggers, least privilege); uninstall entry 0.4.0; installed binaries validly signed; three documents and four scripts in the package; no rollback folder left.
+- PASS: engine on port 4405 answers 0.4.0 and `4242930`; `remote-status` connected with 3 grants; a live Claude connector's `get_capabilities` reached the engine through the live relay and reported `version 0.4.0`; `update-check` asked the Stable channel on GitHub and reported that nothing is published.
+- PASS: simulated engine crash (process ended), `Start-ScheduledTask` brought it back in 1.8 s as a new process without a console window; a second start left one engine; relay link back.
+- Note for whoever scripts this: `Start-Process -Wait` also waits for the program the installer launches, so the call looked hung for ten minutes although the install had finished in five seconds. Use `/nolaunch`, or do not wait on the process tree.
+- Finding: the engine logged `relay: device registered` at the upgrade, so the live relay still accepts the key in this install's settings, the same key that is inside the published `v0.3.0` installer.
+- NOT VERIFIED still: fresh install, clean PC, uninstaller, start at logon, the 5-minute trigger firing by itself, a key-pair install against a deployed relay, a real update.
+- This PC now runs 2NAS on 0.4.0. Results are in `RELEASE_VALIDATION.md` section 8 and `FINAL_REPORT.md` section 13.
