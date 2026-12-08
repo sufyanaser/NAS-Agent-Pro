@@ -1,0 +1,243 @@
+// Updates for an installed copy. An update is accepted only when all of this holds:
+//   1. its manifest carries an Ed25519 signature by a pinned update key (src/update-keys.ts); the key itself never leaves the owner's
+//      signing PC, so nothing built by CI or by anyone else can produce one;
+//   2. the manifest is for this product and for the channel this copy was built for (stable, beta or developer);
+//   3. its version is higher than the installed one (no downgrade, no replay of an old release);
+//   4. the downloaded installer has the size and SHA-256 the signed manifest states;
+//   5. the installer's Authenticode signer is a pinned publisher certificate and Windows does not report the file as altered.
+// A SHA-256 published next to a file proves nothing about who published it, so it is never trusted by itself: it counts only because
+// it is inside the signed manifest. Nothing here runs by itself: checking and applying are owner-run commands (src/cli.ts).
+import { createHash, createPublicKey, verify } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from './update-keys.js';
+
+export const PRODUCT = 'NAS Agent Pro';
+export const UPDATE_CHANNELS = ['stable', 'beta', 'developer'] as const;
+export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
+/** Where the rolling release of each channel lives: <base>/channel-<name>/update-<name>.json, its .sig, and the installer. */
+export const DEFAULT_UPDATE_BASE = 'https://github.com/sufyanaser/NAS-Agent-Pro/releases/download';
+export const UPDATE_STATE_FILE = 'update-state.json';
+const MAX_MANIFEST_BYTES = 16_384;
+const MAX_INSTALLER_BYTES = 1_500_000_000;
+const VERSION = /^(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const INSTALLER_NAME = /^NAS-Agent-Pro-Setup-\d{1,5}\.\d{1,5}\.\d{1,5}\.exe$/;
+
+export interface UpdateManifest {
+  product: string; channel: UpdateChannel; version: string; commit: string; publishedAt: string;
+  installer: { name: string; size: number; sha256: string };
+  /** Which pinned key signed it. */
+  keyId: string;
+}
+
+export const isChannel = (value: unknown): value is UpdateChannel => (UPDATE_CHANNELS as readonly unknown[]).includes(value);
+
+/** Negative when a is older than b, zero when equal, positive when newer. Only plain x.y.z versions are releases. */
+export function compareVersions(a: string, b: string): number {
+  const pa = VERSION.exec(a); const pb = VERSION.exec(b);
+  if (!pa || !pb) throw new Error(`Not a release version: ${!pa ? a : b}`);
+  for (let i = 1; i <= 3; i += 1) { const d = Number(pa[i]) - Number(pb[i]); if (d !== 0) return d; }
+  return 0;
+}
+
+/** The exact text a manifest is signed over: its bytes as published, with nothing parsed or rewritten in between. */
+export function verifyManifest(bytes: Buffer, signature: string, keys: readonly UpdateKey[] = UPDATE_KEYS): UpdateManifest {
+  if (bytes.length === 0 || bytes.length > MAX_MANIFEST_BYTES) throw new Error('The update manifest is empty or too large');
+  if (!/^[A-Za-z0-9_-]{86}$/.test(signature.trim())) throw new Error('The update manifest has no valid signature');
+  let raw: Partial<UpdateManifest> & { installer?: Partial<UpdateManifest['installer']> };
+  try { raw = JSON.parse(bytes.toString('utf8')) as typeof raw; } catch { throw new Error('The update manifest is not JSON'); }
+  const key = keys.find((candidate) => candidate.id === raw.keyId);
+  if (!key) throw new Error('The update manifest was not signed with a key this copy trusts');
+  const publicKey = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: key.publicKey }, format: 'jwk' });
+  if (!verify(null, bytes, publicKey, Buffer.from(signature.trim(), 'base64url'))) throw new Error('The signature on the update manifest is not valid');
+  // Only now, with the bytes proven to come from the holder of the update key, is the content looked at.
+  const installer: Partial<UpdateManifest['installer']> = raw.installer ?? {};
+  if (raw.product !== PRODUCT) throw new Error('The update manifest is for another product');
+  if (!isChannel(raw.channel)) throw new Error('The update manifest names no known channel');
+  if (typeof raw.version !== 'string' || !VERSION.test(raw.version)) throw new Error('The update manifest has no release version');
+  if (typeof raw.commit !== 'string' || !/^[a-f0-9]{7,40}$/.test(raw.commit)) throw new Error('The update manifest has no commit');
+  if (typeof raw.publishedAt !== 'string' || Number.isNaN(Date.parse(raw.publishedAt))) throw new Error('The update manifest has no publication time');
+  if (typeof installer.name !== 'string' || !INSTALLER_NAME.test(installer.name) || installer.name !== `NAS-Agent-Pro-Setup-${raw.version}.exe`) throw new Error('The update manifest names an unexpected installer file');
+  if (!Number.isInteger(installer.size) || installer.size! <= 0 || installer.size! > MAX_INSTALLER_BYTES) throw new Error('The update manifest states an impossible installer size');
+  if (typeof installer.sha256 !== 'string' || !SHA256.test(installer.sha256)) throw new Error('The update manifest has no installer checksum');
+  return { product: raw.product, channel: raw.channel, version: raw.version, commit: raw.commit, publishedAt: raw.publishedAt, keyId: key.id,
+    installer: { name: installer.name, size: installer.size!, sha256: installer.sha256 } };
+}
+
+export interface Installed { version: string; channel: UpdateChannel }
+export type UpdateDecision = { update: true } | { update: false; reason: string };
+
+/** Whether a verified manifest is an update for this copy. Never true for another channel or for a version that is not higher. */
+export function decideUpdate(manifest: UpdateManifest, installed: Installed): UpdateDecision {
+  if (manifest.channel !== installed.channel) return { update: false, reason: `The manifest is for the ${manifest.channel} channel; this copy is on ${installed.channel}` };
+  const order = compareVersions(manifest.version, installed.version);
+  if (order === 0) return { update: false, reason: `Version ${installed.version} is already installed` };
+  if (order < 0) return { update: false, reason: `Version ${manifest.version} is older than the installed ${installed.version}; downgrades are refused` };
+  return { update: true };
+}
+
+const channelUrl = (base: string, channel: UpdateChannel, file: string): URL => {
+  const url = new URL(`${base.replace(/\/+$/, '')}/channel-${channel}/${file}`);
+  if (url.protocol !== 'https:') throw new Error('Updates are fetched over https only');
+  return url;
+};
+
+async function fetchSmall(url: URL, fetchImpl: typeof fetch): Promise<Buffer | null> {
+  const reply = await fetchImpl(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+  if (reply.status === 404) return null;
+  if (!reply.ok) throw new Error(`The update server answered ${reply.status} for ${url.pathname.split('/').pop() ?? ''}`);
+  const data = Buffer.from(await reply.arrayBuffer());
+  if (data.length > MAX_MANIFEST_BYTES) throw new Error('The update server sent an oversized file');
+  return data;
+}
+
+export interface UpdateCheck { available: boolean; reason?: string; manifest?: UpdateManifest }
+
+/** Asks the channel whether a newer signed release exists. Reads two small files; downloads no installer. */
+export async function checkForUpdate(installed: Installed, options: { base?: string; keys?: readonly UpdateKey[]; fetchImpl?: typeof fetch } = {}): Promise<UpdateCheck> {
+  const base = options.base ?? DEFAULT_UPDATE_BASE;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const bytes = await fetchSmall(channelUrl(base, installed.channel, `update-${installed.channel}.json`), fetchImpl);
+  if (!bytes) return { available: false, reason: `No release is published on the ${installed.channel} channel` };
+  const signature = await fetchSmall(channelUrl(base, installed.channel, `update-${installed.channel}.json.sig`), fetchImpl);
+  // An unsigned manifest is not an "unverified update": it is nothing. The copy keeps what it has.
+  if (!signature) throw new Error('The update manifest is not signed; it was ignored');
+  const manifest = verifyManifest(bytes, signature.toString('utf8'), options.keys);
+  const decision = decideUpdate(manifest, installed);
+  return decision.update ? { available: true, manifest } : { available: false, reason: decision.reason, manifest };
+}
+
+/** Downloads the installer named in a verified manifest and keeps it only if its size and SHA-256 are the ones the manifest states. */
+export async function downloadInstaller(manifest: UpdateManifest, folder: string, options: { base?: string; fetchImpl?: typeof fetch } = {}): Promise<string> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  mkdirSync(folder, { recursive: true });
+  const target = join(folder, manifest.installer.name);
+  rmSync(target, { force: true });
+  const reply = await fetchImpl(channelUrl(options.base ?? DEFAULT_UPDATE_BASE, manifest.channel, manifest.installer.name), { redirect: 'follow', signal: AbortSignal.timeout(1_800_000) });
+  if (!reply.ok || !reply.body) throw new Error(`The update server answered ${reply.status} for the installer`);
+  const hash = createHash('sha256');
+  let size = 0;
+  const out = createWriteStream(target, { flags: 'wx' });
+  try {
+    for await (const chunk of reply.body as unknown as AsyncIterable<Uint8Array>) {
+      size += chunk.length;
+      // Stop as soon as the file is larger than the signed size: a wrong file is not written to the end.
+      if (size > manifest.installer.size) throw new Error('The downloaded installer is larger than the signed manifest states');
+      hash.update(chunk);
+      if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', resolve));
+    }
+    await new Promise<void>((resolve, reject) => { out.once('error', reject); out.end(resolve); });
+    if (size !== manifest.installer.size) throw new Error('The downloaded installer is smaller than the signed manifest states');
+    if (hash.digest('hex') !== manifest.installer.sha256) throw new Error('The downloaded installer does not match the checksum in the signed manifest');
+    return target;
+  } catch (error) {
+    out.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    rmSync(target, { force: true });
+    throw error;
+  }
+}
+
+export interface PublisherCheck { ok: boolean; status: string; thumbprint: string | null; reason?: string }
+export type SignatureReader = (file: string) => { status: string; thumbprint: string | null };
+
+/** Reads the Authenticode signature of a file with Windows PowerShell. The path travels in an environment variable, never in the script. */
+export const readAuthenticode: SignatureReader = (file) => {
+  if (process.platform !== 'win32') throw new Error('Authenticode signatures can be read on Windows only');
+  const script = "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:NAS_SIG_FILE;"
+    + "[Console]::Out.Write(($s.Status.ToString())+'|'+$(if($s.SignerCertificate){$s.SignerCertificate.Thumbprint}else{''}))";
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+    encoding: 'utf8', windowsHide: true, timeout: 120_000, env: { ...process.env, NAS_SIG_FILE: file } });
+  const [status = '', thumbprint = ''] = (result.stdout ?? '').trim().split('|');
+  if (result.status !== 0 || !status) throw new Error(`Windows could not read the signature of the installer (${result.error?.message ?? `exit ${String(result.status)}`})`);
+  return { status, thumbprint: /^[A-Fa-f0-9]{40}$/.test(thumbprint) ? thumbprint.toUpperCase() : null };
+};
+
+/**
+ * The installer must be signed by a pinned publisher certificate. The certificate is self-signed, so on a PC that has not chosen to
+ * trust it Windows reports "UnknownError" (an untrusted root) for a file that is intact; that is accepted, because the certificate is
+ * identified by its pinned thumbprint and the file's bytes are already bound to the signed manifest. A file Windows reports as
+ * altered, unsigned or unreadable is refused whatever its thumbprint.
+ */
+export function checkPublisher(file: string, pinned: readonly string[] = PINNED_PUBLISHERS, read: SignatureReader = readAuthenticode): PublisherCheck {
+  const { status, thumbprint } = read(file);
+  if (!['Valid', 'UnknownError'].includes(status)) return { ok: false, status, thumbprint, reason: `Windows reports the installer's signature as ${status}` };
+  if (!thumbprint || !pinned.map((entry) => entry.toUpperCase()).includes(thumbprint)) return { ok: false, status, thumbprint, reason: 'The installer is not signed by a publisher certificate this copy trusts' };
+  return { ok: true, status, thumbprint };
+}
+
+// ---- what happened to earlier attempts, so a release that fails to install is not tried for ever ----
+
+export interface UpdateState { lastCheckAt?: string; lastResult?: string; failures: Record<string, number>; lastFailure?: { version: string; at: string; reason: string } }
+export const MAX_ATTEMPTS_PER_VERSION = 2;
+
+export function readUpdateState(stateDir: string): UpdateState {
+  try {
+    const raw = JSON.parse(readFileSync(join(stateDir, UPDATE_STATE_FILE), 'utf8')) as Partial<UpdateState>;
+    const failures = raw.failures !== null && typeof raw.failures === 'object' ? Object.fromEntries(Object.entries(raw.failures).filter(([, count]) => Number.isInteger(count))) : {};
+    return { ...(typeof raw.lastCheckAt === 'string' ? { lastCheckAt: raw.lastCheckAt } : {}), ...(typeof raw.lastResult === 'string' ? { lastResult: raw.lastResult } : {}), failures,
+      ...(raw.lastFailure && typeof raw.lastFailure.version === 'string' ? { lastFailure: raw.lastFailure } : {}) };
+  } catch { return { failures: {} }; }
+}
+
+export function writeUpdateState(stateDir: string, state: UpdateState): void {
+  writeFileSync(join(stateDir, UPDATE_STATE_FILE), JSON.stringify(state, null, 2), { mode: 0o600 });
+}
+
+export function recordFailure(stateDir: string, version: string, reason: string, now: Date = new Date()): UpdateState {
+  const state = readUpdateState(stateDir);
+  const next: UpdateState = { ...state, failures: { ...state.failures, [version]: (state.failures[version] ?? 0) + 1 }, lastFailure: { version, at: now.toISOString(), reason: reason.slice(0, 300) } };
+  writeUpdateState(stateDir, next);
+  return next;
+}
+
+export const tooManyFailures = (state: UpdateState, version: string): boolean => (state.failures[version] ?? 0) >= MAX_ATTEMPTS_PER_VERSION;
+
+/** What an installed copy says about itself: the VERSION.json the installer put at the root of the install folder. */
+export function readInstalled(installRoot: string): Installed & { commit: string; signed: boolean } {
+  const path = join(installRoot, 'VERSION.json');
+  if (!existsSync(path)) throw new Error('This is not an installed copy (no VERSION.json); updates apply to installed copies only');
+  const info = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as { version?: string; channel?: string; commit?: string; signed?: boolean };
+  if (typeof info.version !== 'string' || !VERSION.test(info.version)) throw new Error('VERSION.json holds no release version');
+  // A copy that does not say which channel it was built for is a developer build: it can never be moved onto Stable by a manifest.
+  return { version: info.version, channel: isChannel(info.channel) ? info.channel : 'developer', commit: String(info.commit ?? 'unknown'), signed: info.signed === true };
+}
+
+export const UPDATE_PENDING_FILE = 'update-pending.json';
+/** How long an installer may take before an install that did not arrive counts as failed. */
+const PENDING_GRACE_MS = 600_000;
+
+export type InstallerStarter = (file: string, args: string[]) => void;
+const startDetached: InstallerStarter = (file, args) => { spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref(); };
+
+/**
+ * Starts a verified installer over the installed copy and returns at once. The installer replaces the program folders, including the
+ * Node runtime this very command runs on, so the command cannot wait for it: it notes what it started, and the outcome is settled on
+ * the next run (settlePending). The installer moves the program folders aside first and puts them back if anything fails
+ * (scripts/installer-kit/Common.cs); it never touches data, settings or the device identity.
+ */
+export function startInstaller(installer: string, installRoot: string, stateDir: string, version: string, start: InstallerStarter = startDetached, now: Date = new Date()): void {
+  if (!existsSync(installer) || statSync(installer).size === 0) throw new Error('The installer file is missing');
+  writeFileSync(join(stateDir, UPDATE_PENDING_FILE), JSON.stringify({ version, startedAt: now.toISOString() }), { mode: 0o600 });
+  // One quoted argument: a folder with a space would otherwise be split.
+  start(installer, ['/S', `"/D=${installRoot}"`, '/noshortcuts']);
+}
+
+/**
+ * Settles an install started earlier: `installed` when the copy now has that version, `failed` (counted against the version) when it
+ * still does not after the grace time, `waiting` while the installer may still be running, `none` when nothing was started.
+ */
+export function settlePending(stateDir: string, installedVersion: string, now: Date = new Date()): 'none' | 'installed' | 'failed' | 'waiting' {
+  const path = join(stateDir, UPDATE_PENDING_FILE);
+  let pending: { version?: string; startedAt?: string };
+  try { pending = JSON.parse(readFileSync(path, 'utf8')) as typeof pending; } catch { return 'none'; }
+  if (typeof pending.version !== 'string' || typeof pending.startedAt !== 'string') { rmSync(path, { force: true }); return 'none'; }
+  if (pending.version === installedVersion) { rmSync(path, { force: true }); return 'installed'; }
+  if (now.getTime() - Date.parse(pending.startedAt) < PENDING_GRACE_MS) return 'waiting';
+  rmSync(path, { force: true });
+  recordFailure(stateDir, pending.version, 'the installer was started but the installed copy did not change (it rolls back when it fails)', now);
+  return 'failed';
+}

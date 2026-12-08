@@ -1,6 +1,7 @@
 // Builds the signed, branded installer: release/NAS-Agent-Pro-Setup-<version>.exe (+ .sha256, + build report).
 // Prerequisite: release/NAS-Agent-Pro-<version>/ from scripts/build-release.mjs (use --rebuild-release to make it first).
-// Usage: node scripts/build-installer.mjs [--rebuild-release] [--no-sign] [--no-timestamp] [--cert <thumbprint>]
+// Usage: node scripts/build-installer.mjs [--rebuild-release] [--channel stable|beta|developer] [--no-sign] [--no-timestamp] [--cert <thumbprint>]
+// --channel is passed to build-release.mjs when the release folder is (re)built. A Stable or Beta build must be signed.
 // Signing uses the certificate in Cert:\CurrentUser\My (subject CN=Sufyan Nasser Ali) through scripts/installer-kit/sign.ps1; no password or key file is read.
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -62,10 +63,16 @@ function csc(out, sources, { resources = [], target = 'winexe', icon = ICO } = {
 if (flag('--rebuild-release') || !existsSync(stage)) {
   log('release folder missing or rebuild requested: running build-release.mjs');
   // No --skip-build: the release always builds the daemon and the UI from HEAD, and its gate refuses stale outputs.
-  run('node', [join(root, 'scripts', 'build-release.mjs'), '--force'], { cwd: root, stdio: 'inherit' });
+  run('node', [join(root, 'scripts', 'build-release.mjs'), '--force', ...(opt('--channel') ? ['--channel', opt('--channel')] : [])], { cwd: root, stdio: 'inherit' });
 }
 if (!existsSync(join(stage, 'app', 'NAS Agent Pro UI.exe'))) throw new Error('staged release incomplete: ' + stage);
 if (!existsSync(CER)) throw new Error('public certificate not found: ' + CER);
+// The channel was fixed when the release folder was built. An unsigned build is a developer build, whatever it was labelled.
+const stagedChannel = JSON.parse(readFileSync(join(stage, 'VERSION.json'), 'utf8')).channel ?? 'developer';
+if (opt('--channel') && opt('--channel') !== stagedChannel) throw new Error(`the release folder was built for the ${stagedChannel} channel; pass --rebuild-release to build it for ${opt('--channel')}`);
+if (flag('--no-sign') && stagedChannel !== 'developer') throw new Error(`a ${stagedChannel} build must be signed; only the developer channel may be unsigned`);
+report.channel = stagedChannel;
+log(`channel: ${stagedChannel}`);
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });

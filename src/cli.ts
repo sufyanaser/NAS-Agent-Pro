@@ -8,7 +8,7 @@ import { runNasMcpServer } from './mcp-server.js';
 import { McpHub } from './mcp-hub.js';
 import { ExecutionPolicy } from './policy.js';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { TOOL_NAMES, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type ToolName } from './permissions.js';
 import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
@@ -23,6 +23,7 @@ import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
 import { stampLogLine } from './log-format.js';
 import { parseAliasArgument } from './relay-alias.js';
+import { checkForUpdate, checkPublisher, downloadInstaller, readInstalled, readUpdateState, recordFailure, settlePending, startInstaller, tooManyFailures, writeUpdateState } from './updater.js';
 import { acquireInstance, DaemonAlreadyRunning, instanceDir, newInstanceRecord, type InstanceHandle } from './instance.js';
 
 /** Exit code of a second daemon start that was refused because one already runs; the Scheduled Task and the launcher treat it as "nothing to do". */
@@ -98,6 +99,40 @@ function permissionsCommand(rest: string[], config: Config): void {
     case 'revoke': revokeApproved(config.stateDir); console.log(JSON.stringify({ revoked: true, note: 'config.json applies again after the next daemon start.' })); break;
     default: throw new Error(`Usage: ${PERMISSIONS_USAGE}`);
   }
+}
+
+/**
+ * Updates, run by the owner: `update-check` asks the channel of this installed copy whether a newer signed release exists;
+ * `update-apply` downloads it, checks it against the signed manifest and the pinned publisher, and starts the installer.
+ * Nothing here runs by itself, and a copy never changes channel.
+ */
+async function updateCommand(command: string, rest: string[], config: Config): Promise<void> {
+  // An installed copy keeps cli.js at <root>\app\resources\daemon\dist\src. Tests point at a folder of their own.
+  const installRoot = process.env.NAS_AGENT_INSTALL_ROOT ?? resolve(import.meta.dirname, '..', '..', '..', '..', '..');
+  const baseIndex = rest.indexOf('--base');
+  const base = baseIndex >= 0 ? rest[baseIndex + 1] : undefined;
+  const installed = readInstalled(installRoot);
+  const settled = settlePending(config.stateDir, installed.version);
+  const check = await checkForUpdate(installed, base ? { base } : {});
+  writeUpdateState(config.stateDir, { ...readUpdateState(config.stateDir), lastCheckAt: new Date().toISOString(), lastResult: check.available ? `${check.manifest!.version} available` : (check.reason ?? 'none') });
+  const summary = { installed: { version: installed.version, channel: installed.channel }, lastInstall: settled, available: check.available,
+    ...(check.manifest ? { release: { version: check.manifest.version, channel: check.manifest.channel, publishedAt: check.manifest.publishedAt, signedBy: check.manifest.keyId } } : {}),
+    ...(check.reason ? { reason: check.reason } : {}) };
+  if (command === 'update-check' || !check.available || !check.manifest) { console.log(JSON.stringify(summary)); return; }
+  const manifest = check.manifest;
+  if (settled === 'waiting') throw new Error('An installer started earlier may still be running; try again in a few minutes.');
+  if (tooManyFailures(readUpdateState(config.stateDir), manifest.version) && !rest.includes('--retry')) {
+    throw new Error(`Version ${manifest.version} failed to install before and is not tried again by itself. To try once more: update-apply --retry`);
+  }
+  const file = await downloadInstaller(manifest, join(config.stateDir, 'updates'), base ? { base } : {});
+  const publisher = checkPublisher(file);
+  if (!publisher.ok) {
+    rmSync(file, { force: true });
+    recordFailure(config.stateDir, manifest.version, publisher.reason ?? 'publisher check failed');
+    throw new Error(`The update was refused and deleted: ${publisher.reason ?? 'publisher check failed'}`);
+  }
+  startInstaller(file, installRoot, config.stateDir, manifest.version);
+  console.log(JSON.stringify({ ...summary, started: true, note: 'the installer is running; the program restarts when it finishes. Run update-check afterwards to confirm.' }));
 }
 
 async function remoteCommand(command: string, rest: string[], config: Config): Promise<void> {
@@ -234,6 +269,7 @@ async function main(): Promise<void> {
   }
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
+  if (command === 'update-check' || command === 'update-apply') { await updateCommand(command, rest, config); return; }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
   if (command === 'permissions') { permissionsCommand(rest, config); return; }
   if (command === 'dev-mode') {
@@ -299,7 +335,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-identity, remote-link, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, remote-unregister, remote-rotate-key, remote-reset-identity, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, permissions, models, engines, bridge-login');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-identity, remote-link, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, remote-unregister, remote-rotate-key, remote-reset-identity, update-check, update-apply, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, permissions, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }

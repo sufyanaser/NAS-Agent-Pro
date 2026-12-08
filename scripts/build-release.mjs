@@ -18,6 +18,10 @@ const option = (name, fallback) => { const i = args.indexOf(`--${name}`); return
 const root = resolve(import.meta.dirname, '..');
 const ui = join(root, 'ui');
 const outRoot = resolve(root, option('out', 'release'));
+// The update channel this copy belongs to. It is fixed at build time and an installed copy never changes it: a Stable copy accepts
+// only Stable manifests. The default is "developer", so a build nobody labelled can never pass for a Stable release.
+const channel = option('channel', 'developer');
+if (!['stable', 'beta', 'developer'].includes(channel)) { console.error('--channel must be stable, beta or developer'); process.exit(1); }
 if (process.platform !== 'win32') { console.error('The release is built on Windows.'); process.exit(1); }
 
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -236,7 +240,7 @@ const uiVersion = JSON.parse(readFileSync(join(ui, 'package.json'), 'utf8')).ver
 if (uiVersion !== pkg.version) { console.error(`ui/package.json says ${uiVersion} but package.json says ${pkg.version}; keep them equal.`); process.exit(1); }
 const fullCommit = git('rev-parse', 'HEAD');
 if (daemonBuild.commit !== 'unknown' && !fullCommit.startsWith(daemonBuild.commit) && !daemonBuild.commit.startsWith(fullCommit)) { console.error(`the daemon was built from ${daemonBuild.commit} but HEAD is ${fullCommit}; rebuild.`); process.exit(1); }
-const info = { name: 'NAS Agent Pro', version: pkg.version, commit: fullCommit, commitShort: commit, branch, builtFromDirtyTree: dirty > 0, builtAt: new Date().toISOString(), node: process.version, electron: electronVersion, signed: false };
+const info = { name: 'NAS Agent Pro', version: pkg.version, channel, commit: fullCommit, commitShort: commit, branch, builtFromDirtyTree: dirty > 0, builtAt: new Date().toISOString(), node: process.version, electron: electronVersion, signed: false };
 writeFileSync(join(stage, 'VERSION.json'), JSON.stringify(info, null, 2));
 const readme = readFileSync(join(root, 'scripts', 'release-kit', 'README.release.md'), 'utf8').replaceAll('{{version}}', pkg.version).replaceAll('{{commit}}', commit).replaceAll('{{node}}', process.version).replaceAll('{{electron}}', electronVersion);
 writeFileSync(join(stage, 'README.md'), readme);

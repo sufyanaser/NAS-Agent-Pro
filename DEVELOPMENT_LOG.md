@@ -813,3 +813,16 @@ Record each coherent development or modification task here. Use the date in Asia
 - CI: `.github/workflows/ci.yml` (secret scan, dependency audit, content gate, daemon lint/typecheck/tests, relay typecheck and workerd tests, window lint/typecheck/tests, then production build, unsigned installer and artifact verification, kept as a workflow artifact). `build-installer.yml` is now the developer channel only: manual start, `develop` only, runs the gates first, publishes an unsigned pre-release.
 - Checks, actual results: root typecheck PASS, lint PASS, 302/302 PASS; UI lint PASS, typecheck PASS, 528/528 PASS (3 new); relay typecheck PASS; trial `build-release.mjs` at `a90c6e9` PASS (build gate, content gate, package gate; 4 scripts and 5 documents shipped; no owner identifier found in the staged folder).
 - NOT VERIFIED: the two workflows have not run on GitHub (nothing was pushed); the Settings screen was not looked at on screen after the control was removed.
+
+## 2026-12-09 — Claude (Claude Code session) — 0.4.0 phase 3: signed updates, channels, downgrade protection
+
+- Branch `release/0.4.0-public-edition`, after `dc0f085`. Audit finding A6.
+- `src/updater.ts`: an update is accepted only with an Ed25519 signature by a pinned key over the manifest's exact bytes, for this product and this copy's own channel, with a higher version, an installer whose size and SHA-256 are the signed ones, and an Authenticode signer that is a pinned publisher certificate and not reported as altered. A SHA-256 published beside a file is never trusted by itself. Failed installs are counted per version (two attempts).
+- `src/update-keys.ts`: the pinned update key (public half) and the pinned publisher thumbprint. Public values only.
+- CLI, owner-run: `update-check`, `update-apply [--retry]`. Nothing checks or installs by itself. `update-apply` starts the installer detached (it replaces the runtime the command runs on) and the outcome is settled on the next run.
+- Build: `build-release.mjs --channel stable|beta|developer` writes the channel into `VERSION.json`; the default is `developer`. `build-installer.mjs` refuses an unsigned Stable or Beta build. A copy never changes channel.
+- `scripts/release-kit/sign-update.mjs` (signing PC only): `--init-key` makes the update key, DPAPI-wrapped, outside the repository; `--channel` writes `release\channel-<name>\` with the manifest, its signature and the installer, after checking the result with the verifier an installed copy runs.
+- The update key was created on this PC on 2026-12-08: `%LOCALAPPDATA%\NAS CodeWorks\signing\update-signing-key.json`, id `772a2216dedcd1ea`. Only its public half is in the repository. It has no backup yet: without the file, copies that pin this key cannot be given an update.
+- The old `scripts/auto-update.ps1` (unsigned rolling build, SHA-256 only) no longer ships in the package (allow-list) and is the owner's developer-PC tool only.
+- Checks, actual results: `npm test` 314/314 PASS (12 new, including a real Authenticode read: node.exe, validly signed by another publisher, is refused); lint PASS; typecheck PASS; secret scan clean; content gate self-test 14/14.
+- NOT VERIFIED: a real update from one installed version to the next; `update-apply` end to end; no release exists on any channel yet. Automatic checking and a control in the window are not built.
