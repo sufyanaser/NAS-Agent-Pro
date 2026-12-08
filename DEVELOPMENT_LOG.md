@@ -756,3 +756,25 @@ Record each coherent development or modification task here. Use the date in Asia
 - Auto-update: `scripts/auto-update.ps1` (task `NASAgentPro-AutoUpdate`, every 10 min and at logon). Fixed: the installer argument must be one string, otherwise the path with a space installed into `...\Programs\NAS`. Run at 18:53 installed commit e7f23f6 into `%LOCALAPPDATA%\Programs\NAS Agent Pro`; launcher started, processes running.
 - Stray folder `%LOCALAPPDATA%\Programs\NAS` (from the bad run) was kept because its creation time is not clearly from today; check and delete it by hand.
 - NOT VERIFIED: the auto-update on a real new push end to end (a second push after this one); the daemon config of the installed copy; signing of CI builds (unsigned by design).
+
+## 2026-12-08 — Claude (Claude Code session) — signed 0.3.3 installer rebuilt from 3d731b6 for other PCs; 2NAS stopped
+
+- Branch `fix/approval-window-pending`, worktree `daemon-unification`, HEAD `3d731b6`, clean tree. No source file changed; only this log and `PROJECT_STATUS.md`.
+- Why: the owner asked for the final build for installation on other PCs. The signed `NAS-Agent-Pro-Setup-0.3.3.exe` already in `release\` was built from `f7a6792`, one commit before the approval-window fix that is installed on this PC.
+- Checks at HEAD, all PASS: `npm run typecheck`, `npm run lint`, `npm test` 277/277; `npm --prefix ui run lint`, `typecheck`, `test` 525/525 (49 files). Root dependencies resolve from the main checkout's `node_modules` (this worktree has none; the manifests' dependencies are identical).
+- Build: old 0.3.3 files moved to `release\_previous-0.3.3-f7a6792\` (checksum verified after the move), then `node scripts/build-installer.mjs --rebuild-release`. PASS: build gate and package gate at `3d731b6`, four binaries signed (`status=Valid`, DigiCert timestamp), enrollment key embedded (not shown). Setup sha256 `eabbdd9b842bbd5733742516f0664b430de3c8a03a894033592abf4435caf9d7`, 210.1 MB.
+- Share folder `release\NAS-Agent-Pro-0.3.3-share\`: installer, `.sha256`, `NAS-CodeWorks-Signing.cer` (public only, `HasPrivateKey=False`), Arabic install note. No secrets.
+- 2NAS stopped at the owner's request: `Disable-ScheduledTask NASAgentPro-Daemon`, then the daemon `node.exe` and its `cmd.exe` wrapper were ended. PASS: no daemon process, no listener on 4395/4396/4405.
+- NOT VERIFIED: the installer was not run (it repoints the daemon task on the build PC); install on another PC; SmartScreen; ChatGPT link from another PC.
+- Not committed, not pushed, nothing published or deployed. Remaining: field install on a second PC; optional bump to 0.3.4; the shipped `README.md` template (`scripts/release-kit/README.release.md`) still says "Not code-signed" although this build is signed.
+
+## 2026-12-08 (later) — Claude (Claude Code session) — public release audit for v0.4.0; confirmed enrollment key leak
+
+- Branch `release/0.4.0-public-edition`, created from `fix/approval-window-pending` at `3d731b6`. Changed: `PUBLIC_RELEASE_AUDIT.md` (new), this log, `PROJECT_STATUS.md`. No source change.
+- Why: the owner's 0.4.0 Public Edition brief starts with an audit of the real project and forbids embedded secrets.
+- Method: `git fetch`, branch and release comparison with `gh`; both `enroll.key` files compared (by hash and by byte search, never printed) with every local installer, with the installed `config.json`, and with the last 8 MB of the two published installers (HTTP range request); `git log --all -S` for both keys; history search for sensitive paths and token patterns; code reading of `relay/src/index.ts`, `src/enroll.ts`, `src/relay-client.ts`, `scripts/installer-kit/Common.cs`, `scripts/auto-update.ps1`, `scripts/build-release.mjs`, `scripts/build-installer.mjs`, the approval window; `npm audit --omit=dev` in root, `ui`, `relay`.
+- FAIL: published `v0.3.0` installer embeds the 2026-11-30 key (public repository). `latest-build` holds neither key. Correction of the previous entry: the 0.3.3 installer built today embeds the 2026-12-01 key, which no other installer and not the installed config carry; "enrollment key embedded" is a defect, and that installer must not be distributed.
+- PASS: neither key in Git history; no credential file ever committed; the six token-pattern hits in history are synthetic test fixtures; signing key not in repo or installer.
+- NOT VERIFIED: the live Worker's `ENROLL_KEY_SHA256` value; whether the published v0.3.0 asset installs (its size matches the bsdtar defect); dedicated secret scanner over history; `relay/test` e2e in this session.
+- Nothing pushed, released, deployed or deleted. The key rotation and the removal of the release asset are owner actions.
+- Remaining: all implementation phases in `PUBLIC_RELEASE_AUDIT.md` section 11.

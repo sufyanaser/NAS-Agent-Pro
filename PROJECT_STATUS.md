@@ -1,5 +1,27 @@
 # NAS Agent Pro — current status
 
+## 2026-12-08 (later) — public release audit for 0.4.0: publish path stopped (Claude Code session, branch `release/0.4.0-public-edition`)
+
+- New branch `release/0.4.0-public-edition` from `fix/approval-window-pending` at `3d731b6`. Only documents changed. Full findings: `PUBLIC_RELEASE_AUDIT.md`.
+- FAIL, confirmed leak: the installer attached to the public GitHub release `v0.3.0` embeds the enrollment key dated 2026-11-30 (the repository is public). Owner actions, not done: delete or replace `ENROLL_KEY_SHA256` on the Worker; remove or replace the `v0.3.0` asset.
+- Correction to the entry below: "enrollment key embedded" is a defect under the 0.4.0 brief, not a pass. The 0.3.3 installer built today embeds the second key (2026-12-01), found in no other installer and not in the installed config; the relay accepting it is NOT VERIFIED. The share folder was renamed to `release\_DO-NOT-DISTRIBUTE-0.3.3-share\`; do not distribute it.
+- Other FAIL items: shared static key by design; bearer token in a plain file (no key pair, no DPAPI); no rate limit on registration, global device cap and global approval lock; auto-updater installs an unsigned rolling build on a SHA-256 alone; approval countdown can approve at zero; package ships owner identifiers in `docs/ROLLBACK-*.md`; CI has no gates; `npm audit` reports 1 critical (`cross-spawn`, transitive) in the root package.
+- PASS: no key or credential file in Git history (both keys searched with `-S`, sensitive paths, token patterns: only test fixtures); private signing key not in repo or installer; `develop` is an ancestor of HEAD.
+- NOT VERIFIED / BLOCKED: clean PC, second Windows user, two accounts, live relay with new code (deployment needs separate approval). The final release gate cannot reach PASS in this session.
+- 2NAS is still stopped on this PC (task `NASAgentPro-Daemon` Disabled).
+- Next: owner rotates the leaked key and chooses what gates registration; then device key pair with DPAPI, signed enrollment in the relay (added beside the existing paths), deny-only countdown, package allow-list, signed update channels, CI gates.
+
+## 2026-12-08 — signed 0.3.3 installer rebuilt from `3d731b6` for other PCs; 2NAS stopped (Claude Code session, branch `fix/approval-window-pending`)
+
+- Owner's request: prepare the final build for installation on other PCs, then stop 2NAS. No source change. Worktree `daemon-unification` at `3d731b6`, clean tree. The main checkout (`integrate/stage-d-fixes`, 0.2.0) is 30 commits behind this branch.
+- Built with `node scripts/build-installer.mjs --rebuild-release`: `release\NAS-Agent-Pro-Setup-0.3.3.exe` (210.1 MB, sha256 `eabbdd9b842bbd5733742516f0664b430de3c8a03a894033592abf4435caf9d7`), portable zip, build report. Share folder `release\NAS-Agent-Pro-0.3.3-share\` holds the installer, its `.sha256`, the public certificate and an Arabic install note; no config, token, permissions file or loose enrollment key.
+- The earlier signed 0.3.3 files (built from `f7a6792`, sha256 `42c1ba66...12e0`) were moved to `release\_previous-0.3.3-f7a6792\`. Two different installers now carry version 0.3.3; the commit in `VERSION.json` tells them apart.
+- PASS: root typecheck, lint, tests 277/277; UI lint, typecheck, tests 525/525; build gate and package gate at `3d731b6`; `VERSION.json` `signed: true`; Authenticode `Valid` with DigiCert timestamp on Setup, launcher, window and Uninstall; `.sha256` files match. An enrollment key is embedded (see the correction in the entry above: this is a defect, and the key is not the one earlier installers carry).
+- NOT VERIFIED: running this installer (not run on this PC, because it repoints the daemon task); install on another PC; SmartScreen there; ChatGPT link from an installed copy on another PC.
+- 2NAS is stopped on this PC at the owner's request: daemon processes ended (port 4405 closed) and the scheduled task `NASAgentPro-Daemon` is Disabled (it has a 5-minute repetition that would restart the daemon). To start again: `Enable-ScheduledTask -TaskName 'NASAgentPro-Daemon'; Start-ScheduledTask -TaskName 'NASAgentPro-Daemon'`. `NASAgentPro-AutoUpdate` was already Disabled.
+- Not done: no commit, push, merge, GitHub release or Worker deployment. The main checkout still has an uncommitted favicon change in `relay/src/index.ts` (Worker only, not part of the installer) and an untracked `scripts/start-ui-live.cmd`.
+- Next: owner installs on a second PC and checks the ChatGPT screen; decide whether to bump to 0.3.4 so the version alone identifies the build; merge this branch into the main line.
+
 ## 2026-12-01 (evening) — daemon unification and version footer (Claude session, branch `fix/daemon-unification`)
 
 - Two daemons were running (development 4395 and installed 4405) because nothing made the daemon a per-user singleton; the window followed its own config, so approvals shown by the daemon the connector reaches never appeared in the installed window. Fix in the worktree: one instance record per user, `/health` identity, window follows the live instance, footer with version/daemon/port and build details, launcher and installer prevent a second daemon, installer rolls back on failure and repoints the daemon's scheduled task to the installed copy.
