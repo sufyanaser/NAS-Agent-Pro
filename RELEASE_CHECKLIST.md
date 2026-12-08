@@ -6,7 +6,7 @@ For a Stable release. Every step is done by the publisher on the signing PC unle
 
 | # | Step | Why |
 |---|---|---|
-| A1 | `cd relay` then `npx wrangler secret delete ENROLL_KEY_SHA256` | The legacy enrollment key is public (it shipped in the `v0.3.0` installer) |
+| A1 | `cd relay` then `npx wrangler secret delete ENROLL_KEY_SHA256`. **Done on 2026-12-08** (live version `1d29445f`). Never roll the Worker back to a version from before that: versions carry their secrets | The legacy enrollment key is public (it shipped in the `v0.3.0` installer) |
 | A2 | Remove or replace the installer asset of the `v0.3.0` GitHub release | It carries that key, and it may not install (bsdtar payload) |
 | A3 | Set the operator secret: `npx wrangler secret put ADMIN_TOKEN_SHA256` with the SHA-256 of a long random token kept in a password manager | Enables `/admin/devices`; the token must never enter a repository or an installer |
 | A4 | Back up `%LOCALAPPDATA%\NAS CodeWorks\signing\update-signing-key.json` and the code-signing certificate (`scripts/installer-kit/backup-signing-key.ps1`) to offline storage. The update key file opens only under this Windows account, so also keep a way to sign in to it, or plan a key replacement | Without the update key no update can be signed for copies that pin it |

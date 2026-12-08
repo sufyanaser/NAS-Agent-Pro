@@ -203,7 +203,7 @@ Sections 0 to 11 above are the state found on 2026-12-08 and are kept as written
 
 | Finding | Now |
 |---|---|
-| A1 leaked enrollment key | **Open.** 0.4.0 does not use the key, but it stays valid on the live relay until the publisher deletes `ENROLL_KEY_SHA256`, and the `v0.3.0` asset is still published |
+| A1 leaked enrollment key | **Closed on the relay** (2026-12-08): the owner approved deleting `ENROLL_KEY_SHA256` from the live Worker, and registration with the leaked key now answers 403. Before that, the relay was seen accepting a registration with it, so the leak was real. Still open: the `v0.3.0` asset is published, and devices registered with the key before the deletion cannot be listed on the live relay (no operator endpoint is deployed) |
 | A2 shared key by design | Fixed: no key is read, embedded or written; `make-enroll-key.mjs` removed |
 | A3 the 0.3.3 installer of 2026-12-08 | Superseded; its share folder is marked do-not-distribute |
 | Section 3 device identity | Fixed: Ed25519 key pair, DPAPI, id from the public key, consent before any contact |

@@ -143,7 +143,7 @@ Why the installer was not run: on this PC it replaces the installed 0.3.3 copy a
 
 | Requirement | Status | Note |
 |---|---|---|
-| All developer credentials removed | PASS for 0.4.0. **BLOCKED** for the past | The 0.4.0 installer, package and repository hold none. The legacy enrollment key is still valid on the live relay and still published in the `v0.3.0` installer; only the publisher can end that |
+| All developer credentials removed | PASS for 0.4.0. The leaked key is closed on the relay (section 9). **BLOCKED**: the `v0.3.0` asset | The 0.4.0 installer, package and repository hold none. The legacy enrollment key no longer works on the live relay. It is still inside the published `v0.3.0` installer; removing that asset is the publisher's call |
 | Installation is independent | NOT VERIFIED | Package and engine shown independent (2.2, 2.3); no install on a clean PC |
 | Keys are independent | PASS | Per-PC key pair, DPAPI, never shipped; update and signing keys stay on the signing PC |
 | Users and devices are isolated | PASS in workerd; NOT VERIFIED on a deployed relay | |
@@ -237,3 +237,26 @@ What this changes in sections 3 and 4:
 Still NOT VERIFIED: a fresh install (a PC with no earlier copy), a clean PC without developer tools, the uninstaller, start at Windows logon, a key-pair install against a deployed relay, a real update from a published release.
 
 Also learned: the engine logged `relay: device registered` at the upgrade. The live relay therefore still accepts the enrollment key that this install's settings hold, which is the key found in the published `v0.3.0` installer. The leaked key is confirmed to be the live one.
+
+## 9. The leaked enrollment key closed on the live relay (owner approved, 2026-12-08)
+
+`npx wrangler secret delete ENROLL_KEY_SHA256 --name nas-agent-relay`. No code was deployed; a secret change makes a new Worker version by itself.
+
+| Check | Before | After |
+|---|---|---|
+| Secrets on the Worker (names) | `DEVICE_TOKEN_SHA256`, `ENROLL_KEY_SHA256` | `DEVICE_TOKEN_SHA256` |
+| Live version | `8b877f52-2abb-4790-a525-1b0d13955500` | `1d29445f-8f62-403a-af68-534ab5372b47` (source: Secret Change) |
+| `POST /device/register` with an empty body | 401 | 403 `enrollment is not enabled on this relay` |
+| `POST /device/register` with the leaked key and a throwaway device id | accepted earlier the same day (the engine logged `device registered`) | 403; nothing registered |
+| `GET /health` | 200 | 200 |
+| This PC's link (`remote-status`) | connected, 3 grants | connected, 3 grants |
+| A live Claude connector through the relay | answers, engine 0.4.0 | answers, engine 0.4.0 |
+
+All PASS.
+
+Consequences to know:
+
+- **Rollback.** A Worker version carries its secrets. Rolling back to `8b877f52` or anything earlier (the versions named in `docs/ROLLBACK-*.md` and `docs/OAUTH-INVESTIGATION.md`) would make the leaked key valid again. If a rollback is ever needed, delete the secret again right after it.
+- **Old installs.** A copy installed by 0.2.x to 0.3.x that was already registered keeps working. One that was never registered can no longer register. The installed copy on this PC still has the key in its settings and will log a 403 for its registration attempt every 60 seconds; that is noise, not a fault.
+- **Not known.** Whether anyone registered devices with the key while it was public. The live relay has no operator endpoint to list devices; the one written for 0.4.0 is not deployed.
+- **Still published.** The `v0.3.0` installer asset holds the key. The key is useless on the relay now; removing the asset is the publisher's decision.

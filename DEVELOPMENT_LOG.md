@@ -892,3 +892,13 @@ Record each coherent development or modification task here. Use the date in Asia
 - Finding: the engine logged `relay: device registered` at the upgrade, so the live relay still accepts the key in this install's settings, the same key that is inside the published `v0.3.0` installer.
 - NOT VERIFIED still: fresh install, clean PC, uninstaller, start at logon, the 5-minute trigger firing by itself, a key-pair install against a deployed relay, a real update.
 - This PC now runs 2NAS on 0.4.0. Results are in `RELEASE_VALIDATION.md` section 8 and `FINAL_REPORT.md` section 13.
+
+## 2026-12-08 (13) — Claude (Claude Code session) — ENROLL_KEY_SHA256 deleted from the live Worker (owner approved)
+
+- The owner approved it in the conversation after the upgrade showed that the relay still accepted the leaked key. Command, from the worktree's `relay\`: `npx wrangler secret delete ENROLL_KEY_SHA256 --name nas-agent-relay`. No code was deployed and no other secret was touched.
+- Before: secrets `DEVICE_TOKEN_SHA256`, `ENROLL_KEY_SHA256`; live version `8b877f52-2abb-4790-a525-1b0d13955500`; `POST /device/register` with an empty body answered 401.
+- After, all PASS: secret list shows `DEVICE_TOKEN_SHA256` only; live version `1d29445f-8f62-403a-af68-534ab5372b47` (source "Secret Change"); `POST /device/register` answers 403 with an empty body and with the leaked key (read from the installed settings, never printed; throwaway device id; nothing registered); `/health` 200; this PC's `remote-status` connected with 3 grants; a live Claude connector's `get_capabilities` answered from the 0.4.0 engine.
+- Warning for any later rollback: a Worker version carries its secrets. Rolling back to `8b877f52` or to the versions named in `docs/ROLLBACK-*.md` and `docs/OAUTH-INVESTIGATION.md` restores the secret. Delete it again right after any such rollback.
+- Side effect: the installed copy on this PC (a token install with the key still in its settings) logs a 403 for its registration attempt every 60 seconds. Its link is unaffected.
+- Not known: whether devices were registered with the key while it was public (no device listing on the live relay).
+- Remaining for the owner: the `v0.3.0` release asset; the relay deployment; a backup of the update key.

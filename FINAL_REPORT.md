@@ -206,3 +206,16 @@ Before a 0.4.0 copy can link: delete `ENROLL_KEY_SHA256`, set `ADMIN_TOKEN_SHA25
 | The leaked enrollment key | **Confirmed live**: the relay accepted a registration with it during this upgrade |
 
 2NAS is running again on this PC, on 0.4.0. The window was opened by the installer.
+
+## 14. The leaked key closed on the live relay (owner approved)
+
+| Item | Status |
+|---|---|
+| `ENROLL_KEY_SHA256` deleted from the live Worker; registration with the leaked key answers 403 | PASS |
+| Registered devices, the owner path, this PC's link (3 grants) and a live connector after the change | PASS |
+| Live Worker version | `1d29445f-8f62-403a-af68-534ab5372b47` (was `8b877f52-2abb-4790-a525-1b0d13955500`). No code was deployed |
+| Rolling back to `8b877f52` or earlier | **Do not**: it would restore the secret and make the leaked key valid again |
+| Whether devices were registered with the key while it was public | NOT VERIFIED: the live relay cannot list devices |
+| The `v0.3.0` installer asset | Still published; the owner's decision |
+
+Item 1 of "What the owner decides next" is done for the relay; the release asset remains.
