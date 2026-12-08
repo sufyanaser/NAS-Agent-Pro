@@ -97,6 +97,10 @@ try {
   check('remote-status is refused locally while unlinked, without contacting the relay', refused.status === 1 && /not linked to the relay, so nothing was sent/.test(refused.err) && contacts === 0, refused.err.slice(0, 120));
   const dev = json(run('dev-mode', 'status').out);
   check('Developer Mode is off', dev?.active === false, JSON.stringify(dev).slice(0, 120));
+  // The commands above ran synchronously, which holds back this process's own connection counter. Let it catch up, then look again:
+  // a contact made by any of them would show here.
+  await sleep(1000);
+  check('none of the commands run while unlinked contacted the relay', contacts === 0, `contacts=${contacts}`);
 
   // ---- 4. linking is what starts contact, and unlinking ends it ----
   check('the owner turns the link on', json(run('remote-link', 'on').out)?.enabled === true);
@@ -111,6 +115,7 @@ try {
   // ---- 4b. the update command finds the installed copy by itself and stops at the network, not before ----
   const beforeUpdate = contacts;
   const update = run('update-check', '--base', `https://127.0.0.1:${relayPort}/download`);
+  await sleep(1000); // the counter runs in this process and was held back while the command ran
   check('update-check reads this package\'s own VERSION.json (no override) and reaches for the channel address', update.status === 1 && !/not an installed copy/.test(update.err) && contacts > beforeUpdate, `${update.err.slice(0, 100)} contacts ${beforeUpdate}->${contacts}`);
   const checked = contacts;
 

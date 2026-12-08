@@ -6,16 +6,16 @@ Status words: **PASS** (run, with the result shown), **FAIL**, **NOT VERIFIED** 
 
 ## Verdict
 
-**0.4.0 is built, signed and verified as far as one PC allows. It is not Public Ready.** The final gate (section 4) has items that are NOT VERIFIED or BLOCKED: no clean PC, no second Windows user, no two real accounts, and the relay changes are not deployed, so an installed 0.4.0 copy cannot enroll on the live relay yet.
+**0.4.0 is built, signed and verified as far as one PC allows. It is not Public Ready.** The final gate (section 4) has items that are NOT VERIFIED, BLOCKED or an expected FAIL: no clean PC, no second Windows user, no two real accounts, and the relay changes are not deployed, so an installed 0.4.0 copy cannot enroll on the live relay yet.
 
 ## 1. The artifact
 
 | Item | Value |
 |---|---|
 | Installer | `release\NAS-Agent-Pro-Setup-0.4.0.exe` |
-| Size | 210.1 MB (220,281,312 bytes) |
-| SHA-256 | `9ceaeb03d665c1fb147d73ba5388cc346859af37d31d5b89a9264eebfc2bf616` (also in `NAS-Agent-Pro-Setup-0.4.0.exe.sha256`) |
-| Built from | commit `902c0a1`, clean tree, channel `stable` |
+| Size | 210.0 MB (220,249,568 bytes) |
+| SHA-256 | `2829ddb3a5b0ca851a80c2d2e65e7f604bc1f9fd346f60a4d5e42e7442888fcc` (also in `NAS-Agent-Pro-Setup-0.4.0.exe.sha256`) |
+| Built from | commit `4242930`, clean tree, channel `stable` |
 | Portable folder and zip | `release\NAS-Agent-Pro-0.4.0\`, `release\NAS-Agent-Pro-0.4.0-win-x64.zip` |
 | Update set for the Stable channel | `release\channel-stable\`: `update-stable.json`, `update-stable.json.sig`, the installer. Not uploaded |
 | Signing | Authenticode, signer `CN=Sufyan Nasser Ali, O=NAS CodeWorks, C=IQ`, thumbprint `EFF3F5D5A663684C329A5355679DE66E12C0DF23`, DigiCert timestamp, on `Setup.exe`, `Uninstall.exe`, `NAS Agent Pro.exe`, `NAS Agent Pro UI.exe`. Status `Valid` on the build PC, where the certificate is trusted. The certificate is self-signed: other PCs show an untrusted publisher until they choose to trust it |
@@ -23,19 +23,21 @@ Status words: **PASS** (run, with the result shown), **FAIL**, **NOT VERIFIED** 
 
 `release\` is ignored by Git. The files are in the worktree `G:\PROJECTS\NAS Agent Pro\.claude\worktrees\daemon-unification\release\`.
 
+Superseded, do not distribute: `release\_superseded-0.4.0-902c0a1\` (the first 0.4.0 build, sha256 `9ceaeb03...f616`; its package carried the publisher's internal documents) and everything in `release\_older-builds-with-shared-key\` (0.3.x installers, each with an enrollment key inside).
+
 ## 2. Checks that were run
 
-### 2.1 Code gates, at `902c0a1`
+### 2.1 Code gates, at `4242930`
 
 | Gate | Result |
 |---|---|
 | Secret scan, tracked files and all Git history (`scripts/secret-scan.mjs`) | PASS, clean; self-test 15/15 |
-| Dependency audit, production dependencies (`npm audit --omit=dev`) | PASS, 0 findings in root, `ui`, `relay` |
+| Dependency audit, production dependencies (`npm audit --omit=dev`) | PASS, 0 findings in root, `ui`, `relay` (run at `902c0a1`; lockfiles unchanged since) |
 | Package content gate self-test | PASS, 14/14 |
 | Engine lint, typecheck | PASS |
-| Engine tests (`npm test`) | PASS, 314/314 |
+| Engine tests (`npm test`) | PASS, 315/315 |
 | Relay typecheck | PASS |
-| Relay tests in local workerd (`node test/run-e2e.mjs`) | PASS, five suites: unit 18, legacy path 50, key pairs 53, capacity 8, closed enrollment 3 |
+| Relay tests in local workerd (`node test/run-e2e.mjs`) | PASS, five suites: unit 18, legacy path 50, key pairs 53, capacity 8, closed enrollment 3 (run at `902c0a1`; `relay/` unchanged since) |
 | Window lint, typecheck | PASS |
 | Window tests (vitest) | PASS, 543/543 |
 | Window production build | PASS |
@@ -47,13 +49,12 @@ Status words: **PASS** (run, with the result shown), **FAIL**, **NOT VERIFIED** 
 | Build gate: engine, renderer and Electron main built from the clean HEAD | PASS |
 | Content gate on the engine folder: no credential file, enrollment key, private key or build-PC path | PASS |
 | Package gate: `app.asar` and the engine match HEAD; no developer data in either | PASS |
-| Four binaries signed and timestamped; `VERSION.json` says `signed: true`, `channel: stable`, commit `902c0a1` | PASS |
-| `.sha256` files match the installer and the zip | PASS |
-| The installer holds neither of the two enrollment keys that exist on this PC, and no `EnrollKey` field at all | PASS (byte search of the 210 MB file, UTF-16 and UTF-8) |
+| Four binaries signed and timestamped; `VERSION.json` says `signed: true`, `channel: stable`, commit `4242930`, clean tree | PASS |
+| `.sha256` file matches the installer | PASS |
+| The installer holds neither of the two enrollment keys that exist on this PC, and no `EnrollKey` field at all | PASS (byte search of the whole file, UTF-16 and UTF-8) |
 | Build report says `embeddedCredentials: none` | PASS |
-| The installer kit compiles without the key constant | PASS |
 
-### 2.3 The packaged engine in a throwaway profile (`node scripts/verify-release.mjs`), 19/19 PASS
+### 2.3 The packaged engine in a throwaway profile (`node scripts/verify-release.mjs`), 22/22 PASS
 
 The staged release's own `runtime\node.exe` and `cli.js` were run with a PATH holding only Windows' folders, with settings like the installer's, state in a temporary folder and the per-user instance record redirected there. The "relay" was a local port that counts connections. Nothing was installed.
 
@@ -61,41 +62,65 @@ The staged release's own `runtime\node.exe` and `cli.js` were run with a PATH ho
 |---|---|
 | The engine ships compiled, with its runtime, and no source tree | PASS |
 | The package holds no settings, identity or key file | PASS |
-| Shipped scripts and documents are the allow-listed ones | PASS |
+| Shipped scripts and documents are exactly the allow-listed ones (4 scripts; `INTERACTIVE-TOOLS.md`, `PERMISSIONS.md`, `PUBLIC_INSTALLATION_GUIDE.md`) | PASS |
+| No shipped document mentions the publisher's secrets, deployments or open statuses | PASS |
 | The engine starts on the bundled runtime with no Node.js on PATH | PASS |
-| It reports version 0.4.0 and commit `902c0a1` on `/health` | PASS |
+| It reports version 0.4.0 and the build's commit on `/health` | PASS |
 | The first start makes the device identity by itself | PASS |
 | The key is wrapped by Windows DPAPI for the user; the id comes from the public key | PASS (real DPAPI) |
 | No legacy token or id file is made | PASS |
 | With the link off, the engine does not contact the relay | PASS (0 connections in 6 s) |
 | `remote-identity` reads local facts | PASS |
-| `remote-status` is refused locally while unlinked, with no contact | PASS |
+| `remote-status` is refused locally while unlinked | PASS |
 | Developer Mode is off | PASS |
+| None of the commands run while unlinked contacted the relay | PASS |
 | After `remote-link on`, and only then, the engine contacts the relay | PASS |
 | After `remote-link off`, contact stops with no restart | PASS (no new connection in 26 s, longer than the retry) |
+| `update-check` finds the package's own `VERSION.json` and reaches for the channel address | PASS (it stops at the network, as expected with no release published) |
 | After a restart the identity is the same and the file was not rewritten | PASS |
 
-### 2.4 The update set, checked with the verifier inside the package, 8/8 PASS
+### 2.4 The installer file and the update set, 12/12 PASS
+
+Checked with the verifier that ships inside the package.
 
 | Check | Result |
 |---|---|
-| The packaged verifier accepts the signed Stable manifest with its pinned key | PASS |
+| The packaged verifier accepts the signed Stable manifest with its pinned key; the manifest's checksum is the installer's | PASS |
 | A 0.3.3 Stable copy would be offered 0.4.0; a 0.4.0 copy is told it is current | PASS |
 | A developer copy is not offered the Stable release | PASS |
 | One changed byte in the manifest is refused | PASS |
 | A manifest without a signature is refused | PASS |
-| The real installer carries the pinned publisher signature | PASS |
+| The installer in the update set carries the pinned publisher signature | PASS |
 | An installer with one changed byte is refused (`HashMismatch`) | PASS |
+| (plus the five file checks listed in 2.2) | PASS |
+
+### 2.5 The real window (`node ui/scripts/verify-connect.mjs`), 19/19 PASS
+
+The Electron app (development build of the same sources) was run against a throwaway engine. Screenshots: `ui\.verify\20` to `25`.
+
+| Check | Result |
+|---|---|
+| The "This PC" card shows the engine running, the identity the engine made (first 8 characters only), the key protection and the link off | PASS |
+| While unlinked there is no connector link and no approval form | PASS |
+| The window does not contact the relay while unlinked | PASS |
+| "Link this PC" is reachable by keyboard and shows a visible focus | PASS |
+| No horizontal scrolling at 1280 px and at the minimum size (1040 px) | PASS |
+| Arabic: right-to-left, Arabic strings, the identity stays left-to-right | PASS |
+| Linked: the card says so; the connector link and the approval step appear; an unreachable relay is reported in words | PASS |
+| A real click on "Unlink this PC" switches the link off through the engine | PASS |
+| "Open Permissions" opens the Permissions screen | PASS |
+| No console or page errors | PASS |
+| The native "Link this PC" confirmation | NOT VERIFIED on screen: a script cannot answer a native dialog. Its logic is covered by `ui/test/main/remote-link.test.ts` |
 
 ## 3. The brief's validation list (section 14)
 
 | Case | Status | Evidence or reason |
 |---|---|---|
 | Clean Windows PC | NOT VERIFIED | No clean PC or VM was available |
-| Separate Windows user | NOT VERIFIED | Not run. DPAPI is per user by design; not shown on a second account |
+| Separate Windows user | **FAIL (expected), not run** | By code reading: the scheduled task has one machine-wide name and the engine one fixed port (4405). A second user on the same PC is expected to fail to register the task, or to bind the port while the first user's engine runs. On separate PCs this does not apply |
 | Install with no Node.js | NOT VERIFIED as an install. The packaged engine ran with no Node.js on PATH (2.3) | The installer itself was not run |
 | Install with no developer files | NOT VERIFIED as an install. The package was shown to hold none (2.2, 2.3) | The installer itself was not run |
-| Successful first start | PASS for the packaged engine (2.3); NOT VERIFIED for the window | The Electron window was not started |
+| Successful first start | PASS for the packaged engine (2.3) and for the window against a throwaway engine (2.5); NOT VERIFIED for an installed copy | |
 | Independent identity and keys made locally | PASS | 2.3 and unit tests (two installs never share an id or a key) |
 | Identity survives a restart | PASS | 2.3 |
 | Identity survives an update | NOT VERIFIED | No update was installed. The installer does not touch the state folder (code reading) |
@@ -123,7 +148,7 @@ Why the installer was not run: on this PC it replaces the installed 0.3.3 copy a
 | Keys are independent | PASS | Per-PC key pair, DPAPI, never shipped; update and signing keys stay on the signing PC |
 | Users and devices are isolated | PASS in workerd; NOT VERIFIED on a deployed relay | |
 | Security tests pass | PASS for everything listed in section 2 | |
-| Independent Windows tests pass | NOT VERIFIED | No second PC or user |
+| Independent Windows tests pass | NOT VERIFIED; one expected FAIL | No second PC. Two users on one PC are expected to fail (section 3) |
 | The update system is secured | PASS for the mechanism; NOT VERIFIED for a real update | No release exists on any channel |
 | Digital signature verified | PASS on the build PC | Self-signed: untrusted elsewhere until the user trusts the publisher |
 | lint, typecheck, build, tests pass | PASS locally; CI NOT VERIFIED | The workflows have not run on GitHub |
@@ -131,12 +156,13 @@ Why the installer was not run: on this PC it replaces the installed 0.3.3 copy a
 ## 5. What blocks "Public Ready", in order
 
 1. Publisher: delete `ENROLL_KEY_SHA256` on the live relay; remove the `v0.3.0` installer asset.
-2. Publisher: approve and deploy the relay changes (`RELEASE_CHECKLIST.md`, part B).
-3. Install 0.4.0 on a clean PC or VM, and on a second Windows account: checklist C10 to C13.
+2. Publisher: approve and deploy the relay changes (`RELEASE_CHECKLIST.md`, part B; `RELAY_OPERATIONS.md`).
+3. Install 0.4.0 on a clean PC or VM: checklist C10 to C13.
 4. Two PCs with two accounts against the deployed relay: checklist B5, B6.
 5. Run CI once on GitHub (needs a push, which needs the publisher's approval).
 6. Back up the update key and the code-signing key.
+7. Decide whether two Windows users on one PC must be supported; if so, make the task name and the port per user.
 
 ## 6. Known limits of this version
 
-See `SECURITY_ARCHITECTURE.md`, section 8. In short: a self-signed publisher certificate; DPAPI through Windows PowerShell; one relay on one account; no automatic update check; uninstall does not unregister; token devices from earlier versions are not migrated; the new card on the Connect screen and the native confirmation were not looked at on screen.
+See `SECURITY_ARCHITECTURE.md`, section 8. In short: a self-signed publisher certificate; DPAPI through Windows PowerShell; one relay on one account; one Windows user per PC; no automatic update check; uninstall does not unregister; token devices from earlier versions are not migrated.

@@ -860,3 +860,14 @@ Record each coherent development or modification task here. Use the date in Asia
 - Found by code reading, not run: two Windows users on one PC are expected to fail (one machine-wide task name, one fixed port). Recorded as FAIL (expected) in `SECURITY_ARCHITECTURE.md` and `RELEASE_VALIDATION.md`.
 - Older installers that embed a shared key were moved to `release\_older-builds-with-shared-key\`.
 - Checks, actual results: secret scan clean; content gate 14/14; root lint PASS, typecheck PASS, 315/315 PASS; relay typecheck PASS; UI lint PASS, typecheck PASS, 543/543 PASS.
+
+## 2026-12-09 (final) — Claude (Claude Code session) — 0.4.0 rebuilt from 4242930; final report
+
+- Rebuilt after the review fixes: `node scripts/build-installer.mjs --rebuild-release --channel stable` at `4242930`, clean tree. PASS: build gate, content gate, package gate, four binaries signed and timestamped. `release\NAS-Agent-Pro-Setup-0.4.0.exe`, 210.0 MB (220,249,568 bytes), sha256 `2829ddb3a5b0ca851a80c2d2e65e7f604bc1f9fd346f60a4d5e42e7442888fcc`.
+- `node scripts/release-kit/sign-update.mjs --channel stable`: `release\channel-stable\` rewritten for the new installer, key `772a2216dedcd1ea`. Not uploaded.
+- `node scripts/verify-release.mjs`: 22/22 PASS. The script first reported two failures that were its own: it read its connection counter right after a synchronous command, before the event loop had run. It now waits, and it also checks that none of the commands run while unlinked contacted the relay.
+- Installer file and update set with the packaged verifier: 12/12 PASS (no enrollment key, no `EnrollKey` field, checksum, build report, `VERSION.json`, signed manifest accepted, other channel and same version refused, changed byte and missing signature refused, pinned publisher, altered installer refused).
+- The first 0.4.0 build (`902c0a1`) is in `release\_superseded-0.4.0-902c0a1\`.
+- Documents: `RELEASE_VALIDATION.md` rewritten with the results of this build; `FINAL_REPORT.md` added (the headings the brief asks for, a status per item).
+- NOT VERIFIED and BLOCKED items are unchanged: see `FINAL_REPORT.md` sections 5 and 9.
+- Nothing pushed, published, deployed or deleted. The engine on this PC is still stopped; the installed copy is still 0.3.3.
