@@ -46,7 +46,7 @@ The running daemon rereads the switch every two seconds. On: it enrolls (if the 
 
 The switch also binds the command line. While it is off, `remote-status`, `remote-approve`, `remote-revoke`, `remote-unregister` and `remote-rotate-key` stop with "not linked … nothing was sent" before any request is made, because even a status question signed by this device would tell the relay that it exists. `remote-identity` and `remote-link` read and write local files only. `remote-enroll` is itself the owner's request to link.
 
-The window's control for this switch is part of the first-run screen and is not built yet; until then the command above is the way.
+In the window the switch is on the Connect screen (**Link this PC** / **Unlink this PC**). Linking is confirmed in a native dialog that the main process shows and that names the relay; the page cannot answer it. The window itself also stays silent toward the relay while the link is off: its tunnel indicator asks the relay's `/health` only for a linked PC, and only about its own device.
 
 ## 4. Enrollment
 
@@ -137,7 +137,7 @@ Wrong codes are limited to five per device in ten minutes. The earlier relay-wid
 | Deployment of the relay changes | BLOCKED (needs the owner's separate approval) |
 | A real installed copy enrolling against a deployed relay | NOT VERIFIED |
 | Two PCs with two accounts on a deployed relay | NOT VERIFIED (the protocol is covered in workerd) |
-| The window's link switch and first-run screen | Not built |
+| The window's link switch and state card | PASS in jsdom tests; not looked at on screen |
 | Moving legacy token devices to key pairs | Not built |
 | Hardware-bound keys (TPM) | Not built |
 | `OPEN_ENROLLMENT=off`, the 404 of `/admin/*` without the secret, eviction at capacity | PASS in workerd (`relay/test/e2e-capacity.mjs`) |

@@ -198,7 +198,7 @@ for (const file of ['package.json', 'package-lock.json']) copyFileSync(join(root
 const SHIPPED_SCRIPTS = ['computer-use.ps1', 'desktop-host.ps1', 'desktop-input.cs', 'desktop-uia.cs'];
 // Documents: the ones that describe the product to its user and hold nothing about the owner's PC, accounts or deployments.
 const SHIPPED_DOCS = ['DESKTOP-CONTROL.md', 'INTERACTIVE-TOOLS.md', 'PERMISSIONS.md', 'RELIABILITY.md'];
-const SHIPPED_ROOT_DOCS = ['DEVICE_IDENTITY.md'];
+const SHIPPED_ROOT_DOCS = ['DEVICE_IDENTITY.md', 'PUBLIC_INSTALLATION_GUIDE.md', 'SECURITY_ARCHITECTURE.md', 'CHANGELOG.md'];
 mkdirSync(join(daemon, 'scripts'), { recursive: true });
 mkdirSync(join(daemon, 'docs'), { recursive: true });
 for (const [from, names] of [['scripts', SHIPPED_SCRIPTS], ['docs', SHIPPED_DOCS]]) {
@@ -207,7 +207,10 @@ for (const [from, names] of [['scripts', SHIPPED_SCRIPTS], ['docs', SHIPPED_DOCS
     copyFileSync(join(root, from, name), join(daemon, from, name));
   }
 }
-for (const name of SHIPPED_ROOT_DOCS) if (existsSync(join(root, name))) copyFileSync(join(root, name), join(daemon, 'docs', name));
+for (const name of SHIPPED_ROOT_DOCS) {
+  if (!existsSync(join(root, name))) fail('a file on the package allow-list is missing', [name]);
+  copyFileSync(join(root, name), join(daemon, 'docs', name));
+}
 run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], daemon);
 gateNoDeveloperData(daemon);
 

@@ -196,3 +196,30 @@ Operating facts: the relay runs on the owner's Cloudflare account, and its origi
 8. First-run screen, documents, 0.4.0 installer, validation.
 
 One decision belongs to the owner and shapes step 3: what gates registration once the shared key is gone (open registration with limits on the owner's Cloudflare account, invitations issued by the owner, or a relay each user hosts).
+
+## 12. Status of each finding after the 0.4.0 work (2026-12-09)
+
+Sections 0 to 11 above are the state found on 2026-12-08 and are kept as written. This table says what happened to each finding on the branch `release/0.4.0-public-edition`. Test results are in `RELEASE_VALIDATION.md`.
+
+| Finding | Now |
+|---|---|
+| A1 leaked enrollment key | **Open.** 0.4.0 does not use the key, but it stays valid on the live relay until the publisher deletes `ENROLL_KEY_SHA256`, and the `v0.3.0` asset is still published |
+| A2 shared key by design | Fixed: no key is read, embedded or written; `make-enroll-key.mjs` removed |
+| A3 the 0.3.3 installer of 2026-12-08 | Superseded; its share folder is marked do-not-distribute |
+| Section 3 device identity | Fixed: Ed25519 key pair, DPAPI, id from the public key, consent before any contact |
+| Section 4 enrollment | Fixed locally: challenge and signature, rotation, replay protection, rate limits, operator removal and ban. Deployment BLOCKED |
+| A5a approval lock | Fixed: per device only |
+| A5b registry cap | Mitigated: per-network and overall limits, eviction of idle enrollments. A distributed flood remains a residual risk |
+| A5c shared hub | Reduced: counters and challenges moved to their own object; OAuth records and the registry still share the hub |
+| A5d operator tooling | Fixed: list, remove, ban, unban behind an operator secret |
+| A5e presence oracle | Unchanged (ids are not enumerable) |
+| A6 updater | Fixed: signed manifests, channels, downgrade protection, publisher check, owner-run. A real update NOT VERIFIED |
+| A7 CI | Written; not run on GitHub yet |
+| A8 approve on timeout | Fixed: the countdown can only deny |
+| A9 package contents | Fixed: allow-lists and a content gate on the engine folder and `app.asar` |
+| A10 public brand assets | **Open**: a decision for the publisher |
+| Dependencies | Fixed: `npm audit --omit=dev` reports 0 |
+| Runtime integrity check at start | Not built |
+| Controlled shutdown command | Not built |
+| Uninstall does not unregister | Not built; `remote-unregister` exists for the owner to run first |
+| Found during the work | The window asked the relay's `/health` every 30 seconds before consent: fixed. A flaky developer-gate test fixture: fixed |
