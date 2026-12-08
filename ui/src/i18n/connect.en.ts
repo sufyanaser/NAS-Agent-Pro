@@ -21,6 +21,7 @@ export const connectEn = {
   'connect.notRegistered': 'The relay has not accepted this PC yet. The app keeps trying in the background; this needs an internet connection.',
   'connect.grants': 'Approved ChatGPT connections: {n}',
   'connect.refresh': 'Refresh status',
+  'connect.introUnlinked': 'This PC is not linked yet. Link it first; the connector link for ChatGPT or Claude appears after that. Nothing is shared with an assistant until you approve it.',
   'connect.pc': 'This PC',
   'connect.pcEngine': 'Engine',
   'connect.pcEngineOn': 'Running',

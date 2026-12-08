@@ -17,7 +17,7 @@ Boundaries: the engine decides what is permitted, whatever a connector asks. The
 ## 2. No embedded secrets — PASS
 
 - The installer carries the relay's address and nothing else about it. `scripts/build-installer.mjs` records `embeddedCredentials: "none"`; CI fails if it does not.
-- The package is assembled from allow-lists (4 scripts, 5 documents), and `scripts/release-kit/content-gate.mjs` refuses credential-like file names, an enrollment key, a private key block, a device key file, and paths of the build PC, in the engine folder and in the text inside `app.asar`.
+- The package is assembled from allow-lists (4 scripts, 3 user documents; the audit, this document, the identity design, the changelog and the publisher's test records stay in the repository), and `scripts/release-kit/content-gate.mjs` refuses credential-like file names, an enrollment key, a private key block, a device key file, and paths of the build PC, in the engine folder and in the text inside `app.asar`.
 - `scripts/secret-scan.mjs` scans tracked files and all Git history in CI.
 - Not in any package, repository or CI: the code-signing key (Windows certificate store on the signing PC), the update key (DPAPI-wrapped file on the signing PC), the relay's operator token, Cloudflare credentials.
 
@@ -85,4 +85,5 @@ The update key exists only on the signing PC (`%LOCALAPPDATA%\NAS CodeWorks\sign
 | Legacy enrollment key | Public (shipped in earlier installers) | Open until the operator deletes `ENROLL_KEY_SHA256` |
 | Token devices from 0.2.x–0.3.x | Still use a bearer token; not moved to key pairs | Not built |
 | No automatic update check | A user who never runs `update-check` stays on an old version | Not built |
+| Two Windows users on one PC | The scheduled task has one fixed name (`NASAgentPro-Daemon`) and the engine one fixed port (4405), both machine-wide. A second user is expected to fail to register the task or to bind the port while the first user's engine runs. By code reading; not run | FAIL (expected). One user per PC until the task name and the port are made per user |
 | Uninstall does not unregister | A removed PC stays registered until it is evicted or removed by the operator; run `remote-unregister` first | Not built |

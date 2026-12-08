@@ -46,7 +46,7 @@ export function Connect(): ReactNode {
 
   return (
     <div className="stack">
-      <p className="page-intro">{t('connect.intro')}</p>
+      <p className="page-intro">{keyInstall && !linked ? t('connect.introUnlinked') : t('connect.intro')}</p>
       {config.error ? <p className="notice" role="alert">{t('common.error')} {config.error}</p> : null}
       {config.data && !configured ? <p className="notice" role="note">{t('connect.notConfigured')}</p> : null}
       {configured && keyInstall && identity.data ? (

@@ -211,7 +211,9 @@ export const UPDATE_PENDING_FILE = 'update-pending.json';
 const PENDING_GRACE_MS = 600_000;
 
 export type InstallerStarter = (file: string, args: string[]) => void;
-const startDetached: InstallerStarter = (file, args) => { spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref(); };
+// Node builds the Windows command line and quotes what needs it: the installer's own path (it sits under "...\NAS Agent Pro\state",
+// which has a space) and the folder argument. Nothing here is quoted by hand, and no verbatim command line is used.
+const startDetached: InstallerStarter = (file, args) => { spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref(); };
 
 /**
  * Starts a verified installer over the installed copy and returns at once. The installer replaces the program folders, including the
@@ -222,8 +224,8 @@ const startDetached: InstallerStarter = (file, args) => { spawn(file, args, { de
 export function startInstaller(installer: string, installRoot: string, stateDir: string, version: string, start: InstallerStarter = startDetached, now: Date = new Date()): void {
   if (!existsSync(installer) || statSync(installer).size === 0) throw new Error('The installer file is missing');
   writeFileSync(join(stateDir, UPDATE_PENDING_FILE), JSON.stringify({ version, startedAt: now.toISOString() }), { mode: 0o600 });
-  // One quoted argument: a folder with a space would otherwise be split.
-  start(installer, ['/S', `"/D=${installRoot}"`, '/noshortcuts']);
+  // The folder is one argument, spaces included; the installer reads everything after "/D=" (scripts/installer-kit/Setup.cs).
+  start(installer, ['/S', `/D=${installRoot}`, '/noshortcuts']);
 }
 
 /**

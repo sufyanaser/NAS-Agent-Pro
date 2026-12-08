@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -193,7 +194,7 @@ test('an installed copy reports its version and channel; one that names no chann
   assert.throws(() => readInstalled(dir), /no release version/);
 });
 
-test('the installer is started silently over the install folder, as one quoted folder argument, and the outcome is settled later', () => {
+test('the installer is started silently over the install folder, with the folder as one argument, and the outcome is settled later', () => {
   const dir = folder();
   const state = folder();
   const installer = join(dir, 'NAS-Agent-Pro-Setup-0.4.1.exe');
@@ -202,7 +203,7 @@ test('the installer is started silently over the install folder, as one quoted f
   const started = new Date('2026-12-08T10:00:00.000Z');
   assert.equal(settlePending(state, '0.4.0'), 'none');
   startInstaller(installer, 'C:\\Users\\someone\\AppData\\Local\\Programs\\NAS Agent Pro', state, '0.4.1', (file, args) => { calls.push({ file, args }); }, started);
-  assert.deepEqual(calls, [{ file: installer, args: ['/S', '"/D=C:\\Users\\someone\\AppData\\Local\\Programs\\NAS Agent Pro"', '/noshortcuts'] }]);
+  assert.deepEqual(calls, [{ file: installer, args: ['/S', '/D=C:\\Users\\someone\\AppData\\Local\\Programs\\NAS Agent Pro', '/noshortcuts'] }]);
   assert.equal(existsSync(join(state, UPDATE_PENDING_FILE)), true);
 
   assert.equal(settlePending(state, '0.4.0', new Date(started.getTime() + 60_000)), 'waiting', 'the installer may still be running');
@@ -217,4 +218,29 @@ test('the installer is started silently over the install folder, as one quoted f
   }
   assert.equal(tooManyFailures(readUpdateState(state), '0.4.1'), true);
   assert.throws(() => startInstaller(join(dir, 'missing.exe'), dir, state, '0.4.1', () => undefined), /missing/);
+});
+
+test('a real program started from a folder with spaces receives the folder argument whole', { skip: process.platform !== 'win32' }, async () => {
+  // A stand-in for the installer: a tiny program, compiled here with the C# compiler that ships with Windows, that writes the
+  // arguments it received to a file. It lives where the real installer does: under a folder whose name has spaces.
+  const csc = join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  if (!existsSync(csc)) return; // no compiler on this PC: the argument list itself is checked by the test above
+  const dir = join(folder(), 'NAS Agent Pro', 'state', 'updates');
+  mkdirSync(dir, { recursive: true });
+  const state = folder();
+  const source = join(dir, 'echo.cs');
+  const out = join(state, 'received.txt');
+  writeFileSync(source, 'using System;using System.IO;static class P{static void Main(string[] a){File.WriteAllLines(Environment.GetEnvironmentVariable("NAS_ECHO_OUT"),a);}}');
+  const exe = join(dir, 'NAS-Agent-Pro-Setup-0.4.1.exe');
+  const built = spawnSync(csc, ['/nologo', '/target:winexe', `/out:${exe}`, source], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stdout + built.stderr);
+  const target = 'C:\\Users\\some one\\AppData\\Local\\Programs\\NAS Agent Pro';
+  process.env.NAS_ECHO_OUT = out;
+  try {
+    startInstaller(exe, target, state, '0.4.1');
+    for (let i = 0; i < 100 && !existsSync(out); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(existsSync(out), true, 'the program ran from a path with spaces');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(readFileSync(out, 'utf8').trim().split(/\r?\n/), ['/S', `/D=${target}`, '/noshortcuts']);
+  } finally { delete process.env.NAS_ECHO_OUT; }
 });

@@ -196,9 +196,12 @@ for (const file of ['package.json', 'package-lock.json']) copyFileSync(join(root
 // operational records (rollback plans, deployment notes) and anything added later stay out unless someone adds them on purpose.
 // Scripts: what the daemon runs at run time (src/computer-use.ts, src/desktop-host.ts and the two C# sources desktop-host.ps1 compiles).
 const SHIPPED_SCRIPTS = ['computer-use.ps1', 'desktop-host.ps1', 'desktop-input.cs', 'desktop-uia.cs'];
-// Documents: the ones that describe the product to its user and hold nothing about the owner's PC, accounts or deployments.
-const SHIPPED_DOCS = ['DESKTOP-CONTROL.md', 'INTERACTIVE-TOOLS.md', 'PERMISSIONS.md', 'RELIABILITY.md'];
-const SHIPPED_ROOT_DOCS = ['DEVICE_IDENTITY.md', 'PUBLIC_INSTALLATION_GUIDE.md', 'SECURITY_ARCHITECTURE.md', 'CHANGELOG.md'];
+// Documents: the ones that describe the product to its user. DESKTOP-CONTROL.md and RELIABILITY.md are the publisher's own test
+// records (which applications were tried on which PC, what was not deployed) and stay in the repository with the rest.
+const SHIPPED_DOCS = ['INTERACTIVE-TOOLS.md', 'PERMISSIONS.md'];
+// From the repository root only the user's guide. The audit, the security architecture, the identity design, the changelog, the
+// checklist and the validation report describe the publisher's own relay, keys and open work: they stay in the repository.
+const SHIPPED_ROOT_DOCS = ['PUBLIC_INSTALLATION_GUIDE.md'];
 mkdirSync(join(daemon, 'scripts'), { recursive: true });
 mkdirSync(join(daemon, 'docs'), { recursive: true });
 for (const [from, names] of [['scripts', SHIPPED_SCRIPTS], ['docs', SHIPPED_DOCS]]) {

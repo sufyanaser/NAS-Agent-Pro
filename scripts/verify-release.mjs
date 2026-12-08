@@ -71,7 +71,10 @@ try {
   const daemonDir = join(stage, 'app', 'resources', 'daemon');
   check('the engine ships compiled, with its own runtime and no source tree', existsSync(node) && existsSync(join(daemonDir, 'node_modules')) && !existsSync(join(daemonDir, 'src')) && !existsSync(join(daemonDir, '.git')) && !existsSync(join(daemonDir, 'test')));
   check('the package holds no settings, identity or key file', !['config.json', 'device-identity.json', 'remote-link.json', 'remote-device.token', 'enroll.key'].some((name) => existsSync(join(stage, 'data', name)) || existsSync(join(daemonDir, name))) && readdirSync(join(stage, 'data')).join(',') === 'config.example.json', readdirSync(join(stage, 'data')).join(','));
-  check('the shipped scripts and documents are the allow-listed ones', readdirSync(join(daemonDir, 'scripts')).sort().join(',') === 'computer-use.ps1,desktop-host.ps1,desktop-input.cs,desktop-uia.cs' && !readdirSync(join(daemonDir, 'docs')).some((name) => /ROLLBACK|RELEASE-0|OAUTH|ROADMAP/i.test(name)), readdirSync(join(daemonDir, 'docs')).join(','));
+  check('the shipped scripts and documents are exactly the allow-listed ones', readdirSync(join(daemonDir, 'scripts')).sort().join(',') === 'computer-use.ps1,desktop-host.ps1,desktop-input.cs,desktop-uia.cs'
+    && readdirSync(join(daemonDir, 'docs')).sort().join(',') === 'INTERACTIVE-TOOLS.md,PERMISSIONS.md,PUBLIC_INSTALLATION_GUIDE.md', readdirSync(join(daemonDir, 'docs')).join(','));
+  const shippedText = readdirSync(join(daemonDir, 'docs')).map((name) => readFileSync(join(daemonDir, 'docs', name), 'utf8')).join('\n') + readFileSync(join(stage, 'README.md'), 'utf8');
+  check('no shipped document describes the publisher\'s keys, deployments or open work', !/ENROLL_KEY_SHA256|update-signing-key|ADMIN_TOKEN_SHA256|wrangler|not deployed/i.test(shippedText) && !/NOT VERIFIED|BLOCKED/.test(shippedText));
 
   // ---- 2. first start ----
   start();
@@ -105,13 +108,19 @@ try {
   await sleep(26_000); // longer than the engine's 20 s retry
   check('after unlinking, contact stops, with no restart', contacts === after, `before=${after} after=${contacts}`);
 
+  // ---- 4b. the update command finds the installed copy by itself and stops at the network, not before ----
+  const beforeUpdate = contacts;
+  const update = run('update-check', '--base', `https://127.0.0.1:${relayPort}/download`);
+  check('update-check reads this package\'s own VERSION.json (no override) and reaches for the channel address', update.status === 1 && !/not an installed copy/.test(update.err) && contacts > beforeUpdate, `${update.err.slice(0, 100)} contacts ${beforeUpdate}->${contacts}`);
+  const checked = contacts;
+
   // ---- 5. the identity survives a restart ----
   await stop();
   check('the engine stops', (await health()) === null);
   start();
   const again = await until(async () => (await health()) !== null, 45_000);
   const second = again ? readIdentity() : {};
-  check('after a restart the identity is the same and nothing is contacted', again && second.deviceId === first.deviceId && second.publicKey === first.publicKey && contacts === after, `contacts=${contacts}`);
+  check('after a restart the identity is the same and nothing is contacted', again && second.deviceId === first.deviceId && second.publicKey === first.publicKey && contacts === checked, `contacts=${contacts}`);
   check('the identity file was not rewritten', again && JSON.stringify(second) === JSON.stringify(first));
 } catch (error) {
   check('the run completed', false, error instanceof Error ? error.message : String(error));

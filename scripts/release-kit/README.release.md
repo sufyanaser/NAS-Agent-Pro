@@ -8,7 +8,7 @@ This package holds no key, token or account of anyone. Each copy makes its own i
 
 ## Install
 
-Use `NAS-Agent-Pro-Setup-{{version}}.exe`. It installs for the current Windows user only, needs no administrator rights, and creates the settings file with safe defaults. See `PUBLIC_INSTALLATION_GUIDE.md` in the project repository.
+Use `NAS-Agent-Pro-Setup-{{version}}.exe`. It installs for the current Windows user only, needs no administrator rights, and creates the settings file with safe defaults. See `app\resources\daemon\docs\PUBLIC_INSTALLATION_GUIDE.md` in this folder.
 
 ## Run this folder without installing (portable)
 
@@ -34,7 +34,7 @@ Task Manager: end the `node.exe` whose command line contains `daemon\dist\src\cl
 |---|---|
 | `NAS Agent Pro.exe` | Launcher |
 | `app\NAS Agent Pro UI.exe` | Desktop window (Electron) |
-| `app\resources\daemon\` | The engine: compiled code, production dependencies, four Windows helper scripts, five documents |
+| `app\resources\daemon\` | The engine: compiled code, production dependencies, four Windows helper scripts, three documents (the installation guide, the interactive tools, permissions) |
 | `runtime\node.exe` | Node runtime for the engine |
 | `data\config.example.json` | Template, no secrets |
 | `VERSION.json`, `SHA256SUMS.txt` | Build facts (version, channel, commit, signed) and checksums |

@@ -8,6 +8,6 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['src/**/*.{ts,tsx}', 'test/renderer/**/*.{ts,tsx}'], languageOptions: { globals: globals.browser }, plugins: { 'react-hooks': reactHooks }, rules: { ...reactHooks.configs.recommended.rules } },
-  { files: ['scripts/verify-app.mjs', 'scripts/verify-companion.mjs', 'scripts/capture-screens.mjs'], languageOptions: { globals: { ...globals.browser } } },
+  { files: ['scripts/verify-app.mjs', 'scripts/verify-companion.mjs', 'scripts/verify-connect.mjs', 'scripts/capture-screens.mjs'], languageOptions: { globals: { ...globals.browser } } },
   { files: ['electron/**/*.{ts,cts}', 'shared/**/*.ts', 'test/main/**/*.ts', 'scripts/**/*.mjs', 'vite.config.ts'], languageOptions: { globals: { ...globals.node } } },
 );

@@ -94,6 +94,9 @@ describe('Connect ChatGPT screen', () => {
     const f = bridgeFor(handler({ 'connector.identity': keyIdentity() }));
     await mount(f, '#/connect');
     expect(await screen.findByRole('heading', { name: 'This PC' })).toBeInTheDocument();
+    // The introduction does not point at a link that is not on the page yet.
+    expect(screen.getByText(/This PC is not linked yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Add the link below/)).toBeNull();
     expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.getByText('a1b2c3d4')).toBeInTheDocument();
     expect(screen.queryByText('a1b2c3d4e5f60718293a4b5c6d7e8f90')).toBeNull();

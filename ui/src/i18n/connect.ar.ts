@@ -23,6 +23,7 @@ export const connectAr: Record<keyof typeof connectEn, string> = {
   'connect.notRegistered': 'لم يقبل الـ relay هذا الحاسوب بعد. التطبيق يعيد المحاولة في الخلفية، ويلزم اتصال بالإنترنت.',
   'connect.grants': 'اتصالات ChatGPT المعتمدة: {n}',
   'connect.refresh': 'تحديث الحالة',
+  'connect.introUnlinked': 'هذا الحاسوب غير مربوط بعد. اربطه أولاً، وبعدها يظهر رابط الموصّل لإضافته في ChatGPT أو Claude. لا يُشارَك شيء مع أي مساعد قبل موافقتك.',
   'connect.pc': 'هذا الحاسوب',
   'connect.pcEngine': 'المحرك',
   'connect.pcEngineOn': 'يعمل',
