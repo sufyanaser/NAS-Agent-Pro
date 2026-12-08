@@ -8,8 +8,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
+import { FORBIDDEN_NAME, buildContext, findDeveloperData, needlesFor, scanText } from './release-kit/content-gate.mjs';
 
 const PACKAGER = '@electron/packager@19.0.5';
 const args = process.argv.slice(2);
@@ -76,32 +76,28 @@ function gateSources() {
   console.log(`build gate: sources and outputs match HEAD ${head.slice(0, 7)}`);
 }
 
-// Before packaging: nothing that belongs to the build PC or its owner may travel in the daemon folder. Checked on the files themselves
-// (dependencies excluded): credential-like file names, an enrollment key in any JSON, and the build user's own paths.
+// Before packaging: nothing that belongs to the build PC or its owner may travel in the daemon folder (scripts/release-kit/content-gate.mjs).
 function gateNoDeveloperData(dir) {
+  const problems = findDeveloperData(dir, buildContext(root));
+  if (problems.length) fail('developer data in the package; the installer is not built', problems);
+  console.log('content gate: no credential file, enrollment key, private key or build-PC path in the daemon folder');
+}
+
+// The same check on the window's archive: every text file inside app.asar, read from the archive itself.
+function gateAsarContent(asar) {
+  const needles = needlesFor(buildContext(root));
   const problems = [];
-  const user = userInfo().username;
-  const needles = [
-    [new RegExp(`[\\\\/]Users[\\\\/]${user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([\\\\/]|\\b)`, 'i'), "the build user's profile path"],
-    [new RegExp(root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\\/g, '[\\\\/]+'), 'i'), 'the build folder path'],
-    [/"enrollKey"\s*:\s*"[^"]+"/, 'an enrollment key'],
-    [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'a private key'],
-  ];
-  const visit = (folder) => {
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      if (entry.name === 'node_modules') continue;
-      const path = join(folder, entry.name);
-      if (entry.isDirectory()) { visit(path); continue; }
-      const shown = relative(dir, path).replaceAll('\\', '/');
-      if (/\.(key|token|pfx|p12|pem)$/i.test(entry.name) || /^(config\.json|\.env.*|\.dev\.vars|device-identity.*\.json|remote-link\.json)$/i.test(entry.name)) { problems.push(`${shown}: a credential or personal settings file`); continue; }
-      if (statSync(path).size > 4_000_000) continue;
-      const text = readFileSync(path, 'utf8');
-      for (const [pattern, what] of needles) if (pattern.test(text)) problems.push(`${shown}: holds ${what}`);
+  const visit = (node, path) => {
+    for (const [name, child] of Object.entries(node.files ?? {})) {
+      const full = path ? `${path}/${name}` : name;
+      if (child.files) { if (name !== 'node_modules') visit(child, full); continue; }
+      if (FORBIDDEN_NAME.test(name)) { problems.push(`app.asar/${full}: a credential or personal settings file`); continue; }
+      if (child.unpacked || !/.(js|cjs|mjs|json|html|css|md|txt|map|svg|ps1|cs)$/i.test(name) || child.size > 8_000_000) continue;
+      problems.push(...scanText(`app.asar/${full}`, asarText(asar, full) ?? '', needles));
     }
   };
-  visit(dir);
-  if (problems.length) fail('developer data in the package; the installer is not built', problems);
-  console.log('content gate: no credential file, enrollment key or build-PC path in the daemon folder');
+  visit(asar.tree, '');
+  return problems;
 }
 
 // Reads an asar archive's index and file contents directly from the archive.
@@ -153,7 +149,9 @@ function gatePackage(packagedDir) {
         for (const marker of ['permissions-status', 'Permissions & Access', 'nav.permissions']) if (!bundle.includes(marker)) problems.push(`renderer bundle lacks ${marker} (Permissions screen or navigation)`);
       }
     }
+    problems.push(...gateAsarContent(asar));
   } finally { closeSync(asar.fd); }
+  problems.push(...findDeveloperData(join(packagedDir, 'resources', 'daemon'), buildContext(root)));
   const daemonBuild = join(packagedDir, 'resources', 'daemon', 'dist', 'build-info.json');
   if (!existsSync(daemonBuild)) problems.push('packaged daemon has no build-info.json');
   else {
@@ -161,7 +159,7 @@ function gatePackage(packagedDir) {
     if (b.commit !== head || b.dirty) problems.push(`packaged daemon built from ${b.commit} (dirty=${b.dirty}), HEAD is ${head}`);
   }
   if (problems.length) fail('the package does not contain the current build', problems);
-  console.log('package gate: app.asar and daemon contents match HEAD; Permissions screen, navigation, IPC and Developer Mode present');
+  console.log('package gate: app.asar and daemon contents match HEAD; Permissions screen, navigation, IPC and Developer Mode present; no developer data in either');
 }
 
 for (const target of [stage, zip]) {

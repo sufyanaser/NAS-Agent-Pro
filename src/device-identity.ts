@@ -4,7 +4,7 @@
 // Nothing here talks to the network: registering the device on a relay is a separate step that needs the owner's consent (src/enroll.ts).
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const DEVICE_IDENTITY_FILE = 'device-identity.json';
@@ -24,6 +24,8 @@ export interface DeviceIdentity {
   readonly publicKey: string;
   readonly createdAt: string;
   readonly protection: string;
+  /** True once the key was rotated: the id still comes from the first key, so this key can no longer enroll under it. */
+  readonly rotated: boolean;
   /** Ed25519 signature of the UTF-8 text, base64url. */
   sign(text: string): string;
 }
@@ -63,6 +65,7 @@ export const dpapiProtector = (): KeyProtector => ({
 function fromKey(file: IdentityFile, privateKey: KeyObject): DeviceIdentity {
   return {
     deviceId: file.deviceId, publicKey: file.publicKey, createdAt: file.createdAt, protection: file.protection,
+    rotated: deviceIdOf(file.publicKey) !== file.deviceId,
     sign: (text) => sign(null, Buffer.from(text, 'utf8'), privateKey).toString('base64url'),
   };
 }
@@ -96,13 +99,36 @@ function parse(path: string): IdentityFile {
 function open(path: string, protector: KeyProtector): DeviceIdentity {
   const file = parse(path);
   if (file.protection !== protector.name) throw new Error(`The device key was protected with "${file.protection}", which this build cannot open.`);
-  const pkcs8 = protector.unprotect(Buffer.from(file.protectedPrivateKey, 'base64'));
+  let pkcs8: Buffer;
+  try { pkcs8 = protector.unprotect(Buffer.from(file.protectedPrivateKey, 'base64')); }
+  catch (error) { throw new Error(`${error instanceof Error ? error.message : String(error)} ${RESET_HINT}`); }
   let privateKey: KeyObject;
   try { privateKey = createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' }); }
   finally { pkcs8.fill(0); }
   const derived = String((createPublicKey(privateKey).export({ format: 'jwk' }) as { x?: string }).x ?? '');
   if (derived !== file.publicKey) throw new Error('The device key does not match its public key; the identity file was altered.');
   return fromKey(file, privateKey);
+}
+
+/** Appended to every "the key cannot be used" error, so the owner is told the one supported way out. */
+export const RESET_HINT = 'If this key can no longer be used (an administrator reset the Windows password, the profile was moved, or the relay no longer accepts it), the owner can set it aside with the command "remote-reset-identity yes"; this PC then gets a new identity and must be linked again.';
+
+/**
+ * Sets the identity aside so the next start makes a new one. Run only by the owner, by name, never automatically: the old identity's
+ * registration and every connector linked to it stop working. The old file is renamed, not deleted.
+ */
+export function resetIdentity(stateDir: string, now: Date = new Date()): { setAside: string | null } {
+  rmSync(join(stateDir, DEVICE_IDENTITY_NEXT_FILE), { force: true });
+  const path = join(stateDir, DEVICE_IDENTITY_FILE);
+  if (!existsSync(path)) return { setAside: null };
+  const aside = `device-identity.replaced-${now.toISOString().replace(/[:.]/g, '-')}.json`;
+  renameSync(path, join(stateDir, aside));
+  return { setAside: aside };
+}
+
+/** Changes whenever the identity file is created, replaced or removed; the daemon watches it to pick up a rotation or a reset. */
+export function identityStamp(stateDir: string): string {
+  try { const s = statSync(join(stateDir, DEVICE_IDENTITY_FILE)); return `${s.mtimeMs}:${s.size}`; } catch { return 'none'; }
 }
 
 export const hasIdentity = (stateDir: string): boolean => existsSync(join(stateDir, DEVICE_IDENTITY_FILE));

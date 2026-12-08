@@ -4,7 +4,7 @@
 // The devices here use the daemon's own identity code (dist/src/device-identity.js), so this also proves the daemon and the relay
 // build the same signed texts. Every key is made for this run and thrown away with it.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,7 +16,12 @@ const perHour = Number(perHourText);
 if (!origin || !adminToken || !Number.isInteger(perHour)) throw new Error('usage: e2e-keypair.mjs <origin> <admin token> <enroll per ip per hour>');
 const identityModule = resolve(import.meta.dirname, '..', '..', 'dist', 'src', 'device-identity.js');
 if (!existsSync(identityModule)) throw new Error('dist/src/device-identity.js is missing: run "npm run build" in the repository root first');
-const { loadOrCreateIdentity, prepareRotation, commitRotation, enrollText, signRequest, signedHeaders, signedProtocols } = await import(pathToFileURL(identityModule).href);
+const dist = (name) => import(pathToFileURL(resolve(import.meta.dirname, '..', '..', 'dist', 'src', name)).href);
+const { loadOrCreateIdentity, prepareRotation, commitRotation, enrollText, signRequest, signedHeaders, signedProtocols } = await dist('device-identity.js');
+const { enrollWithKey, signedCall, probeDevice } = await dist('enroll.js');
+const { startRelayClient } = await dist('relay-client.js');
+const { Ledger } = await dist('ledger.js');
+const { ExecutionPolicy } = await dist('policy.js');
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const results = [];
@@ -110,7 +115,8 @@ check('device B enrolls (201)', (await enroll(b)).status === 201); enrolled += 1
 check('a signed status call is accepted', await status(a) === 200);
 const replay = call(a, '/device/status'); await replay.reply;
 check('the very same signed request is refused when replayed (401)', await status(a, { signed: replay.signed }) === 401);
-check('a request signed ten minutes ago is refused (401)', await status(a, { now: Date.now() - 600_000 }) === 401);
+const stale = await call(a, '/device/status', undefined, { now: Date.now() - 600_000 }).reply; const staleBody = await stale.json();
+check('a request signed ten minutes ago is refused, and the answer names the clock', stale.status === 401 && staleBody.error === 'clock_skew' && Math.abs(staleBody.relayTimeMs - Date.now()) < 60_000, JSON.stringify(staleBody).slice(0, 120));
 check('a signature made for one path does not open another (401)', await status(a, { signedPath: '/device/approve' }) === 401);
 check('a body changed after signing is refused (401)', (await call(a, '/device/approve', { code: 'AAAA-AAAA' }, { body: JSON.stringify({ code: 'BBBB-BBBB' }) }).reply).status === 401);
 check('A cannot sign as B (401)', await status(a, { claim: b.identity.deviceId }) === 401);
@@ -160,6 +166,9 @@ check('the operator removes device B', removed.status === 200 && (await removed.
 await sleep(300);
 check('B\'s grant, signature and tunnel all stop working', (await toolsList(grantB.tokens.access_token)).status !== 200 && await status(b) === 401 && await openSocket(b) === null);
 check('A is untouched by B\'s removal', await toolName(await toolsList(grantA.tokens.access_token)) === 'KA' && await status(a) === 200);
+const bannedAgain = await enroll(b); enrolled += 1; // a refused attempt still uses a slot
+check('a device the operator removed cannot simply enroll again (403)', bannedAgain.status === 403 && /removed by the relay operator/.test((await bannedAgain.json()).error));
+check('the operator can lift the ban', (await admin('/admin/devices/unban', { method: 'POST', body: JSON.stringify({ deviceId: b.identity.deviceId }) })).status === 200 && (await enroll(b)).status === 201); enrolled += 1;
 check('removing an unknown device answers 404', (await admin('/admin/devices/remove', { method: 'POST', body: JSON.stringify({ deviceId: randomBytes(16).toString('hex') }) })).status === 404);
 
 // ---- 7. a device removes itself ---------------------------------------------------------------------------------------------------------------
@@ -167,7 +176,55 @@ const gone = await (await call(a, '/device/unregister', {}).reply).json();
 check('unregistering removes the device and its grant', gone.unregistered === true && gone.revoked === 1, JSON.stringify(gone));
 check('afterwards its grant and its signature are refused', (await toolsList(grantA.tokens.access_token)).status !== 200 && await status(a) === 401);
 
-// ---- 8. open enrollment is bounded per source address ----------------------------------------------------------------------------------------
+// ---- 8. the daemon's own code against this relay: enrollment, signed calls, the tunnel and a real MCP answer --------------------------------
+{
+  const dir = mkdtempSync(join(tmpdir(), 'nas-relay-daemon-')); folders.push(dir);
+  const stateDir = join(dir, 'state'); mkdirSync(stateDir);
+  const config = { stateDir, readRoots: [dir], writeRoots: [dir], pollMs: 50, mcpServers: [], mcpHttpPort: 0,
+    remote: { relayUrl: origin, readRoots: [dir], writeRoots: [dir], allowedKinds: ['verify_file'], interactive: { sessions: false, commands: [], git: false, memory: false, browser: false, computer: false, bridge: false } } };
+  const identity = loadOrCreateIdentity(stateDir, wrap);
+  check('before enrolling, the daemon\'s probe says the relay does not know this device', (await probeDevice(config, identity)).state === 'unknown');
+  const result = await enrollWithKey(config, identity); enrolled += 1;
+  check('enrollWithKey enrolls against the real relay', result.registered === true && result.deviceId === identity.deviceId, JSON.stringify(result).slice(0, 160));
+  check('enrolling again is accepted and costs no slot', (await enrollWithKey(config, identity)).registered === true);
+  check('afterwards the probe says the relay knows it', (await probeDevice(config, identity)).state === 'known');
+  // The client always dials wss; the local Worker speaks plain ws, so only the scheme is rewritten. Everything else is the daemon's code.
+  class LocalSocket extends WebSocket { constructor(url, protocols) { super(String(url).replace(/^wss:/, 'ws:'), protocols); } }
+  const ledger = new Ledger(stateDir);
+  let up = false;
+  const client = startRelayClient(config, ledger, new ExecutionPolicy(config), () => undefined, (connected) => { up = connected; }, undefined, { identity, WebSocketImpl: LocalSocket });
+  try {
+    for (let i = 0; i < 100 && !up; i += 1) await sleep(50);
+    check('the daemon\'s relay client opens its signed tunnel', up === true && client.connected() === true);
+    // A connector is linked the way the app does it: the code is approved by the daemon's own signed call.
+    const redirectUri = 'http://127.0.0.1:8976/callback';
+    const registration = await (await post(new URL(meta.registration_endpoint).pathname, { client_name: 'real daemon', redirect_uris: [redirectUri], grant_types: ['authorization_code'], response_types: ['code'], token_endpoint_auth_method: 'none' })).json();
+    const verifier = randomBytes(32).toString('base64url');
+    const authorize = new URL(meta.authorization_endpoint);
+    authorize.search = new URLSearchParams({ response_type: 'code', client_id: registration.client_id, redirect_uri: redirectUri, scope: 'mcp:use', state: 's',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: `${origin}/mcp` }).toString();
+    const consent = await fetch(authorize, { redirect: 'manual' });
+    const cookie = (consent.headers.get('set-cookie') ?? '').split(';')[0];
+    const shown = /class="code ltr"[^>]*>([A-Z0-9]{4}-[A-Z0-9]{4})</.exec(await consent.text())?.[1];
+    const approved = await (await signedCall(config, identity, '/device/approve', { code: shown })).json();
+    check('signedCall approves the pairing code', approved.approved === true, JSON.stringify(approved).slice(0, 120));
+    const completed = await fetch(`${origin}/authorize/complete`, { method: 'POST', redirect: 'manual', headers: { cookie } });
+    const authCode = new URL(completed.headers.get('location') ?? 'http://invalid/').searchParams.get('code');
+    const tokens = await (await fetch(meta.token_endpoint, form({ grant_type: 'authorization_code', code: authCode ?? '', redirect_uri: redirectUri, client_id: registration.client_id, code_verifier: verifier, resource: `${origin}/mcp` }))).json();
+    const rpc = async (body) => {
+      const reply = await fetch(`${origin}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${tokens.access_token}` }, body: JSON.stringify(body) });
+      const text = await reply.text();
+      const data = /^data: (.*)$/m.exec(text)?.[1] ?? text;
+      try { return { status: reply.status, json: JSON.parse(data) }; } catch { return { status: reply.status, json: null, text: text.slice(0, 160) }; }
+    };
+    const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '0' } } });
+    check('a connector reaches the daemon\'s real MCP server through the tunnel', init.status === 200 && typeof init.json?.result?.serverInfo?.name === 'string', JSON.stringify(init).slice(0, 200));
+    const tools = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    check('and lists its real tools', tools.status === 200 && Array.isArray(tools.json?.result?.tools) && tools.json.result.tools.length > 3, JSON.stringify(tools).slice(0, 200));
+  } finally { await client.close(); ledger.close(); }
+}
+
+// ---- 9. open enrollment is bounded per source address ----------------------------------------------------------------------------------------
 const answers = [];
 for (let i = 0; i < perHour + 2; i += 1) answers.push((await enroll(newDevice(`KL${i}`))).status);
 const accepted = answers.filter((code) => code === 201).length;

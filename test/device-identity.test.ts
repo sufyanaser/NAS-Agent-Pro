@@ -4,7 +4,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { readdirSync } from 'node:fs';
 import {
+  RESET_HINT, identityStamp, resetIdentity,
   DEVICE_IDENTITY_FILE, DEVICE_IDENTITY_NEXT_FILE, commitRotation, describeIdentity, deviceIdOf, discardRotation, dpapiProtector, enrollText, hasIdentity,
   loadIdentity, loadOrCreateIdentity, loadPendingRotation, prepareRotation, requestText, signRequest, signedHeaders, signedProtocols, type KeyProtector,
 } from '../src/device-identity.js';
@@ -154,4 +156,37 @@ test('Windows DPAPI wraps and unwraps the key for the current user', { skip: pro
   assert.equal(again.deviceId, first.deviceId);
   assert.equal((JSON.parse(readFileSync(join(dir, DEVICE_IDENTITY_FILE), 'utf8')) as { protection: string }).protection, 'dpapi-current-user');
   assert.equal(verifies(first.publicKey, 'hello', again.sign('hello')), true, 'the reopened key signs for the same public key');
+});
+
+test('a rotated key is marked, because it can no longer enroll under the device id', () => {
+  const dir = stateDir();
+  assert.equal(loadOrCreateIdentity(dir, xor).rotated, false);
+  prepareRotation(dir, xor);
+  commitRotation(dir);
+  assert.equal(loadOrCreateIdentity(dir, xor).rotated, true);
+});
+
+test('a key that cannot be unwrapped names the owner-run way out and is not replaced', () => {
+  const dir = stateDir();
+  const before = loadOrCreateIdentity(dir, xor).deviceId;
+  const broken: KeyProtector = { name: 'test-xor', protect: xor.protect, unprotect: () => { throw new Error('Windows could not unprotect the device key'); } };
+  assert.throws(() => loadOrCreateIdentity(dir, broken), (error: Error) => error.message.includes('could not unprotect') && error.message.includes('remote-reset-identity yes') && error.message.includes(RESET_HINT));
+  assert.equal(loadOrCreateIdentity(dir, xor).deviceId, before, 'the identity is still the same one');
+});
+
+test('a reset sets the identity aside without deleting it, and the next start makes a different one', () => {
+  const dir = stateDir();
+  assert.deepEqual(resetIdentity(dir), { setAside: null }, 'nothing to reset is not an error');
+  const first = loadOrCreateIdentity(dir, xor);
+  const stamp = identityStamp(dir);
+  prepareRotation(dir, xor);
+  const { setAside } = resetIdentity(dir, new Date('2026-12-08T10:00:00.000Z'));
+  assert.equal(setAside, 'device-identity.replaced-2026-12-08T10-00-00-000Z.json');
+  assert.ok(readdirSync(dir).includes(setAside!), 'the old identity is kept under another name');
+  assert.equal(hasIdentity(dir), false);
+  assert.equal(existsSync(join(dir, DEVICE_IDENTITY_NEXT_FILE)), false, 'a waiting rotation goes with it');
+  assert.equal(identityStamp(dir), 'none');
+  const second = loadOrCreateIdentity(dir, xor);
+  assert.notEqual(second.deviceId, first.deviceId);
+  assert.notEqual(identityStamp(dir), stamp);
 });

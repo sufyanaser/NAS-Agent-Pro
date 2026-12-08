@@ -10,6 +10,10 @@ import type { Config } from '../src/types.js';
 
 const OLD = new Date('2020-01-01T00:00:00Z');
 const FUTURE = new Date(Date.now() + 3_600_000);
+// The fixture writes its files and then "switches the mode on". A file time has sub-millisecond digits and Date.now() has none, so a
+// file written in the same millisecond can read as later than the switch, and the gate (rightly) refuses it. The switch is therefore
+// placed a few milliseconds after the files, which is the order the tests mean.
+const SETTLE_MS = 20;
 
 interface Project { root: string; ws: string; outside: string; state: string; protectedPaths: string[]; ctx: { workspace: string; protectedPaths: string[]; enabledAtMs: number }; cleanup: () => void }
 
@@ -25,7 +29,7 @@ function project(): Project {
   old(join(ws, 'dist', 'test', 'a.test.js'), '');
   old(join(ws, 'data', 'config.json'), '{}');
   const protectedPaths = [join(ws, 'data')];
-  return { root, ws, outside, state, protectedPaths, ctx: { workspace: ws, protectedPaths, enabledAtMs: Date.now() }, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, ws, outside, state, protectedPaths, ctx: { workspace: ws, protectedPaths, enabledAtMs: Date.now() + SETTLE_MS }, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 const ok = (script: string, p: Project): void => { const r = gateScript(script, p.ctx); assert.equal(r.ok, true, `${script} -> ${r.ok ? '' : r.why}`); };
@@ -140,7 +144,7 @@ test('developer mode: a covered script runs only when the gate agrees, and a pro
   const p = project();
   try {
     const config = { stateDir: p.state, configPath: join(p.ws, 'data', 'config.json'), readRoots: [p.root], writeRoots: [p.root], pollMs: 50, mcpServers: [], developerMode: { workspaces: [p.ws] } } as Config;
-    const now = Date.now();
+    const now = Date.now() + SETTLE_MS;
     const run = (script: string, workspace = p.ws): boolean => developerModeCovers(config, classifyScript(config, script).reasons, workspace, script, now);
     assert.equal(run('powershell -NoProfile -File scripts\\build.ps1'), false, 'off');
     setDeveloperMode(config, true, 1, now);

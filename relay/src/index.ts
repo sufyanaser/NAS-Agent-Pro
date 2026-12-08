@@ -1,7 +1,7 @@
 import OAuthProvider, { type AuthRequest, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { DurableObject } from 'cloudflare:workers';
 import { DurableKv, OAuthStore, type StoreRequest, type StoreResponse } from './oauth-store';
-import { CLOCK_SKEW_MS, PROTOCOL_V2, PUBLIC_KEY, deviceIdOf, enrollText, readAssertion, requestText, rotationText, verifySignature, withinClock } from './device-auth';
+import { CLOCK_SKEW_MS, PROTOCOL_V2, PUBLIC_KEY, deviceIdOf, enrollText, networkOf, readAssertion, requestText, rotationText, verifySignature, withinClock } from './device-auth';
 
 /** The deployed origin; OAuth metadata is derived from it. A local test run overrides it with the PUBLIC_ORIGIN variable. */
 const DEFAULT_ORIGIN = 'https://nas-agent-relay.sufianaser.workers.dev';
@@ -39,6 +39,8 @@ interface Env {
   ENROLL_PER_IP_HOUR?: string;
   ENROLL_PER_IP_DAY?: string;
   ENROLL_GLOBAL_HOUR?: string;
+  /** How long a device that never linked a connector is kept before it may be evicted at capacity. Default one day. */
+  IDLE_EVICT_MINUTES?: string;
   PUBLIC_ORIGIN?: string;
   ALLOWED_REDIRECT_HOSTS: string;
 }
@@ -104,12 +106,24 @@ async function deviceOf(request: Request, env: Env): Promise<string | null> {
   return known?.tokenSha256 && sameText(hash, known.tokenSha256) ? claimed : null;
 }
 
-/** The address Cloudflare saw the request come from. Used only for rate limits, and only as a hash. */
-const sourceOf = async (request: Request): Promise<string> => (await sha256Hex(`source:${request.headers.get('cf-connecting-ip') ?? 'unknown'}`)).slice(0, 24);
+/**
+ * The network Cloudflare saw the request come from (an IPv4 address, or the /64 of an IPv6 address). Used only for rate limits and kept
+ * only as a truncated hash for the length of a window: pseudonymous, not anonymous, since an IPv4 address can be guessed back from it.
+ */
+const sourceOf = async (request: Request): Promise<string> => (await sha256Hex(`source:${networkOf(request.headers.get('cf-connecting-ip') ?? 'unknown')}`)).slice(0, 24);
 
-/** One sliding-window counter in the hub. `allowed` is false once `limit` events fall inside the window; a refused event is not counted. */
+/**
+ * Rate-limit counters and enrollment challenges live in an object of their own. Anyone can reach them without signing in, so a flood
+ * must queue there and not in the hub, which every tenant's sign-in and approval go through. No device id can be named "limits".
+ */
+const limiter = (env: Env): DurableObjectStub<DeviceTunnel> => env.TUNNEL.get(env.TUNNEL.idFromName('limits'));
+
+/**
+ * One sliding-window counter. `allowed` is false once `limit` events fall inside the window; a refused event is not counted. The check
+ * and the count are one step inside the object, so requests arriving together cannot all pass on the same free slot.
+ */
 const limitCall = async (env: Env, key: string, limit: number, windowMs: number, count = true): Promise<boolean> =>
-  (await (await tunnel(env).fetch('https://tunnel/limit', { method: 'POST', body: JSON.stringify({ key, limit, windowMs, count }) })).json<{ allowed: boolean }>()).allowed;
+  (await (await limiter(env).fetch('https://tunnel/limit', { method: 'POST', body: JSON.stringify({ key, limit, windowMs, count }) })).json<{ allowed: boolean }>()).allowed;
 
 const tooMany = (message: string, seconds: number): Response => json({ error: message }, 429, { 'retry-after': String(seconds) });
 
@@ -202,10 +216,20 @@ const DefaultHandler = {
         return json(await registryCall<unknown>(env, { op: 'list', cursor: url.searchParams.get('cursor') ?? '' }));
       }
       if (url.pathname === '/admin/devices/remove' && request.method === 'POST') {
+        const { deviceId: target, ban } = await request.json<{ deviceId?: string; ban?: boolean }>().catch(() => ({}) as { deviceId?: string; ban?: boolean });
+        if (typeof target !== 'string' || !DEVICE_ID.test(target)) return json({ error: 'deviceId must be a 32-hex device id' }, 400);
+        // Unless told otherwise the removal is also a ban: the device's key (the first and the current one) cannot enroll again. A new
+        // key pair made on the same PC is a new device to the relay and is not covered; nothing on the relay's side can tell them apart.
+        const record = await registryCall<DeviceRecord | null>(env, { op: 'get', id: target });
+        const banned = ban === false || !record ? [] : [target, ...(record.publicKey ? [await deviceIdOf(record.publicKey)] : [])];
+        if (banned.length) await registryCall(env, { op: 'ban', ids: banned });
+        const outcome = await removeDevice(env, target);
+        return json({ ...outcome, banned: banned.length > 0 }, outcome.removed ? 200 : 404);
+      }
+      if (url.pathname === '/admin/devices/unban' && request.method === 'POST') {
         const { deviceId: target } = await request.json<{ deviceId?: string }>().catch(() => ({}) as { deviceId?: string });
         if (typeof target !== 'string' || !DEVICE_ID.test(target)) return json({ error: 'deviceId must be a 32-hex device id' }, 400);
-        const outcome = await removeDevice(env, target);
-        return json(outcome, outcome.removed ? 200 : 404);
+        return json(await registryCall<unknown>(env, { op: 'unban', ids: [target] }));
       }
       return json({ error: 'not found' }, 404);
     }
@@ -218,7 +242,7 @@ const DefaultHandler = {
       const { publicKey } = await request.json<{ publicKey?: string }>().catch(() => ({}) as { publicKey?: string });
       if (typeof publicKey !== 'string' || !PUBLIC_KEY.test(publicKey)) return json({ error: 'publicKey must be a raw Ed25519 public key in base64url' }, 400);
       const nonce = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-      await tunnel(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'create', nonce, publicKey, ttlMs: CHALLENGE_TTL_MS }) });
+      await limiter(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'create', nonce, publicKey, ttlMs: CHALLENGE_TTL_MS }) });
       return json({ nonce, expiresInSeconds: CHALLENGE_TTL_MS / 1000, origin: originOf(env) });
     }
     if (url.pathname === '/device/enroll' && request.method === 'POST') {
@@ -228,7 +252,7 @@ const DefaultHandler = {
       const nonce = String(body.nonce ?? '');
       if (!PUBLIC_KEY.test(publicKey) || !HEX64.test(nonce)) return json({ error: 'invalid public key or nonce' }, 400);
       // The challenge is removed by this read: it can be answered once, whatever the outcome.
-      const challenge = await (await tunnel(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'consume', nonce }) })).json<{ publicKey: string } | null>();
+      const challenge = await (await limiter(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'consume', nonce }) })).json<{ publicKey: string } | null>();
       if (!challenge || challenge.publicKey !== publicKey) return json({ error: 'the challenge is unknown, expired or already used' }, 401);
       if (!(await verifySignature(publicKey, enrollText(originOf(env), nonce, publicKey), String(body.signature ?? '')))) return json({ error: 'the signature does not match the public key' }, 401);
       const deviceId = await deviceIdOf(publicKey);
@@ -237,19 +261,17 @@ const DefaultHandler = {
         // The same key enrolling again is a repeat of a finished enrollment, not a new device: it costs nothing and is not rate limited.
         return already.publicKey === publicKey ? json({ registered: true, deviceId, connectorUrl: `${originOf(env)}/mcp` }) : json({ error: 'this device id belongs to another key' }, 409);
       }
+      // The slot is taken before the device is stored: each call checks and counts in one step, so enrollments arriving together cannot
+      // all pass on the same free slot. A slot taken by an attempt that then fails stays taken, which only makes abuse cost more.
       const source = await sourceOf(request);
-      const allowed = (await limitCall(env, `enroll-h:${source}`, numberVar(env.ENROLL_PER_IP_HOUR, DEFAULT_ENROLL_PER_IP_HOUR), HOUR_MS, false))
-        && (await limitCall(env, `enroll-d:${source}`, numberVar(env.ENROLL_PER_IP_DAY, DEFAULT_ENROLL_PER_IP_DAY), 24 * HOUR_MS, false))
-        && (await limitCall(env, 'enroll-all', numberVar(env.ENROLL_GLOBAL_HOUR, DEFAULT_ENROLL_GLOBAL_HOUR), HOUR_MS, false));
+      const allowed = (await limitCall(env, `enroll-h:${source}`, numberVar(env.ENROLL_PER_IP_HOUR, DEFAULT_ENROLL_PER_IP_HOUR), HOUR_MS))
+        && (await limitCall(env, `enroll-d:${source}`, numberVar(env.ENROLL_PER_IP_DAY, DEFAULT_ENROLL_PER_IP_DAY), 24 * HOUR_MS))
+        && (await limitCall(env, 'enroll-all', numberVar(env.ENROLL_GLOBAL_HOUR, DEFAULT_ENROLL_GLOBAL_HOUR), HOUR_MS));
       if (!allowed) return tooMany('too many new devices from this network; try again later', 3600);
-      const result = await registryCall<{ status: 'created' | 'exists' | 'conflict' | 'full' }>(env, { op: 'register-key', id: deviceId, publicKey, max: maxDevices });
+      const result = await registryCall<{ status: 'created' | 'exists' | 'conflict' | 'full' | 'banned' }>(env, { op: 'register-key', id: deviceId, publicKey, max: maxDevices, idleMs: Number.isFinite(Number(env.IDLE_EVICT_MINUTES)) && env.IDLE_EVICT_MINUTES !== undefined ? Math.max(0, Number(env.IDLE_EVICT_MINUTES)) * 60_000 : 24 * HOUR_MS });
       if (result.status === 'conflict') return json({ error: 'this device id belongs to another key' }, 409);
+      if (result.status === 'banned') return json({ error: 'this device was removed by the relay operator' }, 403);
       if (result.status === 'full') return json({ error: 'this relay has reached its device limit' }, 507);
-      if (result.status === 'created') {
-        await limitCall(env, `enroll-h:${source}`, Number.MAX_SAFE_INTEGER, HOUR_MS);
-        await limitCall(env, `enroll-d:${source}`, Number.MAX_SAFE_INTEGER, 24 * HOUR_MS);
-        await limitCall(env, 'enroll-all', Number.MAX_SAFE_INTEGER, HOUR_MS);
-      }
       return json({ registered: true, deviceId, connectorUrl: `${originOf(env)}/mcp` }, result.status === 'created' ? 201 : 200);
     }
 
@@ -274,6 +296,9 @@ const DefaultHandler = {
 
     // ---- daemon side: authenticated with the device token ----
     if (url.pathname.startsWith('/device')) {
+      // A PC whose clock is far off would otherwise see only "unauthorized" for ever. The relay's time is not a secret.
+      const offered = readAssertion(request);
+      if (offered && !withinClock(offered.timestamp)) return json({ error: 'clock_skew', error_description: 'The request time differs from the relay clock by more than two minutes. Set the clock of the PC.', relayTimeMs: Date.now() }, 401);
       const deviceId = await deviceOf(request, env);
       if (!deviceId) return json({ error: 'unauthorized' }, 401);
       if (url.pathname === '/device' && request.headers.get('upgrade')?.toLowerCase() === 'websocket') return tunnel(env, deviceId).fetch(request);
@@ -552,7 +577,10 @@ export class DeviceTunnel extends DurableObject<Env> {
       return json(null);
     }
     if (url.pathname === '/registry' && request.method === 'POST') {
-      const body = await request.json<{ op: string; id?: string; tokenSha256?: string; publicKey?: string; target?: string | null; max?: number; cursor?: string }>();
+      const body = await request.json<{ op: string; id?: string; ids?: string[]; tokenSha256?: string; publicKey?: string; target?: string | null; max?: number; idleMs?: number; cursor?: string }>();
+      if (body.op === 'ban' && body.ids) { await this.ctx.storage.put(Object.fromEntries(body.ids.map((id) => [`ban:${id}`, Date.now()]))); return json({ banned: body.ids.length }); }
+      if (body.op === 'unban' && body.ids) { return json({ unbanned: await this.ctx.storage.delete(body.ids.map((id) => `ban:${id}`)) }); }
+
       // The operator's list: ids, how each device proves itself, and when it enrolled. Never a key or a token hash.
       if (body.op === 'list') {
         const page = await this.ctx.storage.list<{ tokenSha256?: string; publicKey?: string; createdAt: number; rotatedAt?: number }>({ prefix: 'dev:', limit: 200, ...(body.cursor ? { startAfter: `dev:${body.cursor}` } : {}) });
@@ -585,7 +613,11 @@ export class DeviceTunnel extends DurableObject<Env> {
       }
       if (body.op === 'register-key' && body.publicKey) {
         if (known) return json({ status: known.publicKey === body.publicKey ? 'exists' : 'conflict' });
-        const count = (await this.ctx.storage.get<number>('devcount')) ?? 0;
+        if (await this.ctx.storage.get<number>(`ban:${body.id}`)) return json({ status: 'banned' });
+        let count = (await this.ctx.storage.get<number>('devcount')) ?? 0;
+        // At capacity, devices that enrolled more than a day ago and never linked a connector make room, oldest first. Without this,
+        // anyone could fill the relay with idle enrollments and shut out every new user. A linked device is never evicted.
+        if (count >= max) count -= await this.evictIdle(25, body.idleMs ?? 24 * HOUR_MS);
         if (count >= max) return json({ status: 'full' });
         await this.ctx.storage.put({ [key]: { publicKey: body.publicKey, createdAt: Date.now() }, devcount: count + 1 });
         return json({ status: 'created' });
@@ -626,6 +658,9 @@ export class DeviceTunnel extends DurableObject<Env> {
         entry.record.status = 'approved';
         entry.record.deviceId = who;
         await this.ctx.storage.put({ [`p:${id}`]: entry, [`f:${who}`]: [] });
+        // The registry lives in this same object: the device is now linked, so it is safe from eviction at capacity.
+        const linked = who === OWNER ? undefined : await this.ctx.storage.get<Record<string, unknown>>(`dev:${who}`);
+        if (linked && !linked.linkedAt) await this.ctx.storage.put(`dev:${who}`, { ...linked, linkedAt: Date.now() });
         return json({ pending: entry.record });
       }
       if (body.op === 'consume') {
@@ -678,6 +713,18 @@ export class DeviceTunnel extends DurableObject<Env> {
       return new Response(result.body, { status: result.status, headers: replyHeaders });
     }
     return json({ error: 'not found' }, 404);
+  }
+
+  /** Removes up to `most` devices that enrolled longer ago than `idleMs` and never linked a connector, oldest first. Returns how many went. */
+  private async evictIdle(most: number, idleMs: number): Promise<number> {
+    const cutoff = Date.now() - idleMs;
+    const all = await this.ctx.storage.list<{ createdAt: number; linkedAt?: number; tokenSha256?: string }>({ prefix: 'dev:' });
+    // Token devices from earlier versions are left alone: they have no way to enroll again by themselves.
+    const idle = [...all].filter(([, value]) => !value.linkedAt && !value.tokenSha256 && value.createdAt <= cutoff).sort((a, b) => a[1].createdAt - b[1].createdAt).slice(0, most).map(([key]) => key);
+    if (idle.length === 0) return 0;
+    await this.ctx.storage.delete(idle);
+    await this.ctx.storage.put('devcount', Math.max(0, ((await this.ctx.storage.get<number>('devcount')) ?? idle.length) - idle.length));
+    return idle.length;
   }
 
   /** Expired nonces, challenges and rate-limit windows are removed by an hourly alarm, set when the first of them is written. */

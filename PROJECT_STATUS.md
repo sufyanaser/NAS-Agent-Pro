@@ -1,5 +1,15 @@
 # NAS Agent Pro — current status
 
+## 2026-12-08 (night) — 0.4.0 phase 1b: review fixes (Claude Code session, branch `release/0.4.0-public-edition`)
+
+- Fixed after review: the command line no longer sends anything while the link is off; a running daemon picks up a rotated key and reconnects; `remote-reset-identity yes` is the owner's way out of an unusable key; the daemon re-enrolls when the relay forgot the device. Details: `DEVICE_IDENTITY.md`.
+- Relay hardened: IPv6 /64 counts as one source, slot reserved before storing, counters in their own object, operator removal bans the key, idle enrollments evicted at capacity, `clock_skew` answer.
+- PASS: root typecheck, lint, 302/302; UI lint, typecheck, 525/525; relay typecheck; relay suites 18, 50, 53, 8, 3 in workerd (the daemon's own client reaches a real MCP answer through the tunnel); content gate self-test 14/14.
+- Fixed a pre-existing flaky test (`developer-gate`, fixture timing only).
+- Residual risk, written down not closed: a distributed enrollment flood can hold the relay-wide hourly cap; DPAPI through PowerShell fails under Constrained Language Mode.
+- NOT VERIFIED: full installer build with the new gates. BLOCKED: relay deployment.
+- Unchanged for the owner: the leaked key is live until `ENROLL_KEY_SHA256` is deleted; the `v0.3.0` asset is still published; 2NAS is stopped on this PC.
+
 ## 2026-12-08 (evening) — 0.4.0 phase 1: device key pairs, signed enrollment, no key in the installer (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - Owner's decision: open enrollment bounded by rate limits. Design and limits: `DEVICE_IDENTITY.md`.

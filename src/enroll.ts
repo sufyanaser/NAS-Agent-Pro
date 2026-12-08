@@ -159,6 +159,16 @@ export function enrollUntilAccepted(config: Config, identity: DeviceIdentity, lo
   return { stop: () => { stopped = true; if (timer) clearTimeout(timer); } };
 }
 
+/** Asks the relay whether it knows this device. `unknown` means it answered and refused; `unreachable` means no answer. */
+export async function probeDevice(config: Config, identity: DeviceIdentity, fetchImpl: typeof fetch = fetch): Promise<{ state: 'known' | 'unknown' | 'unreachable'; detail?: string }> {
+  try {
+    const reply = await signedCall(config, identity, '/device/status', undefined, fetchImpl);
+    if (reply.ok) return { state: 'known' };
+    const detail = `${reply.status}: ${(await reply.text()).slice(0, 160)}`;
+    return reply.status === 401 || reply.status === 403 ? { state: 'unknown', detail } : { state: 'unreachable', detail };
+  } catch (error) { return { state: 'unreachable', detail: error instanceof Error ? error.message : String(error) }; }
+}
+
 /** One call to the relay as this device: signed for this relay, this path and this body, and usable once. */
 export function signedCall(config: Config, identity: DeviceIdentity, path: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<Response> {
   if (!config.remote) throw new Error('Remote control is not configured');

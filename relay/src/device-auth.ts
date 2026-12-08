@@ -59,3 +59,19 @@ export function readAssertion(request: Request): Assertion | null {
 }
 
 export const withinClock = (timestamp: string, now: number = Date.now()): boolean => Math.abs(now - Number(timestamp)) <= CLOCK_SKEW_MS;
+
+/**
+ * The network a request came from, for rate limits: an IPv4 address as it is, an IPv6 address reduced to its /64. One subscriber
+ * usually holds a whole /64, so counting single IPv6 addresses would give one person as many "sources" as they like.
+ */
+export function networkOf(address: string): string {
+  const text = address.trim().toLowerCase();
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
+  if (mapped) return mapped[1]!;
+  if (!text.includes(':')) return text;
+  const [head = '', tail = ''] = text.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = text.includes('::') ? [...left, ...new Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  return `${groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}

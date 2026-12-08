@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Daemon } from '../src/daemon.js';
-import { DEVICE_IDENTITY_FILE, enrollText, loadOrCreateIdentity, requestText, type KeyProtector } from '../src/device-identity.js';
+import { DEVICE_IDENTITY_FILE, commitRotation, enrollText, hasIdentity, loadOrCreateIdentity, prepareRotation, requestText, resetIdentity, type KeyProtector } from '../src/device-identity.js';
 import { REMOTE_LINK_FILE, enrollUntilAccepted, enrollWithKey, readLink, remoteMode, setLink, signedCall } from '../src/enroll.js';
 import { Ledger } from '../src/ledger.js';
 import { ExecutionPolicy } from '../src/policy.js';
@@ -190,4 +191,125 @@ test('the daemon makes its identity on first start and contacts the relay only a
     globalThis.fetch = realFetch;
     globalThis.WebSocket = realSocket;
   }
+});
+
+// ---- consent, rotation and reset as the owner meets them ----------------------------------------------------------------------------
+
+
+/** Runs the real command line against a relay address nothing listens on: any request would fail as a network error, not as "not linked". */
+function cli(config: Config, root: string, ...args: string[]): { status: number | null; out: string; err: string } {
+  const path = join(root, 'config.json');
+  writeFileSync(path, JSON.stringify({ stateDir: config.stateDir, readRoots: [root], writeRoots: [root], mcpServers: [],
+    remote: { relayUrl: 'https://127.0.0.1:9', readRoots: [root], writeRoots: [root] } }));
+  const run = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'src', 'cli.js'), ...args, '--config', path], { encoding: 'utf8', timeout: 60_000 });
+  return { status: run.status, out: run.stdout, err: run.stderr };
+}
+
+test('while the link is off no command sends anything to the relay', () => {
+  const { root, config } = fixture();
+  for (const args of [['remote-status'], ['remote-approve', 'ABCD-2345'], ['remote-revoke'], ['remote-unregister'], ['remote-rotate-key']]) {
+    const result = cli(config, root, ...args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.err, /not linked to the relay, so nothing was sent/, args.join(' '));
+    assert.doesNotMatch(result.err, /fetch failed|ECONNREFUSED|Relay answered/, `${args.join(' ')} must not reach the network`);
+  }
+  assert.equal(hasIdentity(config.stateDir), false, 'and none of them made an identity');
+  const facts = JSON.parse(cli(config, root, 'remote-identity').out) as { mode: string; identity: unknown; link: { enabled: boolean } };
+  assert.deepEqual([facts.mode, facts.identity, facts.link.enabled], ['key', null, false], 'reading local facts needs no link');
+  assert.equal((JSON.parse(cli(config, root, 'remote-link', 'on').out) as { enabled: boolean }).enabled, true);
+  assert.equal(readLink(config.stateDir).enabled, true);
+  assert.equal((JSON.parse(cli(config, root, 'remote-link', 'off').out) as { enabled: boolean }).enabled, false);
+});
+
+test('the identity reset needs the word "yes", keeps the old file and turns the link off', () => {
+  const { root, config } = fixture();
+  loadOrCreateIdentity(config.stateDir, xor);
+  const refused = cli(config, root, 'remote-reset-identity');
+  assert.equal(refused.status, 1);
+  assert.match(refused.err, /remote-reset-identity yes/);
+  assert.equal(hasIdentity(config.stateDir), true, 'nothing changed without the word');
+  const done = JSON.parse(cli(config, root, 'remote-reset-identity', 'yes').out) as { setAside: string; unregistered: boolean; link: string };
+  assert.match(done.setAside, /^device-identity\.replaced-/);
+  assert.equal(done.unregistered, false, 'the link was off, so the relay was not contacted');
+  assert.equal(done.link, 'off');
+  assert.equal(hasIdentity(config.stateDir), false);
+  assert.ok(readdirSync(config.stateDir).includes(done.setAside));
+});
+
+/** A relay that never opens the tunnel and answers as the test tells it; records every request. */
+function fakeRelay(): { calls: string[]; statusCode: number; restore(): void } {
+  const realFetch = globalThis.fetch; const realSocket = globalThis.WebSocket;
+  const state = { calls: [] as string[], statusCode: 200, restore: () => { globalThis.fetch = realFetch; globalThis.WebSocket = realSocket; } };
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    state.calls.push(path);
+    if (path === '/device/enroll/challenge') return reply(200, { nonce: 'a'.repeat(64) });
+    if (path === '/device/enroll') return reply(200, { deviceId: createHash('sha256').update(Buffer.from((JSON.parse(String(init?.body)) as { publicKey: string }).publicKey, 'base64url')).digest('hex').slice(0, 32) });
+    if (path === '/device/status') return state.statusCode === 200 ? reply(200, { deviceConnected: false }) : reply(state.statusCode, { error: 'unauthorized' });
+    return reply(404, {});
+  }) as typeof fetch;
+  globalThis.WebSocket = Capture as unknown as typeof WebSocket;
+  Capture.opened = [];
+  return state;
+}
+const signerOf = (protocols: string[]): string => protocols.find((entry) => entry.startsWith('d.'))!.slice(2);
+const signedBy = (publicKey: string, protocols: string[]): boolean => {
+  const pick = (prefix: string): string => protocols.find((entry) => entry.startsWith(prefix))!.slice(prefix.length);
+  return verifies(publicKey, requestText(ORIGIN, 'GET', '/device', pick('d.'), pick('t.'), pick('n.'), createHash('sha256').update('').digest('hex')), pick('s.'));
+};
+
+test('a running daemon picks up a rotated key and reconnects with it, without enrolling again', async () => {
+  const { config } = fixture();
+  const relay = fakeRelay();
+  const daemon = new Daemon(config, { handleSignals: false, keyProtector: xor, remoteTiming: { checkMs: 50, probeMs: 3_600_000 } });
+  const running = daemon.run();
+  try {
+    await until(() => hasIdentity(config.stateDir));
+    const first = loadOrCreateIdentity(config.stateDir, xor);
+    setLink(config.stateDir, true);
+    await until(() => Capture.opened.length === 1);
+    assert.equal(signedBy(first.publicKey, Capture.opened[0]!.protocols), true);
+
+    const { next } = prepareRotation(config.stateDir, xor);
+    commitRotation(config.stateDir);
+    await until(() => Capture.opened.length === 2);
+    assert.equal(Capture.opened.length, 2, 'a new connection was opened');
+    assert.equal(signerOf(Capture.opened[1]!.protocols), first.deviceId, 'for the same device id');
+    assert.equal(signedBy(next.publicKey, Capture.opened[1]!.protocols), true, 'signed by the new key');
+    assert.equal(signedBy(first.publicKey, Capture.opened[1]!.protocols), false);
+    assert.deepEqual(relay.calls, ['/device/enroll/challenge', '/device/enroll'], 'the rotated key is not enrolled a second time');
+  } finally { daemon.stop(); await running; relay.restore(); }
+});
+
+test('a running daemon follows an identity reset by making a new identity', async () => {
+  const { config } = fixture();
+  const relay = fakeRelay();
+  const daemon = new Daemon(config, { handleSignals: false, keyProtector: xor, remoteTiming: { checkMs: 50 } });
+  const running = daemon.run();
+  try {
+    await until(() => hasIdentity(config.stateDir));
+    const before = loadOrCreateIdentity(config.stateDir, xor).deviceId;
+    resetIdentity(config.stateDir);
+    await until(() => hasIdentity(config.stateDir));
+    assert.notEqual(loadOrCreateIdentity(config.stateDir, xor).deviceId, before);
+    assert.deepEqual(relay.calls, [], 'the link is off, so the new identity is local only');
+  } finally { daemon.stop(); await running; relay.restore(); }
+});
+
+test('when the relay stops knowing the device, the daemon enrolls it again', async () => {
+  const { config } = fixture();
+  const relay = fakeRelay();
+  const logs: string[] = [];
+  const daemon = new Daemon(config, { handleSignals: false, keyProtector: xor, log: (m) => logs.push(m), remoteTiming: { checkMs: 40, probeMs: 150 } });
+  const running = daemon.run();
+  try {
+    setLink(config.stateDir, true);
+    await until(() => Capture.opened.length === 1);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(relay.calls.filter((path) => path === '/device/enroll').length, 1, 'a tunnel that is merely slow to open causes no new enrollment');
+    relay.statusCode = 401; // the operator removed the device, or an idle device was evicted
+    await until(() => relay.calls.filter((path) => path === '/device/enroll').length >= 2, 8_000);
+    assert.ok(logs.some((line) => /relay no longer knows this device.*enrolling again/.test(line)), logs.join(' | ').slice(-300));
+    assert.ok(relay.calls.filter((path) => path === '/device/enroll').length >= 2);
+  } finally { daemon.stop(); await running; relay.restore(); }
 });

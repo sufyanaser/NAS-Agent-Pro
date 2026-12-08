@@ -7,8 +7,8 @@ import { ExecutionPolicy, remotePolicy } from './policy.js';
 import { execute, type JobServices } from './operations.js';
 import { startLocalMcpHttp } from './mcp-http.js';
 import { startRelayClient, type RelayClient } from './relay-client.js';
-import { enrollUntilAccepted, ensureEnrollment, readLink, registerUntilAccepted, remoteMode } from './enroll.js';
-import { loadOrCreateIdentity, type DeviceIdentity, type KeyProtector } from './device-identity.js';
+import { enrollUntilAccepted, ensureEnrollment, probeDevice, readLink, registerUntilAccepted, remoteMode } from './enroll.js';
+import { RESET_HINT, identityStamp, loadOrCreateIdentity, type DeviceIdentity, type KeyProtector } from './device-identity.js';
 import { McpHub } from './mcp-hub.js';
 import { AgentEvents, sessionFeed } from './events.js';
 import { ActivityLog } from './activity-log.js';
@@ -35,42 +35,87 @@ type Executor = (job: Job, policy: ExecutionPolicy, signal: AbortSignal, config:
 /** activityLogDir: where the activity log (src/activity-log.ts) is written; without it nothing is logged, so tests leave no files behind. */
 /** instance: the machine-wide lock the caller took before starting (src/instance.ts); the daemon publishes its port on it and answers GET /health with it. The caller releases it. */
 /** keyProtector: how the device key is wrapped at rest; the default is Windows DPAPI for the current user. Tests pass their own. */
-export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void; activityLogDir?: string; instance?: InstanceHandle; keyProtector?: KeyProtector }
+/** remoteTiming: how often the link switch is reread and a closed tunnel is probed; tests shorten both. */
+export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void; activityLogDir?: string; instance?: InstanceHandle; keyProtector?: KeyProtector; remoteTiming?: { checkMs?: number; probeMs?: number } }
 
 const SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'];
 
 /** How often the daemon rereads the owner's remote link switch. Turning it off takes effect within this time, with no restart. */
 const LINK_CHECK_MS = 2_000;
+/** While the tunnel stays closed, how often the daemon asks the relay whether it still knows this device. */
+const PROBE_MS = 60_000;
 
 export class Daemon {
+  /** Opens (or makes, on the first start) this install's key pair. A key that cannot be opened never stops the daemon; the link stays off. */
+  private openIdentity(): void {
+    this.identity = undefined;
+    try { this.identity = loadOrCreateIdentity(this.config.stateDir, this.options.keyProtector); }
+    catch (error) { this.options.log?.(`device identity unavailable, the remote link stays off: ${error instanceof Error ? error.message : String(error)}`); }
+    this.identityStamp = identityStamp(this.config.stateDir);
+  }
+
+  private dropRemote(): void {
+    this.enrollment?.stop();
+    this.enrollment = undefined;
+    const relay = this.relay;
+    this.relay = undefined;
+    if (relay) void relay.close().catch(() => undefined);
+  }
+
+  private startRemote(identity: DeviceIdentity, remote: ExecutionPolicy): void {
+    const connect = (): void => {
+      this.enrollment = undefined;
+      if (this.stopping || this.identity !== identity || !readLink(this.config.stateDir).enabled) return;
+      this.lastProbe = Date.now();
+      this.relay = startRelayClient(this.config, this.ledger, remote, this.options.log,
+        (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote, { identity });
+    };
+    // A rotated key cannot enroll again (the device id comes from the first key) and does not need to: the relay already holds it.
+    if (identity.rotated) { this.options.log?.('remote link: on, connecting with the rotated key'); connect(); return; }
+    this.options.log?.('remote link: on, enrolling this device on the relay');
+    this.enrollment = enrollUntilAccepted(this.config, identity, (message) => this.options.log?.(message), connect);
+  }
+
   /**
    * Follows the owner's link switch for an install with its own key pair: on means enroll (if needed) and connect, off means disconnect.
    * The switch is a file in the state directory that only the PC's own CLI and app write; no tool or connection can reach it.
+   * It also picks up a key rotated or reset from the CLI, and re-enrolls when the relay stopped knowing this device.
    */
   private syncRemoteLink(): void {
-    if (!this.identity || !this.remote) return;
+    if (!this.keyMode || !this.remote) return;
     const now = Date.now();
-    if (now - this.lastLinkCheck < LINK_CHECK_MS) return;
+    if (now - this.lastLinkCheck < (this.options.remoteTiming?.checkMs ?? LINK_CHECK_MS)) return;
     this.lastLinkCheck = now;
-    const wanted = readLink(this.config.stateDir).enabled;
-    if (wanted && !this.relay && !this.enrollment) {
-      const identity = this.identity;
-      const remote = this.remote;
-      this.options.log?.('remote link: on, enrolling this device on the relay');
-      this.enrollment = enrollUntilAccepted(this.config, identity, (message) => this.options.log?.(message), () => {
-        this.enrollment = undefined;
-        if (this.stopping || !readLink(this.config.stateDir).enabled) return;
-        this.relay = startRelayClient(this.config, this.ledger, remote, this.options.log,
-          (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote, { identity });
-      });
-    } else if (!wanted && (this.relay || this.enrollment)) {
-      this.options.log?.('remote link: off, disconnecting from the relay');
-      this.enrollment?.stop();
-      this.enrollment = undefined;
-      const relay = this.relay;
-      this.relay = undefined;
-      if (relay) void relay.close().catch(() => undefined);
+    if (identityStamp(this.config.stateDir) !== this.identityStamp) {
+      this.options.log?.('device identity changed on disk (rotation or reset), reloading it');
+      this.dropRemote();
+      this.openIdentity();
+      this.blockedUntil = 0;
     }
+    const identity = this.identity;
+    if (!identity) return;
+    const wanted = readLink(this.config.stateDir).enabled;
+    if (!wanted) {
+      if (this.relay || this.enrollment) { this.options.log?.('remote link: off, disconnecting from the relay'); this.dropRemote(); }
+      return;
+    }
+    if (!this.relay && !this.enrollment) { if (now >= this.blockedUntil) this.startRemote(identity, this.remote); return; }
+    if (!this.relay || this.relay.connected() || this.probing || now - this.lastProbe < (this.options.remoteTiming?.probeMs ?? PROBE_MS)) return;
+    // The tunnel has been closed for a while: find out whether the relay is unreachable or no longer knows this device.
+    this.lastProbe = now;
+    this.probing = true;
+    void probeDevice(this.config, identity).then((probe) => {
+      this.probing = false;
+      if (probe.state !== 'unknown' || this.identity !== identity || !this.relay) return;
+      this.dropRemote();
+      if (/clock_skew/.test(probe.detail ?? '')) {
+        this.options.log?.("relay refused this PC's requests because its clock differs from the relay's by more than two minutes; set the Windows clock, the daemon tries again in ten minutes");
+        this.blockedUntil = Date.now() + 600_000;
+      } else if (identity.rotated) {
+        this.options.log?.(`relay no longer knows this device (${probe.detail ?? ''}). ${RESET_HINT}`);
+        this.blockedUntil = Date.now() + 3_600_000;
+      } else this.options.log?.(`relay no longer knows this device (${probe.detail ?? ''}), enrolling again`);
+    }).catch(() => { this.probing = false; });
   }
 
   private readonly ledger: Ledger;
@@ -87,7 +132,14 @@ export class Daemon {
   private enrollment?: { stop(): void };
   /** This install's own key pair; absent for a legacy install, which still proves itself with its device token. */
   private identity?: DeviceIdentity;
+  /** True for an install that proves itself with its own key pair (every install that carries no token from an earlier version). */
+  private keyMode = false;
+  private identityStamp = 'none';
   private lastLinkCheck = 0;
+  private lastProbe = 0;
+  private probing = false;
+  /** After a refusal the daemon cannot fix by itself (a wrong clock, a rotated key the relay dropped) it waits until this time. */
+  private blockedUntil = 0;
   private guardProxy?: GuardProxy;
   private lastHalted?: boolean;
   private activity?: ActivityLog;
@@ -185,8 +237,8 @@ export class Daemon {
         } else {
           // Every other install has its own key pair, made here on the first start. Making it uses no network; the relay hears of this
           // PC only when the owner turns the remote link on (syncRemoteLink below). A key that cannot be opened never stops the daemon.
-          try { this.identity = loadOrCreateIdentity(this.config.stateDir, this.options.keyProtector); }
-          catch (error) { this.options.log?.(`device identity unavailable, the remote link stays off: ${error instanceof Error ? error.message : String(error)}`); }
+          this.keyMode = true;
+          this.openIdentity();
         }
       }
       if (handleSignals) for (const signal of SIGNALS) process.once(signal, onSignal);

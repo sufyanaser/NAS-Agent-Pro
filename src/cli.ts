@@ -13,7 +13,7 @@ import { basename, join } from 'node:path';
 import { TOOL_NAMES, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type ToolName } from './permissions.js';
 import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
 import { connectorUrl, deviceQuery, enrollWithKey, readLink, registerDevice, remoteMode, setLink, signedCall } from './enroll.js';
-import { commitRotation, describeIdentity, discardRotation, loadIdentity, loadOrCreateIdentity, loadPendingRotation, prepareRotation, type DeviceIdentity } from './device-identity.js';
+import { commitRotation, describeIdentity, discardRotation, loadIdentity, loadOrCreateIdentity, loadPendingRotation, prepareRotation, resetIdentity, type DeviceIdentity } from './device-identity.js';
 import type { Config } from './types.js';
 import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
 import { openStore } from './store.js';
@@ -131,6 +131,24 @@ async function remoteCommand(command: string, rest: string[], config: Config): P
     console.log(JSON.stringify(result));
     return;
   }
+  // Sets the identity aside so this PC gets a new one. Only the owner runs it, by name and with the word "yes"; nothing does it automatically.
+  if (command === 'remote-reset-identity') {
+    if (mode !== 'key') throw new Error('This install uses a device token from an earlier version; it has no key pair to reset.');
+    if (rest[0] !== 'yes') throw new Error('This ends the current identity: its registration and every ChatGPT or Claude connector linked to it stop working. To go ahead: remote-reset-identity yes');
+    // Leaving the relay is tried first, and only when this PC is linked and the key still opens. A failure does not stop the reset.
+    let unregistered = false;
+    if (readLink(config.stateDir).enabled) {
+      try { const old = loadIdentity(config.stateDir); if (old) unregistered = (await signedCall(config, old, '/device/unregister', {})).ok; } catch { unregistered = false; }
+    }
+    setLink(config.stateDir, false);
+    console.log(JSON.stringify({ ...resetIdentity(config.stateDir), unregistered, link: 'off', note: 'the daemon makes a new identity within seconds (or at its next start); turn the link on to enroll it' }));
+    return;
+  }
+  // From here on every command talks to the relay as this device. On a key install that needs the owner's consent first: while the link
+  // is off nothing is sent, not even a status question, because any signed request tells the relay this device exists.
+  if (mode === 'key' && !readLink(config.stateDir).enabled) {
+    throw new Error('This PC is not linked to the relay, so nothing was sent. Turn the link on first: remote-link on (or remote-enroll).');
+  }
   const identity = mode === 'key' ? loadIdentity(config.stateDir) : undefined;
   if (mode === 'key' && !identity) throw new Error('This PC has no device identity yet; start the daemon once, or run remote-enroll.');
   const call = async (path: string, body?: unknown, as: DeviceIdentity | undefined = identity): Promise<unknown> => {
@@ -150,7 +168,8 @@ async function remoteCommand(command: string, rest: string[], config: Config): P
   if (command === 'remote-unregister') {
     const outcome = await call('/device/unregister', {});
     if (mode === 'key') setLink(config.stateDir, false);
-    console.log(JSON.stringify(outcome));
+    // A rotated key cannot enroll under its id again, so linking later needs a new identity.
+    console.log(JSON.stringify({ ...(outcome as object), ...(identity?.rotated ? { note: 'this key was rotated: run "remote-reset-identity yes" before linking this PC again' } : {}) }));
     return;
   }
   // A new key for the same device. The old key signs the request, the new key proves itself, and the new key replaces the old one on
@@ -172,7 +191,7 @@ async function remoteCommand(command: string, rest: string[], config: Config): P
       throw error;
     }
     commitRotation(config.stateDir);
-    console.log(JSON.stringify({ rotated: true, deviceId: identity.deviceId, note: 'the running daemon reconnects with the new key after its next restart' }));
+    console.log(JSON.stringify({ rotated: true, deviceId: identity.deviceId, note: 'the running daemon notices the new key within seconds and reconnects with it' }));
     return;
   }
   if (command === 'remote-status') console.log(JSON.stringify(await call('/device/status')));
@@ -280,7 +299,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-identity, remote-link, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, remote-unregister, remote-rotate-key, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, permissions, models, engines, bridge-login');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-identity, remote-link, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, remote-unregister, remote-rotate-key, remote-reset-identity, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, permissions, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }

@@ -789,3 +789,17 @@ Record each coherent development or modification task here. Use the date in Asia
 - Tests use synthetic keys only. The two real enrollment key files were not read by any code added here.
 - NOT VERIFIED: full installer build with the new gates; anything against the live relay (nothing was deployed).
 - Remaining: see `PROJECT_STATUS.md`.
+
+## 2026-12-08 (night) — Claude (Claude Code session) — 0.4.0 phase 1b: review fixes for consent, rotation, reset and relay limits
+
+- Branch `release/0.4.0-public-edition`, after `c6946fd`. A review of phase 1 found three gaps against what `DEVICE_IDENTITY.md` claimed; all three are fixed and tested.
+- Consent: in key mode `remote-status`, `remote-approve`, `remote-revoke`, `remote-unregister` and `remote-rotate-key` now stop before any request while the link switch is off (`src/cli.ts`). Test runs the real command line against an address nothing listens on.
+- Rotation: the daemon watches the identity file, reloads a rotated key within seconds and reconnects with it; a rotated key connects without enrolling again (`src/daemon.ts`, `DeviceIdentity.rotated`).
+- Way out: `remote-reset-identity yes` (owner only, never automatic) sets the identity aside under another name; errors about an unusable key name it (`src/device-identity.ts`).
+- Recovery: while its tunnel stays closed the daemon asks the relay once a minute whether it still knows the device, and enrolls again if not (`probeDevice` in `src/enroll.ts`).
+- Relay: limits count the /64 of an IPv6 address; the slot is reserved before the device is stored; counters and challenges moved to their own object (`limits`); operator removal bans the key by default, with `unban`; idle enrollments are evicted at capacity and a linked device never is; a wrong clock answers `clock_skew` with the relay time (`relay/src/index.ts`, `relay/src/device-auth.ts`).
+- Build: the content gate is a module with a self-test (`scripts/release-kit/content-gate.mjs`) and now also scans the text inside `app.asar`.
+- Tests added: `relay/test/unit-device-auth.mjs` (18), `relay/test/e2e-capacity.mjs` (8 + 3), 10 more checks in `e2e-keypair.mjs` including the daemon's own enrollment, signed calls and tunnel against the Worker up to a real MCP answer; 8 more root tests.
+- Pre-existing flake fixed: `test/developer-gate.test.ts` compared file times (sub-millisecond) with `Date.now()` (whole milliseconds) taken right after writing the files, so the gate sometimes saw the files as written after the switch. Failed 1 to 2 of 11 in three of four runs before, 0 in eight runs after. The gate itself is unchanged.
+- Checks, actual results: root typecheck PASS, lint PASS, `npm test` 302/302 PASS; UI lint PASS, typecheck PASS, vitest 525/525 PASS; relay typecheck PASS; relay suites 18, 50, 53, 8, 3 PASS; content gate self-test 14/14 PASS.
+- NOT VERIFIED: full installer build with the new gates (next step); PowerShell Constrained Language Mode; anything against the live relay.

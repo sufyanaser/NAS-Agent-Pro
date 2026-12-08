@@ -18,7 +18,9 @@
     "MAX_DEVICES": "5000",
     "ENROLL_PER_IP_HOUR": "5",
     "ENROLL_PER_IP_DAY": "20",
-    "ENROLL_GLOBAL_HOUR": "300"
+    "ENROLL_GLOBAL_HOUR": "300",
+    // At capacity, key devices that enrolled longer ago than this and never linked a connector make room for new ones.
+    "IDLE_EVICT_MINUTES": "1440"
   },
   // Secret (npx wrangler secret put DEVICE_TOKEN_SHA256): SHA-256 of the daemon's device token, printed by `remote-init`.
   // Secret ADMIN_TOKEN_SHA256: SHA-256 of the operator's token for /admin/devices. Unset: those endpoints answer 404. The token itself
