@@ -5,6 +5,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { withBudget } from './request-budget.js';
 import { backoffDelay, type BackoffOptions } from './resilience.js';
 import { readDeviceId } from './enroll.js';
+import { signRequest, signedProtocols, type DeviceIdentity } from './device-identity.js';
 import { Ledger } from './ledger.js';
 import { ExecutionPolicy } from './policy.js';
 import type { Config } from './types.js';
@@ -67,6 +68,8 @@ export interface RelayClientOptions {
   WebSocketImpl?: typeof WebSocket;
   /** Reconnect delays: exponential with jitter. */
   reconnect?: BackoffOptions;
+  /** The install's own key pair. With it every connection is signed afresh (nas-agent.v2) and no token is read or sent. */
+  identity?: DeviceIdentity;
 }
 
 function appendRotating(stateDir: string, file: string, entry: Record<string, unknown>): void {
@@ -238,12 +241,16 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
   log: (message: string) => void = () => undefined, onChange: (connected: boolean) => void = () => undefined,
   workbench?: Workbench, options: RelayClientOptions = {}): RelayClient {
   if (!config.remote) throw new Error('Remote control is not configured');
-  const token = readDeviceToken(config.stateDir);
+  const identity = options.identity;
+  const token = identity ? '' : readDeviceToken(config.stateDir);
   const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { origin: 'remote', config, workbench }));
   const endpoint = new URL('/device', config.remote.relayUrl);
   endpoint.protocol = 'wss:';
-  const deviceId = readDeviceId(config.stateDir);
+  const deviceId = identity ? undefined : readDeviceId(config.stateDir);
   if (deviceId) endpoint.searchParams.set('d', deviceId);
+  const relayOrigin = new URL(config.remote.relayUrl).origin;
+  // A signature is good for one connection: each attempt gets its own timestamp and nonce.
+  const protocols = (): string[] => (identity ? signedProtocols(signRequest(identity, relayOrigin, 'GET', '/device')) : ['nas-agent.v1', `token.${token}`]);
   const WsCtor = options.WebSocketImpl ?? WebSocket;
   const pingIntervalMs = options.pingIntervalMs ?? 25_000;
   const pongTimeoutMs = options.pongTimeoutMs ?? 10_000;
@@ -260,7 +267,7 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
 
   const connect = (): void => {
     if (closed) return;
-    const current = new WsCtor(endpoint, ['nas-agent.v1', `token.${token}`]);
+    const current = new WsCtor(endpoint, protocols());
     const currentAbort = new AbortController();
     socket = current;
     socketAbort = currentAbort;

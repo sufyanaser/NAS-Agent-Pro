@@ -1,5 +1,17 @@
 # NAS Agent Pro — current status
 
+## 2026-12-08 (evening) — 0.4.0 phase 1: device key pairs, signed enrollment, no key in the installer (Claude Code session, branch `release/0.4.0-public-edition`)
+
+- Owner's decision: open enrollment bounded by rate limits. Design and limits: `DEVICE_IDENTITY.md`.
+- Daemon: every new install makes an Ed25519 key pair on first start (`src/device-identity.ts`), private key wrapped with DPAPI for the current Windows user, device id derived from the public key, never regenerated. The relay is contacted only while the owner's link switch is on (`remote-link on|off`, followed by the running daemon within 2 s). Enrollment and every later call and connection are signed (`src/enroll.ts`, `src/relay-client.ts`). New CLI: `remote-identity`, `remote-link`, `remote-unregister`, `remote-rotate-key`.
+- Relay (`relay/src/index.ts`, `relay/src/device-auth.ts`), added beside the existing paths: challenge and signature enrollment, per-address and relay-wide limits, replay protection (timestamp and one-use nonce), key rotation, operator list and removal behind `ADMIN_TOKEN_SHA256`, hourly cleanup. The relay-wide approval lock was removed (per-device lock kept). The owner path and token devices are unchanged.
+- Installer and build: no enrollment key is read, compiled in or written to `config.json`; `scripts/make-enroll-key.mjs` removed; the package is built from allow-lists (4 scripts, 4 documents plus `DEVICE_IDENTITY.md`) and a content gate refuses credential files, an enrollment key or build-PC paths.
+- PASS: root typecheck, lint, tests 294/294 (17 new, including real DPAPI and "no request leaves the PC while the link is off"); UI lint, typecheck, tests 525/525; relay typecheck; relay in workerd 50/50 (legacy) and 43/43 (key pairs, using the daemon's own signing code); installer kit compiles.
+- NOT VERIFIED: a full installer build with the new gates; an installed copy enrolling against a deployed relay; `OPEN_ENROLLMENT=off`; `/admin/*` answering 404 without the secret.
+- BLOCKED: relay deployment (owner's separate approval). Until then an installed 0.4.0 copy cannot enroll on the live relay.
+- Not built yet: the window's link switch and first-run screen; deny-only approval countdown; signed update channels; CI gates; `cross-spawn` fix; migration of token devices; version bump to 0.4.0.
+- Still open for the owner: delete `ENROLL_KEY_SHA256` on the Worker and remove the `v0.3.0` asset (leak A1). 2NAS is still stopped on this PC.
+
 ## 2026-12-08 (later) — public release audit for 0.4.0: publish path stopped (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - New branch `release/0.4.0-public-edition` from `fix/approval-window-pending` at `3d731b6`. Only documents changed. Full findings: `PUBLIC_RELEASE_AUDIT.md`.

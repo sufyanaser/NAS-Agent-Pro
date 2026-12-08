@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { ApiReply } from '../shared/api.js';
 import { REMOTE_SWITCHES, tierMap, type ConfigFlags, type RemoteSwitch } from '../shared/api-workbench.js';
 import type { ControlSpec } from './control.js';
@@ -72,6 +72,14 @@ const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter(
  * below are not read; the file holds no secrets (tokens are separate files that only the daemon and daemon-link.ts read).
  * This is what the file says now: the running daemon read it when it started.
  */
+/**
+ * An install from 0.4.0 on has its own key pair instead of a shared enrollment key. Only the presence of the identity file is checked;
+ * the file is never opened here (the daemon alone reads it).
+ */
+function hasDeviceIdentity(configPath: string, stateDir: unknown): boolean {
+  return typeof stateDir === 'string' && stateDir.length > 0 && existsSync(join(resolve(dirname(configPath), stateDir), 'device-identity.json'));
+}
+
 export function readConfigFlags(configPath: string, projectRoot: string): ConfigFlags {
   const raw = JSON.parse(readFileSync(configPath, 'utf8')) as unknown;
   if (!isObject(raw)) throw new Error('The daemon configuration is not a JSON object.');
@@ -84,7 +92,7 @@ export function readConfigFlags(configPath: string, projectRoot: string): Config
   return {
     configPath, projectRoot, cliPath, cliBuilt: existsSync(cliPath),
     remote: {
-      configured: remote !== null, enrolled: remote !== null && typeof remote.enrollKey === 'string' && remote.enrollKey.length > 0, relayHost,
+      configured: remote !== null, enrolled: remote !== null && ((typeof remote.enrollKey === 'string' && remote.enrollKey.length > 0) || hasDeviceIdentity(configPath, raw.stateDir)), relayHost,
       interactive: Object.fromEntries(REMOTE_SWITCHES.map((key) => [key, interactive[key] === true])) as Record<RemoteSwitch, boolean>,
       commands: list(interactive.commands), desktop: tierMap(interactive.desktop),
     },

@@ -12,7 +12,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { TOOL_NAMES, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type ToolName } from './permissions.js';
 import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
-import { deviceQuery, registerDevice } from './enroll.js';
+import { connectorUrl, deviceQuery, enrollWithKey, readLink, registerDevice, remoteMode, setLink, signedCall } from './enroll.js';
+import { commitRotation, describeIdentity, discardRotation, loadIdentity, loadOrCreateIdentity, loadPendingRotation, prepareRotation, type DeviceIdentity } from './device-identity.js';
 import type { Config } from './types.js';
 import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
 import { openStore } from './store.js';
@@ -108,13 +109,33 @@ async function remoteCommand(command: string, rest: string[], config: Config): P
     return;
   }
   if (!config.remote) throw new Error('Remote control is not configured');
-  if (command === 'remote-enroll') {
-    // An installed copy: make the id and token if needed and register on the relay. The connector URL is the same for every install.
-    console.log(JSON.stringify(await registerDevice(config)));
+  const mode = remoteMode(config.stateDir);
+  // The device's public facts and the owner's link switch. No key is opened and nothing is sent anywhere.
+  if (command === 'remote-identity') {
+    console.log(JSON.stringify({ mode, identity: describeIdentity(config.stateDir) ?? null, link: mode === 'key' ? readLink(config.stateDir) : null, connectorUrl: connectorUrl(config.remote) }));
     return;
   }
-  const call = async (path: string, body?: unknown): Promise<unknown> => {
-    const reply = await fetch(new URL(`${path}${deviceQuery(config.stateDir)}`, config.remote!.relayUrl), {
+  // The owner's consent to connect this PC to the relay. The running daemon follows the switch within seconds, with no restart.
+  if (command === 'remote-link') {
+    if (mode !== 'key') throw new Error('This install uses a device token from an earlier version; it has no link switch.');
+    if (rest[0] === 'status' || rest[0] === undefined) { console.log(JSON.stringify(readLink(config.stateDir))); return; }
+    if (rest[0] !== 'on' && rest[0] !== 'off') throw new Error('Usage: remote-link on|off|status');
+    console.log(JSON.stringify(setLink(config.stateDir, rest[0] === 'on')));
+    return;
+  }
+  if (command === 'remote-enroll') {
+    // Running this command is the owner's request to enroll. A legacy install registers with its token as before.
+    if (mode === 'legacy') { console.log(JSON.stringify(await registerDevice(config))); return; }
+    const result = await enrollWithKey(config, loadOrCreateIdentity(config.stateDir));
+    if (result.registered) setLink(config.stateDir, true);
+    console.log(JSON.stringify(result));
+    return;
+  }
+  const identity = mode === 'key' ? loadIdentity(config.stateDir) : undefined;
+  if (mode === 'key' && !identity) throw new Error('This PC has no device identity yet; start the daemon once, or run remote-enroll.');
+  const call = async (path: string, body?: unknown, as: DeviceIdentity | undefined = identity): Promise<unknown> => {
+    // A key device signs every call; a legacy install sends its token, as it always did.
+    const reply = as ? await signedCall(config, as, path, body) : await fetch(new URL(`${path}${deviceQuery(config.stateDir)}`, config.remote!.relayUrl), {
       method: body === undefined ? 'GET' : 'POST',
       headers: { authorization: `Bearer ${readDeviceToken(config.stateDir)}`, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -124,6 +145,36 @@ async function remoteCommand(command: string, rest: string[], config: Config): P
     if (!reply.ok) throw new Error(`Relay answered ${reply.status}: ${text.slice(0, 300)}`);
     return JSON.parse(text) as unknown;
   };
+  // Leaves the relay: the device, its grants and its tokens are removed there, and the link switch goes off. The local key is kept, so
+  // linking again later needs no new identity.
+  if (command === 'remote-unregister') {
+    const outcome = await call('/device/unregister', {});
+    if (mode === 'key') setLink(config.stateDir, false);
+    console.log(JSON.stringify(outcome));
+    return;
+  }
+  // A new key for the same device. The old key signs the request, the new key proves itself, and the new key replaces the old one on
+  // this PC only after the relay accepted it. An interrupted rotation is settled on the next run by asking the relay which key it knows.
+  if (command === 'remote-rotate-key') {
+    if (!identity) throw new Error('Only an install with its own key pair can rotate its key.');
+    const origin = new URL(config.remote.relayUrl).origin;
+    const waiting = loadPendingRotation(config.stateDir);
+    if (waiting) {
+      const accepted = await call('/device/status', undefined, waiting).then(() => true, () => false);
+      if (accepted) { commitRotation(config.stateDir); console.log(JSON.stringify({ rotated: true, note: 'an earlier rotation the relay had accepted was completed' })); return; }
+      discardRotation(config.stateDir);
+    }
+    const { next, proofText } = prepareRotation(config.stateDir);
+    try { await call('/device/rotate', { newPublicKey: next.publicKey, proof: next.sign(proofText(origin)) }); }
+    catch (error) {
+      // A refusal means the relay still holds the old key, so the prepared one is dropped. Anything else (a lost reply) keeps it for the next run.
+      if (/^Relay answered 4\d\d/.test(error instanceof Error ? error.message : '')) discardRotation(config.stateDir);
+      throw error;
+    }
+    commitRotation(config.stateDir);
+    console.log(JSON.stringify({ rotated: true, deviceId: identity.deviceId, note: 'the running daemon reconnects with the new key after its next restart' }));
+    return;
+  }
   if (command === 'remote-status') console.log(JSON.stringify(await call('/device/status')));
   else if (command === 'remote-approve') {
     if (!rest[0]) throw new Error('remote-approve requires the code shown on the authorization page');
@@ -229,7 +280,7 @@ async function main(): Promise<void> {
       case 'cancel': if (!rest[0] || !ledger.cancel(rest[0])) throw new Error('Job not found or terminal'); break;
       case 'halt': ledger.setHalted(true); break;
       case 'resume': ledger.setHalted(false); break;
-      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, permissions, models, engines, bridge-login');
+      default: throw new Error('Commands: daemon, submit, status, list, events, cancel, halt, resume, mcp-server, mcp-servers, mcp-tools, mcp-call, remote-init, remote-identity, remote-link, remote-enroll, remote-status, remote-approve, remote-alias, remote-revoke, remote-unregister, remote-rotate-key, desktop-stop, desktop-resume, desktop-status, desktop-approvals, desktop-approve, desktop-deny, dev-mode, permissions, models, engines, bridge-login');
     }
   } finally { ledger.close(); }
 }

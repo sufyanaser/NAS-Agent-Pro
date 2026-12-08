@@ -7,7 +7,8 @@ import { ExecutionPolicy, remotePolicy } from './policy.js';
 import { execute, type JobServices } from './operations.js';
 import { startLocalMcpHttp } from './mcp-http.js';
 import { startRelayClient, type RelayClient } from './relay-client.js';
-import { ensureEnrollment, registerUntilAccepted } from './enroll.js';
+import { enrollUntilAccepted, ensureEnrollment, readLink, registerUntilAccepted, remoteMode } from './enroll.js';
+import { loadOrCreateIdentity, type DeviceIdentity, type KeyProtector } from './device-identity.js';
 import { McpHub } from './mcp-hub.js';
 import { AgentEvents, sessionFeed } from './events.js';
 import { ActivityLog } from './activity-log.js';
@@ -33,11 +34,45 @@ function acquireLock(stateDir: string): () => void {
 type Executor = (job: Job, policy: ExecutionPolicy, signal: AbortSignal, config: Config, services?: JobServices) => Promise<string>;
 /** activityLogDir: where the activity log (src/activity-log.ts) is written; without it nothing is logged, so tests leave no files behind. */
 /** instance: the machine-wide lock the caller took before starting (src/instance.ts); the daemon publishes its port on it and answers GET /health with it. The caller releases it. */
-export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void; activityLogDir?: string; instance?: InstanceHandle }
+/** keyProtector: how the device key is wrapped at rest; the default is Windows DPAPI for the current user. Tests pass their own. */
+export interface DaemonOptions { execute?: Executor; handleSignals?: boolean; relay?: boolean; log?: (message: string) => void; activityLogDir?: string; instance?: InstanceHandle; keyProtector?: KeyProtector }
 
 const SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'];
 
+/** How often the daemon rereads the owner's remote link switch. Turning it off takes effect within this time, with no restart. */
+const LINK_CHECK_MS = 2_000;
+
 export class Daemon {
+  /**
+   * Follows the owner's link switch for an install with its own key pair: on means enroll (if needed) and connect, off means disconnect.
+   * The switch is a file in the state directory that only the PC's own CLI and app write; no tool or connection can reach it.
+   */
+  private syncRemoteLink(): void {
+    if (!this.identity || !this.remote) return;
+    const now = Date.now();
+    if (now - this.lastLinkCheck < LINK_CHECK_MS) return;
+    this.lastLinkCheck = now;
+    const wanted = readLink(this.config.stateDir).enabled;
+    if (wanted && !this.relay && !this.enrollment) {
+      const identity = this.identity;
+      const remote = this.remote;
+      this.options.log?.('remote link: on, enrolling this device on the relay');
+      this.enrollment = enrollUntilAccepted(this.config, identity, (message) => this.options.log?.(message), () => {
+        this.enrollment = undefined;
+        if (this.stopping || !readLink(this.config.stateDir).enabled) return;
+        this.relay = startRelayClient(this.config, this.ledger, remote, this.options.log,
+          (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote, { identity });
+      });
+    } else if (!wanted && (this.relay || this.enrollment)) {
+      this.options.log?.('remote link: off, disconnecting from the relay');
+      this.enrollment?.stop();
+      this.enrollment = undefined;
+      const relay = this.relay;
+      this.relay = undefined;
+      if (relay) void relay.close().catch(() => undefined);
+    }
+  }
+
   private readonly ledger: Ledger;
   private readonly policy: ExecutionPolicy;
   private readonly remote?: ExecutionPolicy;
@@ -50,6 +85,9 @@ export class Daemon {
   private http?: Server;
   private relay?: RelayClient;
   private enrollment?: { stop(): void };
+  /** This install's own key pair; absent for a legacy install, which still proves itself with its device token. */
+  private identity?: DeviceIdentity;
+  private lastLinkCheck = 0;
   private guardProxy?: GuardProxy;
   private lastHalted?: boolean;
   private activity?: ActivityLog;
@@ -136,15 +174,25 @@ export class Daemon {
       if (address && typeof address === 'object') this.options.instance?.setPort(address.port);
       // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
       if (this.config.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.config.guardProxyPort);
-      // An installed copy makes its own device id and registers it on the shared relay; the owner's configuration has no enrollment key and skips this.
-      if (this.remote && this.options.relay !== false && this.config.remote?.enrollKey && ensureEnrollment(this.config)) {
-        this.enrollment = registerUntilAccepted(this.config, (message) => this.options.log?.(message));
+      if (this.remote && this.options.relay !== false) {
+        if (remoteMode(this.config.stateDir) === 'legacy') {
+          // A device token from an earlier version, or the owner's own relay configuration: it connects as it always did.
+          if (this.config.remote?.enrollKey && ensureEnrollment(this.config)) {
+            this.enrollment = registerUntilAccepted(this.config, (message) => this.options.log?.(message));
+          }
+          this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log,
+            (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote);
+        } else {
+          // Every other install has its own key pair, made here on the first start. Making it uses no network; the relay hears of this
+          // PC only when the owner turns the remote link on (syncRemoteLink below). A key that cannot be opened never stops the daemon.
+          try { this.identity = loadOrCreateIdentity(this.config.stateDir, this.options.keyProtector); }
+          catch (error) { this.options.log?.(`device identity unavailable, the remote link stays off: ${error instanceof Error ? error.message : String(error)}`); }
+        }
       }
-      if (this.remote && this.options.relay !== false) this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log,
-        (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote);
       if (handleSignals) for (const signal of SIGNALS) process.once(signal, onSignal);
       this.events.emit({ type: 'daemon.started', at: new Date().toISOString(), pid: process.pid });
       while (!this.stopping) {
+        this.syncRemoteLink();
         const halted = this.ledger.halted();
         if (halted !== this.lastHalted) {
           if (halted) {

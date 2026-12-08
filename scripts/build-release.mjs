@@ -8,6 +8,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 
 const PACKAGER = '@electron/packager@19.0.5';
@@ -73,6 +74,34 @@ function gateSources() {
   if (!existsSync(join(ui, 'dist', 'index.html'))) problems.push('ui/dist/index.html is missing');
   if (problems.length) fail('stale or inconsistent build outputs; the installer is not built', problems);
   console.log(`build gate: sources and outputs match HEAD ${head.slice(0, 7)}`);
+}
+
+// Before packaging: nothing that belongs to the build PC or its owner may travel in the daemon folder. Checked on the files themselves
+// (dependencies excluded): credential-like file names, an enrollment key in any JSON, and the build user's own paths.
+function gateNoDeveloperData(dir) {
+  const problems = [];
+  const user = userInfo().username;
+  const needles = [
+    [new RegExp(`[\\\\/]Users[\\\\/]${user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([\\\\/]|\\b)`, 'i'), "the build user's profile path"],
+    [new RegExp(root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\\/g, '[\\\\/]+'), 'i'), 'the build folder path'],
+    [/"enrollKey"\s*:\s*"[^"]+"/, 'an enrollment key'],
+    [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'a private key'],
+  ];
+  const visit = (folder) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (entry.name === 'node_modules') continue;
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) { visit(path); continue; }
+      const shown = relative(dir, path).replaceAll('\\', '/');
+      if (/\.(key|token|pfx|p12|pem)$/i.test(entry.name) || /^(config\.json|\.env.*|\.dev\.vars|device-identity.*\.json|remote-link\.json)$/i.test(entry.name)) { problems.push(`${shown}: a credential or personal settings file`); continue; }
+      if (statSync(path).size > 4_000_000) continue;
+      const text = readFileSync(path, 'utf8');
+      for (const [pattern, what] of needles) if (pattern.test(text)) problems.push(`${shown}: holds ${what}`);
+    }
+  };
+  visit(dir);
+  if (problems.length) fail('developer data in the package; the installer is not built', problems);
+  console.log('content gate: no credential file, enrollment key or build-PC path in the daemon folder');
 }
 
 // Reads an asar archive's index and file contents directly from the archive.
@@ -161,10 +190,24 @@ cpSync(join(root, 'dist', 'src'), join(daemon, 'dist', 'src'), { recursive: true
 if (!existsSync(join(root, 'dist', 'build-info.json'))) { console.error('dist/build-info.json is missing; run "npm run build" (do not use --skip-build before a build).'); process.exit(1); }
 copyFileSync(join(root, 'dist', 'build-info.json'), join(daemon, 'dist', 'build-info.json'));
 for (const file of ['package.json', 'package-lock.json']) copyFileSync(join(root, file), join(daemon, file));
-const SCRIPT_SKIP = /^(verify-|measure-|soak|live-validate|probe-|smoke-|build-release|release-kit$)/i;
-cpSync(join(root, 'scripts'), join(daemon, 'scripts'), { recursive: true, filter: (p) => !SCRIPT_SKIP.test(basename(p)) });
-cpSync(join(root, 'docs'), join(daemon, 'docs'), { recursive: true, filter: (p) => !/evidence/i.test(p) });
+// Allow-lists, not skip-lists: a file ships only when it is named here. Build tools, the installer's sources, the updater, the owner's
+// operational records (rollback plans, deployment notes) and anything added later stay out unless someone adds them on purpose.
+// Scripts: what the daemon runs at run time (src/computer-use.ts, src/desktop-host.ts and the two C# sources desktop-host.ps1 compiles).
+const SHIPPED_SCRIPTS = ['computer-use.ps1', 'desktop-host.ps1', 'desktop-input.cs', 'desktop-uia.cs'];
+// Documents: the ones that describe the product to its user and hold nothing about the owner's PC, accounts or deployments.
+const SHIPPED_DOCS = ['DESKTOP-CONTROL.md', 'INTERACTIVE-TOOLS.md', 'PERMISSIONS.md', 'RELIABILITY.md'];
+const SHIPPED_ROOT_DOCS = ['DEVICE_IDENTITY.md'];
+mkdirSync(join(daemon, 'scripts'), { recursive: true });
+mkdirSync(join(daemon, 'docs'), { recursive: true });
+for (const [from, names] of [['scripts', SHIPPED_SCRIPTS], ['docs', SHIPPED_DOCS]]) {
+  for (const name of names) {
+    if (!existsSync(join(root, from, name))) fail('a file on the package allow-list is missing', [join(from, name)]);
+    copyFileSync(join(root, from, name), join(daemon, from, name));
+  }
+}
+for (const name of SHIPPED_ROOT_DOCS) if (existsSync(join(root, name))) copyFileSync(join(root, name), join(daemon, 'docs', name));
 run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], daemon);
+gateNoDeveloperData(daemon);
 
 // 2. desktop window packaged with Electron; the daemon travels inside it as resources\daemon (where the window looks for it)
 const electronVersion = JSON.parse(readFileSync(join(ui, 'node_modules', 'electron', 'package.json'), 'utf8')).version;

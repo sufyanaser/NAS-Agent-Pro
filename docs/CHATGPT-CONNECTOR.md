@@ -10,7 +10,9 @@ Status: **implemented and tested locally; NOT deployed.** The live Worker (`7e16
 
 Goal: install the program, see the connector link inside the program, add it to ChatGPT, approve once, and it works.
 
-How it works:
+> **Superseded from 0.4.0 (2026-12-08).** The rest of this section describes the 0.2.x–0.3.x design with one enrollment key shipped in every installer. That key is in a public release and must be treated as public (`PUBLIC_RELEASE_AUDIT.md`, A1). From 0.4.0 the installer carries no key: each copy makes its own key pair, enrolls by signing a challenge, and contacts the relay only after its owner turns the remote link on. `scripts/make-enroll-key.mjs` was removed. Read `DEVICE_IDENTITY.md` for the current design; what follows is kept as the record of the legacy path, which the relay still serves until the operator removes `ENROLL_KEY_SHA256`.
+
+How it worked up to 0.3.x:
 
 - One shared connector URL for every copy: `https://nas-agent-relay.sufianaser.workers.dev/mcp`. The grant ChatGPT receives is bound to the device that approved it (`userId = deviceId`), so two copies never see each other's PC.
 - The installer embeds the relay URL and an enrollment key in `data\config.json` (`remote.relayUrl`, `remote.enrollKey`) with conservative remote scopes: files only inside `Input` and `Output`, kinds `verify_file` and `copy_file`, interactive sessions and memory on, git, browser, computer, bridge and shell off.

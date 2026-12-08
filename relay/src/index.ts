@@ -1,6 +1,7 @@
 import OAuthProvider, { type AuthRequest, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { DurableObject } from 'cloudflare:workers';
 import { DurableKv, OAuthStore, type StoreRequest, type StoreResponse } from './oauth-store';
+import { CLOCK_SKEW_MS, PROTOCOL_V2, PUBLIC_KEY, deviceIdOf, enrollText, readAssertion, requestText, rotationText, verifySignature, withinClock } from './device-auth';
 
 /** The deployed origin; OAuth metadata is derived from it. A local test run overrides it with the PUBLIC_ORIGIN variable. */
 const DEFAULT_ORIGIN = 'https://nas-agent-relay.sufianaser.workers.dev';
@@ -8,24 +9,43 @@ const DEFAULT_ORIGIN = 'https://nas-agent-relay.sufianaser.workers.dev';
 const OWNER = 'owner';
 const DEVICE_ID = /^[a-f0-9]{32}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
-const MAX_DEVICES = 500;
+const DEFAULT_MAX_DEVICES = 5000;
 const FAIL_WINDOW_MS = 600_000;
 const DEVICE_FAIL_LIMIT = 5;
-const GLOBAL_FAIL_LIMIT = 60;
 const SUBPROTOCOL = 'nas-agent.v1';
 const PENDING_TTL_SECONDS = 600;
 const MAX_BODY_BYTES = 256_000;
+/** An enrollment challenge is good for one use within two minutes. */
+const CHALLENGE_TTL_MS = 120_000;
+const HOUR_MS = 3_600_000;
+/** Open enrollment is bounded per source address and overall; the numbers can be changed with Worker variables, without a code change. */
+const DEFAULT_ENROLL_PER_IP_HOUR = 5;
+const DEFAULT_ENROLL_PER_IP_DAY = 20;
+const DEFAULT_ENROLL_GLOBAL_HOUR = 300;
+const CHALLENGES_PER_IP_10MIN = 30;
 
 interface Env {
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
   TUNNEL: DurableObjectNamespace<DeviceTunnel>;
   DEVICE_TOKEN_SHA256: string;
-  /** SHA-256 of the enrollment key shipped in installers. Unset: nobody can register a device. */
+  /** Legacy (0.2.x to 0.3.x installers): SHA-256 of a shared enrollment key. Unset: the legacy `/device/register` path is closed. */
   ENROLL_KEY_SHA256?: string;
+  /** SHA-256 of the operator's token for `/admin/*`. Unset: those endpoints do not exist. Never shipped in any installer. */
+  ADMIN_TOKEN_SHA256?: string;
+  /** "off" closes key-pair enrollment for new devices; devices already registered keep working. */
+  OPEN_ENROLLMENT?: string;
+  MAX_DEVICES?: string;
+  ENROLL_PER_IP_HOUR?: string;
+  ENROLL_PER_IP_DAY?: string;
+  ENROLL_GLOBAL_HOUR?: string;
   PUBLIC_ORIGIN?: string;
   ALLOWED_REDIRECT_HOSTS: string;
 }
+
+const numberVar = (value: string | undefined, fallback: number): number => { const n = Number(value); return Number.isInteger(n) && n > 0 ? n : fallback; };
+
+interface DeviceRecord { tokenSha256?: string; publicKey?: string }
 
 const originOf = (env: Env): string => (env.PUBLIC_ORIGIN ?? DEFAULT_ORIGIN).replace(/\/+$/, '');
 
@@ -54,6 +74,20 @@ function sameText(a: string, b: string): boolean {
  * With `?d=<id>` the token is checked against that registered device; without it, against the owner's secret. Returns the device id.
  */
 async function deviceOf(request: Request, env: Env): Promise<string | null> {
+  // nas-agent.v2: a signature by the device's own key over this relay, this request, a timestamp and a nonce. No secret is sent.
+  const assertion = readAssertion(request);
+  if (assertion) {
+    if (!withinClock(assertion.timestamp)) return null;
+    const known = await registryCall<DeviceRecord | null>(env, { op: 'get', id: assertion.deviceId });
+    if (!known?.publicKey) return null;
+    const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
+    const body = upgrade || request.method === 'GET' ? '' : await request.clone().text();
+    const text = requestText(originOf(env), request.method, new URL(request.url).pathname, assertion.deviceId, assertion.timestamp, assertion.nonce, await sha256Hex(body));
+    if (!(await verifySignature(known.publicKey, text, assertion.signature))) return null;
+    // Checked last, so only a correctly signed request can use up a nonce. A second use of the same one is a replay.
+    const { fresh } = await (await tunnel(env, assertion.deviceId).fetch('https://tunnel/nonce', { method: 'POST', body: JSON.stringify({ nonce: assertion.nonce }) })).json<{ fresh: boolean }>();
+    return fresh ? assertion.deviceId : null;
+  }
   const bearer = request.headers.get('authorization');
   let token = bearer?.startsWith('Bearer ') ? bearer.slice(7) : '';
   if (!token) {
@@ -65,8 +99,30 @@ async function deviceOf(request: Request, env: Env): Promise<string | null> {
   const claimed = new URL(request.url).searchParams.get('d');
   if (claimed === null) return HEX64.test(env.DEVICE_TOKEN_SHA256 ?? '') && sameText(hash, env.DEVICE_TOKEN_SHA256) ? OWNER : null;
   if (!DEVICE_ID.test(claimed)) return null;
-  const known = await registryCall<{ tokenSha256: string } | null>(env, { op: 'get', id: claimed });
-  return known && sameText(hash, known.tokenSha256) ? claimed : null;
+  const known = await registryCall<DeviceRecord | null>(env, { op: 'get', id: claimed });
+  // A device that enrolled with a key pair has no token: a bearer token can never stand in for its signature.
+  return known?.tokenSha256 && sameText(hash, known.tokenSha256) ? claimed : null;
+}
+
+/** The address Cloudflare saw the request come from. Used only for rate limits, and only as a hash. */
+const sourceOf = async (request: Request): Promise<string> => (await sha256Hex(`source:${request.headers.get('cf-connecting-ip') ?? 'unknown'}`)).slice(0, 24);
+
+/** One sliding-window counter in the hub. `allowed` is false once `limit` events fall inside the window; a refused event is not counted. */
+const limitCall = async (env: Env, key: string, limit: number, windowMs: number, count = true): Promise<boolean> =>
+  (await (await tunnel(env).fetch('https://tunnel/limit', { method: 'POST', body: JSON.stringify({ key, limit, windowMs, count }) })).json<{ allowed: boolean }>()).allowed;
+
+const tooMany = (message: string, seconds: number): Response => json({ error: message }, 429, { 'retry-after': String(seconds) });
+
+/** Ends a device: its grants, its tokens issued so far, its registration, and any alias that pointed at it. */
+async function removeDevice(env: Env, deviceId: string): Promise<{ removed: boolean; revoked: number }> {
+  const grants = await env.OAUTH_PROVIDER.listUserGrants(deviceId);
+  for (const grant of grants.items) await env.OAUTH_PROVIDER.revokeGrant(grant.id, deviceId);
+  await tunnel(env, deviceId).fetch('https://tunnel/revoke', { method: 'POST' });
+  await tunnel(env, deviceId).fetch('https://tunnel/disconnect', { method: 'POST' });
+  const { removed } = await registryCall<{ removed: boolean }>(env, { op: 'remove', id: deviceId });
+  // An alias must never point at a device that no longer exists.
+  if ((await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias === deviceId) await registryCall(env, { op: 'alias-set', target: null });
+  return { removed, revoked: grants.items.length };
 }
 
 /** The hub (the Durable Object named `owner`) keeps the OAuth store, pending approvals and the device registry; every device has a tunnel object of its own. */
@@ -129,13 +185,88 @@ const DefaultHandler = {
       return json({ ok: true, service: 'nas-agent-relay', deviceConnected: state.connected });
     }
 
-    // ---- enrollment: an installed copy registers its own device id and the hash of its token, gated by the installer's enrollment key ----
+    const maxDevices = numberVar(env.MAX_DEVICES, DEFAULT_MAX_DEVICES);
+
+    // ---- operator: list and remove devices. Exists only when the operator set ADMIN_TOKEN_SHA256; the token is in no installer. ----
+    if (url.pathname.startsWith('/admin/')) {
+      if (!HEX64.test(env.ADMIN_TOKEN_SHA256 ?? '')) return json({ error: 'not found' }, 404);
+      const source = await sourceOf(request);
+      // Counted before the token is checked, and only on failure below, so guessing the operator token is throttled.
+      if (!(await limitCall(env, `admin-fail:${source}`, 10, FAIL_WINDOW_MS, false))) return tooMany('too many failed attempts', 600);
+      const offered = request.headers.get('authorization')?.startsWith('Bearer ') ? request.headers.get('authorization')!.slice(7) : '';
+      if (!offered || !sameText(await sha256Hex(offered), env.ADMIN_TOKEN_SHA256!)) {
+        await limitCall(env, `admin-fail:${source}`, 10, FAIL_WINDOW_MS);
+        return json({ error: 'unauthorized' }, 401);
+      }
+      if (url.pathname === '/admin/devices' && request.method === 'GET') {
+        return json(await registryCall<unknown>(env, { op: 'list', cursor: url.searchParams.get('cursor') ?? '' }));
+      }
+      if (url.pathname === '/admin/devices/remove' && request.method === 'POST') {
+        const { deviceId: target } = await request.json<{ deviceId?: string }>().catch(() => ({}) as { deviceId?: string });
+        if (typeof target !== 'string' || !DEVICE_ID.test(target)) return json({ error: 'deviceId must be a 32-hex device id' }, 400);
+        const outcome = await removeDevice(env, target);
+        return json(outcome, outcome.removed ? 200 : 404);
+      }
+      return json({ error: 'not found' }, 404);
+    }
+
+    // ---- enrollment, nas-agent.v2: open to any install, bounded by rate limits. The device proves it holds the key it registers. ----
+    if (url.pathname === '/device/enroll/challenge' && request.method === 'POST') {
+      if (env.OPEN_ENROLLMENT === 'off') return json({ error: 'enrollment is closed on this relay' }, 403);
+      const source = await sourceOf(request);
+      if (!(await limitCall(env, `challenge:${source}`, CHALLENGES_PER_IP_10MIN, FAIL_WINDOW_MS))) return tooMany('too many enrollment attempts from this network; try again later', 600);
+      const { publicKey } = await request.json<{ publicKey?: string }>().catch(() => ({}) as { publicKey?: string });
+      if (typeof publicKey !== 'string' || !PUBLIC_KEY.test(publicKey)) return json({ error: 'publicKey must be a raw Ed25519 public key in base64url' }, 400);
+      const nonce = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      await tunnel(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'create', nonce, publicKey, ttlMs: CHALLENGE_TTL_MS }) });
+      return json({ nonce, expiresInSeconds: CHALLENGE_TTL_MS / 1000, origin: originOf(env) });
+    }
+    if (url.pathname === '/device/enroll' && request.method === 'POST') {
+      if (env.OPEN_ENROLLMENT === 'off') return json({ error: 'enrollment is closed on this relay' }, 403);
+      const body = await request.json<{ publicKey?: string; nonce?: string; signature?: string }>().catch(() => ({}) as { publicKey?: string; nonce?: string; signature?: string });
+      const publicKey = String(body.publicKey ?? '');
+      const nonce = String(body.nonce ?? '');
+      if (!PUBLIC_KEY.test(publicKey) || !HEX64.test(nonce)) return json({ error: 'invalid public key or nonce' }, 400);
+      // The challenge is removed by this read: it can be answered once, whatever the outcome.
+      const challenge = await (await tunnel(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'consume', nonce }) })).json<{ publicKey: string } | null>();
+      if (!challenge || challenge.publicKey !== publicKey) return json({ error: 'the challenge is unknown, expired or already used' }, 401);
+      if (!(await verifySignature(publicKey, enrollText(originOf(env), nonce, publicKey), String(body.signature ?? '')))) return json({ error: 'the signature does not match the public key' }, 401);
+      const deviceId = await deviceIdOf(publicKey);
+      const already = await registryCall<DeviceRecord | null>(env, { op: 'get', id: deviceId });
+      if (already) {
+        // The same key enrolling again is a repeat of a finished enrollment, not a new device: it costs nothing and is not rate limited.
+        return already.publicKey === publicKey ? json({ registered: true, deviceId, connectorUrl: `${originOf(env)}/mcp` }) : json({ error: 'this device id belongs to another key' }, 409);
+      }
+      const source = await sourceOf(request);
+      const allowed = (await limitCall(env, `enroll-h:${source}`, numberVar(env.ENROLL_PER_IP_HOUR, DEFAULT_ENROLL_PER_IP_HOUR), HOUR_MS, false))
+        && (await limitCall(env, `enroll-d:${source}`, numberVar(env.ENROLL_PER_IP_DAY, DEFAULT_ENROLL_PER_IP_DAY), 24 * HOUR_MS, false))
+        && (await limitCall(env, 'enroll-all', numberVar(env.ENROLL_GLOBAL_HOUR, DEFAULT_ENROLL_GLOBAL_HOUR), HOUR_MS, false));
+      if (!allowed) return tooMany('too many new devices from this network; try again later', 3600);
+      const result = await registryCall<{ status: 'created' | 'exists' | 'conflict' | 'full' }>(env, { op: 'register-key', id: deviceId, publicKey, max: maxDevices });
+      if (result.status === 'conflict') return json({ error: 'this device id belongs to another key' }, 409);
+      if (result.status === 'full') return json({ error: 'this relay has reached its device limit' }, 507);
+      if (result.status === 'created') {
+        await limitCall(env, `enroll-h:${source}`, Number.MAX_SAFE_INTEGER, HOUR_MS);
+        await limitCall(env, `enroll-d:${source}`, Number.MAX_SAFE_INTEGER, 24 * HOUR_MS);
+        await limitCall(env, 'enroll-all', Number.MAX_SAFE_INTEGER, HOUR_MS);
+      }
+      return json({ registered: true, deviceId, connectorUrl: `${originOf(env)}/mcp` }, result.status === 'created' ? 201 : 200);
+    }
+
+    // ---- legacy enrollment (installers 0.2.x to 0.3.x): a shared key. Closed unless the operator keeps ENROLL_KEY_SHA256 set. ----
     if (url.pathname === '/device/register' && request.method === 'POST') {
       if (!HEX64.test(env.ENROLL_KEY_SHA256 ?? '')) return json({ error: 'enrollment is not enabled on this relay' }, 403);
+      const source = await sourceOf(request);
+      if (!(await limitCall(env, `register-fail:${source}`, 10, FAIL_WINDOW_MS, false))) return tooMany('too many failed attempts', 600);
       const body = await request.json<{ deviceId?: string; tokenSha256?: string; enroll?: string }>().catch(() => ({}) as { deviceId?: string; tokenSha256?: string; enroll?: string });
-      if (!sameText(await sha256Hex(String(body.enroll ?? '')), env.ENROLL_KEY_SHA256!)) return json({ error: 'unauthorized' }, 401);
+      if (!sameText(await sha256Hex(String(body.enroll ?? '')), env.ENROLL_KEY_SHA256!)) {
+        await limitCall(env, `register-fail:${source}`, 10, FAIL_WINDOW_MS);
+        return json({ error: 'unauthorized' }, 401);
+      }
       if (!DEVICE_ID.test(String(body.deviceId ?? '')) || !HEX64.test(String(body.tokenSha256 ?? ''))) return json({ error: 'invalid device id or token hash' }, 400);
-      const result = await registryCall<{ status: 'created' | 'exists' | 'conflict' | 'full' }>(env, { op: 'register', id: body.deviceId, tokenSha256: body.tokenSha256 });
+      const known = await registryCall<DeviceRecord | null>(env, { op: 'get', id: body.deviceId });
+      if (!known && !(await limitCall(env, `register-h:${source}`, numberVar(env.ENROLL_PER_IP_HOUR, DEFAULT_ENROLL_PER_IP_HOUR), HOUR_MS))) return tooMany('too many new devices from this network; try again later', 3600);
+      const result = await registryCall<{ status: 'created' | 'exists' | 'conflict' | 'full' }>(env, { op: 'register', id: body.deviceId, tokenSha256: body.tokenSha256, max: maxDevices });
       if (result.status === 'conflict') return json({ error: 'this device id is already registered with a different token' }, 409);
       if (result.status === 'full') return json({ error: 'device limit reached' }, 507);
       return json({ registered: true, connectorUrl: `${originOf(env)}/mcp` }, result.status === 'created' ? 201 : 200);
@@ -174,13 +305,20 @@ const DefaultHandler = {
       }
       if (url.pathname === '/device/unregister' && request.method === 'POST') {
         if (deviceId === OWNER) return json({ error: 'the owner device cannot be unregistered' }, 400);
-        const grants = await oauth.listUserGrants(deviceId);
-        for (const grant of grants.items) await oauth.revokeGrant(grant.id, deviceId);
-        await tunnel(env, deviceId).fetch('https://tunnel/revoke', { method: 'POST' });
-        await registryCall(env, { op: 'remove', id: deviceId });
-        // An alias must never point at a device that no longer exists.
-        if ((await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias === deviceId) await registryCall(env, { op: 'alias-set', target: null });
-        return json({ unregistered: true, revoked: grants.items.length });
+        const outcome = await removeDevice(env, deviceId);
+        return json({ unregistered: true, revoked: outcome.revoked });
+      }
+      // Key rotation: the request is signed by the current key, and the new key signs a proof that it exists and belongs to this device.
+      if (url.pathname === '/device/rotate' && request.method === 'POST') {
+        const current = await registryCall<DeviceRecord | null>(env, { op: 'get', id: deviceId });
+        if (!current?.publicKey) return json({ error: 'only a device enrolled with a key pair can rotate its key' }, 400);
+        const { newPublicKey, proof } = await request.json<{ newPublicKey?: string; proof?: string }>().catch(() => ({}) as { newPublicKey?: string; proof?: string });
+        if (typeof newPublicKey !== 'string' || !PUBLIC_KEY.test(newPublicKey) || newPublicKey === current.publicKey) return json({ error: 'newPublicKey must be a different raw Ed25519 public key in base64url' }, 400);
+        if (!(await verifySignature(newPublicKey, rotationText(originOf(env), deviceId, newPublicKey), String(proof ?? '')))) return json({ error: 'the proof does not match the new key' }, 401);
+        await registryCall(env, { op: 'rotate', id: deviceId, publicKey: newPublicKey });
+        // Connections opened with the old key end now; the device reconnects with the new one.
+        await tunnel(env, deviceId).fetch('https://tunnel/disconnect', { method: 'POST' });
+        return json({ rotated: true });
       }
       if (url.pathname === '/device/revoke' && request.method === 'POST') {
         // The cutoff lives in the device's Durable Object, which is strongly consistent: every token issued before it stops working
@@ -362,11 +500,65 @@ export class DeviceTunnel extends DurableObject<Env> {
         try { old.close(4000, 'replaced by a newer connection'); } catch { /* already closing */ }
       }
       this.ctx.acceptWebSocket(pair[1]);
-      return new Response(null, { status: 101, webSocket: pair[0], headers: { 'sec-websocket-protocol': SUBPROTOCOL } });
+      const offered = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map((entry) => entry.trim());
+      return new Response(null, { status: 101, webSocket: pair[0], headers: { 'sec-websocket-protocol': offered.includes(PROTOCOL_V2) ? PROTOCOL_V2 : SUBPROTOCOL } });
     }
     if (url.pathname === '/connected') return json({ connected: Boolean(this.activeSocket()) });
+    if (url.pathname === '/disconnect' && request.method === 'POST') {
+      for (const socket of this.ctx.getWebSockets()) {
+        this.failSocket(socket, 503, 'The NAS Agent PC connection was ended by the relay.');
+        try { socket.close(4001, 'credential changed or device removed'); } catch { /* already closing */ }
+      }
+      return json({ disconnected: true });
+    }
+    // Replay protection for signed requests: a nonce is accepted once. Entries are kept as long as a timestamp can still be valid.
+    if (url.pathname === '/nonce' && request.method === 'POST') {
+      const { nonce } = await request.json<{ nonce?: string }>();
+      if (!nonce || !/^[a-f0-9]{32}$/.test(nonce)) return json({ fresh: false });
+      const key = `rn:${nonce}`;
+      if (await this.ctx.storage.get<number>(key)) return json({ fresh: false });
+      await this.ctx.storage.put(key, Date.now() + 2 * CLOCK_SKEW_MS + 60_000);
+      await this.sweepLater();
+      return json({ fresh: true });
+    }
+    // Sliding-window counters for rate limits (hub only). A refused event is not recorded, so a blocked source cannot extend its own block.
+    if (url.pathname === '/limit' && request.method === 'POST') {
+      const { key, limit, windowMs, count } = await request.json<{ key: string; limit: number; windowMs: number; count: boolean }>();
+      const now = Date.now();
+      const entry = await this.ctx.storage.get<{ at: number[]; until: number }>(`rl:${key}`);
+      const recent = (entry?.at ?? []).filter((at) => at > now - windowMs);
+      const allowed = recent.length < limit;
+      if (allowed && count) {
+        await this.ctx.storage.put(`rl:${key}`, { at: [...recent, now].slice(-1000), until: now + windowMs });
+        await this.sweepLater();
+      }
+      return json({ allowed });
+    }
+    // Enrollment challenges (hub only): made for one public key, removed by the first attempt to answer them.
+    if (url.pathname === '/challenge' && request.method === 'POST') {
+      const body = await request.json<{ op: string; nonce?: string; publicKey?: string; ttlMs?: number }>();
+      const key = `en:${body.nonce ?? ''}`;
+      if (body.op === 'create' && body.nonce && body.publicKey && body.ttlMs) {
+        await this.ctx.storage.put(key, { publicKey: body.publicKey, until: Date.now() + body.ttlMs });
+        await this.sweepLater();
+        return json(true);
+      }
+      if (body.op === 'consume' && body.nonce) {
+        const entry = await this.ctx.storage.get<{ publicKey: string; until: number }>(key);
+        if (!entry) return json(null);
+        await this.ctx.storage.delete(key);
+        return json(entry.until >= Date.now() ? { publicKey: entry.publicKey } : null);
+      }
+      return json(null);
+    }
     if (url.pathname === '/registry' && request.method === 'POST') {
-      const body = await request.json<{ op: string; id?: string; tokenSha256?: string; target?: string | null }>();
+      const body = await request.json<{ op: string; id?: string; tokenSha256?: string; publicKey?: string; target?: string | null; max?: number; cursor?: string }>();
+      // The operator's list: ids, how each device proves itself, and when it enrolled. Never a key or a token hash.
+      if (body.op === 'list') {
+        const page = await this.ctx.storage.list<{ tokenSha256?: string; publicKey?: string; createdAt: number; rotatedAt?: number }>({ prefix: 'dev:', limit: 200, ...(body.cursor ? { startAfter: `dev:${body.cursor}` } : {}) });
+        const devices = [...page].map(([key, value]) => ({ deviceId: key.slice(4), credential: value.publicKey ? 'key-pair' : 'legacy-token', createdAt: new Date(value.createdAt).toISOString(), ...(value.rotatedAt ? { rotatedAt: new Date(value.rotatedAt).toISOString() } : {}) }));
+        return json({ total: (await this.ctx.storage.get<number>('devcount')) ?? 0, devices, ...(devices.length === 200 ? { nextCursor: devices[199]!.deviceId } : {}) });
+      }
       // The owner alias: where the owner's own grants are served. Kept beside the device registry, in the strongly consistent hub.
       if (body.op === 'alias-get') return json({ alias: (await this.ctx.storage.get<string>('alias:owner')) ?? null });
       if (body.op === 'alias-set') {
@@ -375,20 +567,33 @@ export class DeviceTunnel extends DurableObject<Env> {
       }
       if (!body.id) return json(null);
       const key = `dev:${body.id}`;
-      const known = await this.ctx.storage.get<{ tokenSha256: string; createdAt: number }>(key);
-      if (body.op === 'get') return json(known ? { tokenSha256: known.tokenSha256 } : null);
+      const known = await this.ctx.storage.get<{ tokenSha256?: string; publicKey?: string; createdAt: number; rotatedAt?: number }>(key);
+      if (body.op === 'get') return json(known ? { ...(known.tokenSha256 ? { tokenSha256: known.tokenSha256 } : {}), ...(known.publicKey ? { publicKey: known.publicKey } : {}) } : null);
       if (body.op === 'remove') {
         if (!known) return json({ removed: false });
         await this.ctx.storage.delete(key);
         await this.ctx.storage.put('devcount', Math.max(0, ((await this.ctx.storage.get<number>('devcount')) ?? 1) - 1));
         return json({ removed: true });
       }
+      const max = Number.isInteger(body.max) && body.max! > 0 ? body.max! : DEFAULT_MAX_DEVICES;
       if (body.op === 'register' && body.tokenSha256) {
         if (known) return json({ status: known.tokenSha256 === body.tokenSha256 ? 'exists' : 'conflict' });
         const count = (await this.ctx.storage.get<number>('devcount')) ?? 0;
-        if (count >= MAX_DEVICES) return json({ status: 'full' });
+        if (count >= max) return json({ status: 'full' });
         await this.ctx.storage.put({ [key]: { tokenSha256: body.tokenSha256, createdAt: Date.now() }, devcount: count + 1 });
         return json({ status: 'created' });
+      }
+      if (body.op === 'register-key' && body.publicKey) {
+        if (known) return json({ status: known.publicKey === body.publicKey ? 'exists' : 'conflict' });
+        const count = (await this.ctx.storage.get<number>('devcount')) ?? 0;
+        if (count >= max) return json({ status: 'full' });
+        await this.ctx.storage.put({ [key]: { publicKey: body.publicKey, createdAt: Date.now() }, devcount: count + 1 });
+        return json({ status: 'created' });
+      }
+      if (body.op === 'rotate' && body.publicKey) {
+        if (!known?.publicKey) return json({ rotated: false });
+        await this.ctx.storage.put(key, { ...known, publicKey: body.publicKey, rotatedAt: Date.now() });
+        return json({ rotated: true });
       }
       return json(null);
     }
@@ -407,14 +612,15 @@ export class DeviceTunnel extends DurableObject<Env> {
       }
       if (body.op === 'get') return json((await load(body.id))?.record ?? null);
       if (body.op === 'approve') {
+        // Wrong codes are counted per device only. A count shared by all devices let a few of them lock approvals for everyone; with
+        // enrollment rate limited, five tries per device in ten minutes against a 40-bit code that lives ten minutes is negligible.
         const who = body.deviceId ?? OWNER;
         const mine = await failures(`f:${who}`);
-        const all = await failures('f:*');
-        if (mine.length >= DEVICE_FAIL_LIMIT || all.length >= GLOBAL_FAIL_LIMIT) return json({ locked: true });
+        if (mine.length >= DEVICE_FAIL_LIMIT) return json({ locked: true });
         const id = body.code ? await this.ctx.storage.get<string>(`c:${body.code}`) : undefined;
         const entry = await load(id);
         if (!id || !entry) {
-          await this.ctx.storage.put({ [`f:${who}`]: [...mine, Date.now()], 'f:*': [...all, Date.now()] });
+          await this.ctx.storage.put({ [`f:${who}`]: [...mine, Date.now()] });
           return json({ pending: null });
         }
         entry.record.status = 'approved';
@@ -472,6 +678,23 @@ export class DeviceTunnel extends DurableObject<Env> {
       return new Response(result.body, { status: result.status, headers: replyHeaders });
     }
     return json({ error: 'not found' }, 404);
+  }
+
+  /** Expired nonces, challenges and rate-limit windows are removed by an hourly alarm, set when the first of them is written. */
+  private async sweepLater(): Promise<void> {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + HOUR_MS);
+  }
+
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    let left = 0;
+    for (const prefix of ['rn:', 'en:', 'rl:']) {
+      const entries = await this.ctx.storage.list<number | { until: number }>({ prefix, limit: 1000 });
+      const expired = [...entries].filter(([, value]) => (typeof value === 'number' ? value : value.until) < now).map(([key]) => key);
+      left += entries.size - expired.length;
+      for (let index = 0; index < expired.length; index += 128) await this.ctx.storage.delete(expired.slice(index, index + 128));
+    }
+    if (left > 0) await this.ctx.storage.setAlarm(now + HOUR_MS);
   }
 
   webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): void {

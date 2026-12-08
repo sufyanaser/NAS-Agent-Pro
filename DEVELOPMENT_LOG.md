@@ -778,3 +778,14 @@ Record each coherent development or modification task here. Use the date in Asia
 - NOT VERIFIED: the live Worker's `ENROLL_KEY_SHA256` value; whether the published v0.3.0 asset installs (its size matches the bsdtar defect); dedicated secret scanner over history; `relay/test` e2e in this session.
 - Nothing pushed, released, deployed or deleted. The key rotation and the removal of the release asset are owner actions.
 - Remaining: all implementation phases in `PUBLIC_RELEASE_AUDIT.md` section 11.
+
+## 2026-12-08 (evening) — Claude (Claude Code session) — 0.4.0 phase 1: device key pairs, signed enrollment, no key in the installer
+
+- Branch `release/0.4.0-public-edition`. Owner's decision recorded: open enrollment with rate limits.
+- New: `src/device-identity.ts`, `relay/src/device-auth.ts`, `test/device-identity.test.ts`, `test/enroll-key.test.ts`, `relay/test/e2e-keypair.mjs`, `DEVICE_IDENTITY.md`.
+- Changed: `src/enroll.ts` (key enrollment, link switch, signed calls), `src/relay-client.ts` (signed connection), `src/daemon.ts` (identity on first start, follows the link switch), `src/cli.ts` (`remote-identity`, `remote-link`, `remote-unregister`, `remote-rotate-key`; signed `remote-status`, `remote-approve`, `remote-revoke`), `relay/src/index.ts` (v2 enrollment, limits, nonce store, rotation, operator endpoints, cleanup alarm, per-device approval lock only), `relay/wrangler.jsonc` (variables, comments), `relay/test/run-e2e.mjs` (runs both suites), `scripts/build-installer.mjs` and `scripts/installer-kit/Common.cs` (no key), `scripts/build-release.mjs` (allow-lists, content gate), `ui/electron/setup-probes.ts` (an install with an identity counts as enrolled), `docs/CHATGPT-CONNECTOR.md` (superseded note). Removed: `scripts/make-enroll-key.mjs`.
+- Why: audit findings A2, A5, A9 and sections 04 to 06 of the 0.4.0 brief.
+- Checks, actual results: root typecheck PASS, lint PASS, `npm test` 294/294 PASS; UI lint PASS, typecheck PASS, vitest 525/525 PASS; relay typecheck PASS; `node test/run-e2e.mjs` in `relay\` 50/50 and 43/43 PASS; `csc` compile of Setup and Uninstall with the new `Build` constants PASS.
+- Tests use synthetic keys only. The two real enrollment key files were not read by any code added here.
+- NOT VERIFIED: full installer build with the new gates; anything against the live relay (nothing was deployed).
+- Remaining: see `PROJECT_STATUS.md`.
