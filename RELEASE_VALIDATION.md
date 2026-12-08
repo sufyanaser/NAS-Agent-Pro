@@ -1,6 +1,6 @@
 # NAS Agent Pro 0.4.0 — Release Validation
 
-Run on 2026-12-08/09 on the build PC (Windows 11 Pro, Node v24.22.3), by a Claude Code session, on branch `release/0.4.0-public-edition`. Nothing was pushed, published or deployed.
+Run on 2026-12-08 on the build PC (Windows 11 Pro, Node v24.22.3), by a Claude Code session, on branch `release/0.4.0-public-edition`. Nothing was pushed, published or deployed.
 
 Status words: **PASS** (run, with the result shown), **FAIL**, **NOT VERIFIED** (not run, or cannot be run here), **BLOCKED** (needs a publisher action first). A test that was not run is never counted as passed.
 
@@ -166,3 +166,36 @@ Why the installer was not run: on this PC it replaces the installed 0.3.3 copy a
 ## 6. Known limits of this version
 
 See `SECURITY_ARCHITECTURE.md`, section 8. In short: a self-signed publisher certificate; DPAPI through Windows PowerShell; one relay on one account; one Windows user per PC; no automatic update check; uninstall does not unregister; token devices from earlier versions are not migrated.
+
+## 7. Added after the last review (same day)
+
+### 7.1 The first screen of a new install (`node ui/scripts/verify-connect.mjs --first-run`), 5/5 PASS
+
+A fresh window profile against a throwaway engine. Screenshots `ui\.verify\26` and `27`.
+
+| Check | Result |
+|---|---|
+| With the identity made, the first run opens the Connect screen with the "This PC" card | PASS |
+| That screen shows no developer command | PASS |
+| The window does not contact the relay on its first run | PASS |
+| The setup wizard's first step on a healthy install shows no developer command and contacts no relay | PASS |
+
+### 7.2 The setup wizard's relay step: FAIL (by code reading)
+
+`ui/src/setup/steps.ts`: for an install that is not linked, the wizard's step "Relay and ChatGPT" reports "needs attention" and offers the fix `node "<path>\cli.js" remote-status --config "<path>"`. A new user has no `node` on PATH, and the right action is **Link this PC** on the Connect screen. The same file offers `npm run build` when the command line is missing. The wizard is not the first screen once the identity exists, and it is reachable from Settings. Not fixed in this build (it needs a new build): the step should read the link state and point to the Connect screen.
+
+### 7.3 Relay authorization page
+
+The page a user sees in the browser printed a developer command (`npm run cli -- remote-approve …`, "inside the project folder"). Removed in `relay/src/index.ts`; the five relay suites pass again (18, 50, 53, 8, 3). Not deployed. The page is in Arabic only: a limit for users who do not read Arabic.
+
+### 7.4 The real window, rerun on the current build
+
+`node ui/scripts/verify-connect.mjs`: 19/19 PASS again after the last text change; screenshots 20 to 25 show the current build.
+
+### 7.5 Wording to correct in the next build (shipped in this one)
+
+`PUBLIC_INSTALLATION_GUIDE.md` says the installer's "Trust the NAS CodeWorks publisher" option removes the SmartScreen warning for later versions. That was not verified.
+
+### 7.6 Not done
+
+Brief section 09 asks for a review of the current official ChatGPT and Claude connector documentation before settling the authentication mechanism. No documentation was consulted in this session; the existing OAuth flow of the relay was kept as it was.

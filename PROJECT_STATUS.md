@@ -1,19 +1,20 @@
 # NAS Agent Pro — current status
 
-## 2026-12-09 — 0.4.0 Public Edition: built, signed and validated locally; NOT Public Ready (Claude Code session, branch `release/0.4.0-public-edition`)
+## 2026-12-08 (5, current) — 0.4.0 Public Edition: built, signed and validated locally; NOT Public Ready (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - **State.** Version 0.4.0. Installer `release\NAS-Agent-Pro-Setup-0.4.0.exe` built from `4242930` (210.0 MB, sha256 `2829ddb3a5b0ca851a80c2d2e65e7f604bc1f9fd346f60a4d5e42e7442888fcc`, channel stable, signed); update set in `release\channel-stable`. Local commits only: nothing pushed, published or deployed. The owner's summary is `FINAL_REPORT.md`.
 - **Superseded.** The first 0.4.0 build (`902c0a1`, sha256 `9ceaeb03...f616`) shipped internal documents inside the package; it is in `release\_superseded-0.4.0-902c0a1\` and must not be distributed. The 0.3.x installers, each with an enrollment key inside, are in `release\_older-builds-with-shared-key\`.
 - **What 0.4.0 is.** No key in the installer; each PC makes its own Ed25519 identity (DPAPI); nothing reaches the relay before the owner links the PC (engine, command line and window); signed enrollment and requests; relay limits, rotation, operator removal and ban; the approval countdown can only deny; signed update manifests with channels and downgrade protection; package by allow-list with content gates; secret scanner and CI gates.
 - **Documents.** `FINAL_REPORT.md`, `PUBLIC_RELEASE_AUDIT.md`, `SECURITY_ARCHITECTURE.md`, `DEVICE_IDENTITY.md`, `RELAY_OPERATIONS.md`, `PUBLIC_INSTALLATION_GUIDE.md`, `CHANGELOG.md`, `RELEASE_CHECKLIST.md`, `RELEASE_VALIDATION.md`.
 - **PASS.** Secret scan; audit 0; engine 315/315; relay five suites (18, 50, 53, 8, 3); window 543/543; build, content and package gates; signatures; packaged engine in a throwaway profile 22/22; installer file and update set with the packaged verifier 12/12; the real window against a throwaway engine 19/19. Details: `RELEASE_VALIDATION.md`.
-- **FAIL (expected, by code reading, not run).** Two Windows users on one PC: one machine-wide task name and one fixed port.
-- **NOT VERIFIED.** Running the installer and uninstaller; clean PC; second Windows user; two real accounts on a deployed relay; a real update; the window on screen; CI on GitHub.
+- **FAIL (by code reading, not run).** (a) Two Windows users on one PC: one machine-wide task name and one fixed port. (b) The setup wizard's relay step offers a developer command (`node …cli.js remote-status`) to an install that is not linked; the first screen of a new install (the Connect card) is correct. Both need a new build.
+- **NOT VERIFIED.** Running the installer and uninstaller; clean PC; two real accounts on a deployed relay; a real update; the native "Link this PC" dialog on screen; CI on GitHub. Not done: the review of current ChatGPT and Claude connector documentation (brief section 09).
+- **Deliverables.** `release\` in this worktree (ignored by Git), with a copy of the installer, its checksum and `channel-stable\` in `G:\PROJECTS\NAS Agent Pro\release\0.4.0\`.
 - **BLOCKED on the owner.** (1) The leaked enrollment key is still valid: delete `ENROLL_KEY_SHA256`, remove the `v0.3.0` asset. (2) Relay deployment: until it happens an installed 0.4.0 cannot enroll on the live relay. (3) Back up the update key at `%LOCALAPPDATA%\NAS CodeWorks\signing\update-signing-key.json` (made in this session; only its public half is in the repository).
 - **This PC.** The engine (2NAS) is still stopped and the task `NASAgentPro-Daemon` is Disabled, as the owner asked. The installed copy is still 0.3.3.
 - **Next.** The owner's decisions above; then `RELEASE_CHECKLIST.md` parts B and C on a second PC; then publishing (part D) only after the owner approves the readiness report.
 
-## 2026-12-08 (night) — 0.4.0 phase 1b: review fixes (Claude Code session, branch `release/0.4.0-public-edition`)
+## 2026-12-08 (4) — 0.4.0 phase 1b: review fixes (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - Fixed after review: the command line no longer sends anything while the link is off; a running daemon picks up a rotated key and reconnects; `remote-reset-identity yes` is the owner's way out of an unusable key; the daemon re-enrolls when the relay forgot the device. Details: `DEVICE_IDENTITY.md`.
 - Relay hardened: IPv6 /64 counts as one source, slot reserved before storing, counters in their own object, operator removal bans the key, idle enrollments evicted at capacity, `clock_skew` answer.
@@ -23,7 +24,7 @@
 - NOT VERIFIED: full installer build with the new gates. BLOCKED: relay deployment.
 - Unchanged for the owner: the leaked key is live until `ENROLL_KEY_SHA256` is deleted; the `v0.3.0` asset is still published; 2NAS is stopped on this PC.
 
-## 2026-12-08 (evening) — 0.4.0 phase 1: device key pairs, signed enrollment, no key in the installer (Claude Code session, branch `release/0.4.0-public-edition`)
+## 2026-12-08 (3) — 0.4.0 phase 1: device key pairs, signed enrollment, no key in the installer (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - Owner's decision: open enrollment bounded by rate limits. Design and limits: `DEVICE_IDENTITY.md`.
 - Daemon: every new install makes an Ed25519 key pair on first start (`src/device-identity.ts`), private key wrapped with DPAPI for the current Windows user, device id derived from the public key, never regenerated. The relay is contacted only while the owner's link switch is on (`remote-link on|off`, followed by the running daemon within 2 s). Enrollment and every later call and connection are signed (`src/enroll.ts`, `src/relay-client.ts`). New CLI: `remote-identity`, `remote-link`, `remote-unregister`, `remote-rotate-key`.
@@ -35,7 +36,7 @@
 - Not built yet: the window's link switch and first-run screen; deny-only approval countdown; signed update channels; CI gates; `cross-spawn` fix; migration of token devices; version bump to 0.4.0.
 - Still open for the owner: delete `ENROLL_KEY_SHA256` on the Worker and remove the `v0.3.0` asset (leak A1). 2NAS is still stopped on this PC.
 
-## 2026-12-08 (later) — public release audit for 0.4.0: publish path stopped (Claude Code session, branch `release/0.4.0-public-edition`)
+## 2026-12-08 (2) — public release audit for 0.4.0: publish path stopped (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - New branch `release/0.4.0-public-edition` from `fix/approval-window-pending` at `3d731b6`. Only documents changed. Full findings: `PUBLIC_RELEASE_AUDIT.md`.
 - FAIL, confirmed leak: the installer attached to the public GitHub release `v0.3.0` embeds the enrollment key dated 2026-11-30 (the repository is public). Owner actions, not done: delete or replace `ENROLL_KEY_SHA256` on the Worker; remove or replace the `v0.3.0` asset.
@@ -46,7 +47,7 @@
 - 2NAS is still stopped on this PC (task `NASAgentPro-Daemon` Disabled).
 - Next: owner rotates the leaked key and chooses what gates registration; then device key pair with DPAPI, signed enrollment in the relay (added beside the existing paths), deny-only countdown, package allow-list, signed update channels, CI gates.
 
-## 2026-12-08 — signed 0.3.3 installer rebuilt from `3d731b6` for other PCs; 2NAS stopped (Claude Code session, branch `fix/approval-window-pending`)
+## 2026-12-08 (1) — signed 0.3.3 installer rebuilt from `3d731b6` for other PCs; 2NAS stopped (Claude Code session, branch `fix/approval-window-pending`)
 
 - Owner's request: prepare the final build for installation on other PCs, then stop 2NAS. No source change. Worktree `daemon-unification` at `3d731b6`, clean tree. The main checkout (`integrate/stage-d-fixes`, 0.2.0) is 30 commits behind this branch.
 - Built with `node scripts/build-installer.mjs --rebuild-release`: `release\NAS-Agent-Pro-Setup-0.3.3.exe` (210.1 MB, sha256 `eabbdd9b842bbd5733742516f0664b430de3c8a03a894033592abf4435caf9d7`), portable zip, build report. Share folder `release\NAS-Agent-Pro-0.3.3-share\` holds the installer, its `.sha256`, the public certificate and an Arabic install note; no config, token, permissions file or loose enrollment key.

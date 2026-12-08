@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Public Edition (not released; built locally on 2026-12-09)
+## 0.4.0 — Public Edition (not released; built locally on 2026-12-08)
 
 The first version meant for PCs other than the publisher's. Nothing in it depends on the publisher's PC, accounts or keys.
 

@@ -757,7 +757,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - Stray folder `%LOCALAPPDATA%\Programs\NAS` (from the bad run) was kept because its creation time is not clearly from today; check and delete it by hand.
 - NOT VERIFIED: the auto-update on a real new push end to end (a second push after this one); the daemon config of the installed copy; signing of CI builds (unsigned by design).
 
-## 2026-12-08 — Claude (Claude Code session) — signed 0.3.3 installer rebuilt from 3d731b6 for other PCs; 2NAS stopped
+## 2026-12-08 (1) — Claude (Claude Code session) — signed 0.3.3 installer rebuilt from 3d731b6 for other PCs; 2NAS stopped
 
 - Branch `fix/approval-window-pending`, worktree `daemon-unification`, HEAD `3d731b6`, clean tree. No source file changed; only this log and `PROJECT_STATUS.md`.
 - Why: the owner asked for the final build for installation on other PCs. The signed `NAS-Agent-Pro-Setup-0.3.3.exe` already in `release\` was built from `f7a6792`, one commit before the approval-window fix that is installed on this PC.
@@ -768,7 +768,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - NOT VERIFIED: the installer was not run (it repoints the daemon task on the build PC); install on another PC; SmartScreen; ChatGPT link from another PC.
 - Not committed, not pushed, nothing published or deployed. Remaining: field install on a second PC; optional bump to 0.3.4; the shipped `README.md` template (`scripts/release-kit/README.release.md`) still says "Not code-signed" although this build is signed.
 
-## 2026-12-08 (later) — Claude (Claude Code session) — public release audit for v0.4.0; confirmed enrollment key leak
+## 2026-12-08 (2) — Claude (Claude Code session) — public release audit for v0.4.0; confirmed enrollment key leak
 
 - Branch `release/0.4.0-public-edition`, created from `fix/approval-window-pending` at `3d731b6`. Changed: `PUBLIC_RELEASE_AUDIT.md` (new), this log, `PROJECT_STATUS.md`. No source change.
 - Why: the owner's 0.4.0 Public Edition brief starts with an audit of the real project and forbids embedded secrets.
@@ -779,7 +779,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - Nothing pushed, released, deployed or deleted. The key rotation and the removal of the release asset are owner actions.
 - Remaining: all implementation phases in `PUBLIC_RELEASE_AUDIT.md` section 11.
 
-## 2026-12-08 (evening) — Claude (Claude Code session) — 0.4.0 phase 1: device key pairs, signed enrollment, no key in the installer
+## 2026-12-08 (3) — Claude (Claude Code session) — 0.4.0 phase 1: device key pairs, signed enrollment, no key in the installer
 
 - Branch `release/0.4.0-public-edition`. Owner's decision recorded: open enrollment with rate limits.
 - New: `src/device-identity.ts`, `relay/src/device-auth.ts`, `test/device-identity.test.ts`, `test/enroll-key.test.ts`, `relay/test/e2e-keypair.mjs`, `DEVICE_IDENTITY.md`.
@@ -790,7 +790,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - NOT VERIFIED: full installer build with the new gates; anything against the live relay (nothing was deployed).
 - Remaining: see `PROJECT_STATUS.md`.
 
-## 2026-12-08 (night) — Claude (Claude Code session) — 0.4.0 phase 1b: review fixes for consent, rotation, reset and relay limits
+## 2026-12-08 (4) — Claude (Claude Code session) — 0.4.0 phase 1b: review fixes for consent, rotation, reset and relay limits
 
 - Branch `release/0.4.0-public-edition`, after `c6946fd`. A review of phase 1 found three gaps against what `DEVICE_IDENTITY.md` claimed; all three are fixed and tested.
 - Consent: in key mode `remote-status`, `remote-approve`, `remote-revoke`, `remote-unregister` and `remote-rotate-key` now stop before any request while the link switch is off (`src/cli.ts`). Test runs the real command line against an address nothing listens on.
@@ -804,7 +804,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - Checks, actual results: root typecheck PASS, lint PASS, `npm test` 302/302 PASS; UI lint PASS, typecheck PASS, vitest 525/525 PASS; relay typecheck PASS; relay suites 18, 50, 53, 8, 3 PASS; content gate self-test 14/14 PASS.
 - NOT VERIFIED: full installer build with the new gates (next step); PowerShell Constrained Language Mode; anything against the live relay.
 
-## 2026-12-08 (late night) — Claude (Claude Code session) — 0.4.0 phase 2: deny-only countdown, dependency fix, secret scanner, CI gates
+## 2026-12-08 (5) — Claude (Claude Code session) — 0.4.0 phase 2: deny-only countdown, dependency fix, secret scanner, CI gates
 
 - Branch `release/0.4.0-public-edition`, after `a90c6e9`. antislop mode for the UI part: during (global preference).
 - Approval countdown (audit A8): time running out can only deny. `ui/shared/contracts.ts` drops the "approve" choice and its type; `ApprovalPopup.tsx` passes a literal `false` at zero; `Settings.tsx` loses the choice control and ties the hint to the switch; strings updated in Arabic and English. A countdown saved by 0.3.x as "approve" is switched off on load (not turned into "deny", which that owner never chose). The daemon's hint to clients no longer says a request may be approved by itself (`src/desktop-guard.ts`).
@@ -814,7 +814,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - Checks, actual results: root typecheck PASS, lint PASS, 302/302 PASS; UI lint PASS, typecheck PASS, 528/528 PASS (3 new); relay typecheck PASS; trial `build-release.mjs` at `a90c6e9` PASS (build gate, content gate, package gate; 4 scripts and 5 documents shipped; no owner identifier found in the staged folder).
 - NOT VERIFIED: the two workflows have not run on GitHub (nothing was pushed); the Settings screen was not looked at on screen after the control was removed.
 
-## 2026-12-09 — Claude (Claude Code session) — 0.4.0 phase 3: signed updates, channels, downgrade protection
+## 2026-12-08 (6) — Claude (Claude Code session) — 0.4.0 phase 3: signed updates, channels, downgrade protection
 
 - Branch `release/0.4.0-public-edition`, after `dc0f085`. Audit finding A6.
 - `src/updater.ts`: an update is accepted only with an Ed25519 signature by a pinned key over the manifest's exact bytes, for this product and this copy's own channel, with a higher version, an installer whose size and SHA-256 are the signed ones, and an Authenticode signer that is a pinned publisher certificate and not reported as altered. A SHA-256 published beside a file is never trusted by itself. Failed installs are counted per version (two attempts).
@@ -827,7 +827,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - Checks, actual results: `npm test` 314/314 PASS (12 new, including a real Authenticode read: node.exe, validly signed by another publisher, is refused); lint PASS; typecheck PASS; secret scan clean; content gate self-test 14/14.
 - NOT VERIFIED: a real update from one installed version to the next; `update-apply` end to end; no release exists on any channel yet. Automatic checking and a control in the window are not built.
 
-## 2026-12-09 (later) — Claude (Claude Code session) — 0.4.0 phase 4: the window's link switch and first-run state
+## 2026-12-08 (7) — Claude (Claude Code session) — 0.4.0 phase 4: the window's link switch and first-run state
 
 - Branch `release/0.4.0-public-edition`, after `ce87d56`. antislop mode: during (global preference). UI/UX Guardian: Safe Auto-Fix scope, existing components and classes only (`card`, `stack`, `kv`, `row`, `btn`, `muted`), no new tokens, no new dependency.
 - Connect screen (`ui/src/screens/Connect.tsx`): a "This PC" card for an install with its own key pair: engine state, device identity (first 8 characters), how the key is protected, link state, a hint, "Link this PC" / "Unlink this PC", and a link to Permissions. While the link is off the connector link, the approval form and the status question are not shown and the relay is not asked. An install with a device token from an earlier version keeps the screen it had.
@@ -838,7 +838,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - Checks, actual results: UI lint PASS, typecheck PASS, vitest 543/543 PASS (15 new: the card, linking, cancelling, unlinking, a refusal in words, identity not made yet, legacy install, the main-process consent flow, the command validation, no relay contact while unlinked), `npm --prefix ui run build` PASS; root typecheck PASS, lint PASS.
 - NOT VERIFIED: the card and the native dialog on screen (no installed 0.4.0 copy was run); RTL layout of the new card on screen; keyboard order on screen. Covered only by jsdom tests.
 
-## 2026-12-09 (end) — Claude (Claude Code session) — 0.4.0 built, signed and validated locally
+## 2026-12-08 (8) — Claude (Claude Code session) — 0.4.0 built, signed and validated locally
 
 - Branch `release/0.4.0-public-edition`. Version 0.4.0 at `902c0a1`; documents `SECURITY_ARCHITECTURE.md`, `PUBLIC_INSTALLATION_GUIDE.md`, `CHANGELOG.md`, `RELEASE_CHECKLIST.md`, `RELEASE_VALIDATION.md`; `scripts/verify-release.mjs` (runs the packaged engine in a throwaway profile).
 - Gates at `902c0a1`, all PASS: secret scan clean; `npm audit --omit=dev` 0 in root, `ui`, `relay`; content gate 14/14; root lint, typecheck, 314/314; relay typecheck and five suites (18, 50, 53, 8, 3); UI lint, typecheck, 543/543.
@@ -849,7 +849,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - BLOCKED on the owner: delete `ENROLL_KEY_SHA256` and remove the `v0.3.0` asset (the leaked key is still valid); approve the relay deployment; back up the update key.
 - Nothing pushed, published, deployed or deleted. The engine on this PC is still stopped (task `NASAgentPro-Daemon` Disabled).
 
-## 2026-12-09 (review round 2) — Claude (Claude Code session) — package documents, updater start, real window check, relay operations
+## 2026-12-08 (9, review round 2) — Claude (Claude Code session) — package documents, updater start, real window check, relay operations
 
 - Branch `release/0.4.0-public-edition`, after `2991cda`. A second review found that the first signed 0.4.0 build (commit `902c0a1`, sha256 `9ceaeb03...f616`) shipped `CHANGELOG.md`, `SECURITY_ARCHITECTURE.md` and `DEVICE_IDENTITY.md` inside the package. They describe the publisher's own relay, keys and open work (the leaked key still valid, the relay not deployed, where the update key is kept). That build is superseded and must not be distributed.
 - Fixed: the package ships three user documents only (`PUBLIC_INSTALLATION_GUIDE.md`, `INTERACTIVE-TOOLS.md`, `PERMISSIONS.md`). `DESKTOP-CONTROL.md` and `RELIABILITY.md` (the publisher's test records) no longer ship. `scripts/verify-release.mjs` checks the exact list and that no shipped document mentions the publisher's secrets, deployments or open statuses.
@@ -861,7 +861,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - Older installers that embed a shared key were moved to `release\_older-builds-with-shared-key\`.
 - Checks, actual results: secret scan clean; content gate 14/14; root lint PASS, typecheck PASS, 315/315 PASS; relay typecheck PASS; UI lint PASS, typecheck PASS, 543/543 PASS.
 
-## 2026-12-09 (final) — Claude (Claude Code session) — 0.4.0 rebuilt from 4242930; final report
+## 2026-12-08 (10) — Claude (Claude Code session) — 0.4.0 rebuilt from 4242930; final report
 
 - Rebuilt after the review fixes: `node scripts/build-installer.mjs --rebuild-release --channel stable` at `4242930`, clean tree. PASS: build gate, content gate, package gate, four binaries signed and timestamped. `release\NAS-Agent-Pro-Setup-0.4.0.exe`, 210.0 MB (220,249,568 bytes), sha256 `2829ddb3a5b0ca851a80c2d2e65e7f604bc1f9fd346f60a4d5e42e7442888fcc`.
 - `node scripts/release-kit/sign-update.mjs --channel stable`: `release\channel-stable\` rewritten for the new installer, key `772a2216dedcd1ea`. Not uploaded.
@@ -871,3 +871,13 @@ Record each coherent development or modification task here. Use the date in Asia
 - Documents: `RELEASE_VALIDATION.md` rewritten with the results of this build; `FINAL_REPORT.md` added (the headings the brief asks for, a status per item).
 - NOT VERIFIED and BLOCKED items are unchanged: see `FINAL_REPORT.md` sections 5 and 9.
 - Nothing pushed, published, deployed or deleted. The engine on this PC is still stopped; the installed copy is still 0.3.3.
+
+## 2026-12-08 (11) — Claude (Claude Code session) — first-run screen checked, wizard gap recorded, relay page, dates corrected
+
+- First run in the real window with a fresh profile (`node ui/scripts/verify-connect.mjs --first-run`): 5/5 PASS. With the identity made, the app opens the Connect screen with the "This PC" card, shows no developer command and contacts no relay.
+- FAIL recorded (code reading): the setup wizard's relay step (`ui/src/setup/steps.ts`) offers `node "<cli.js>" remote-status --config …` to an install that is not linked, and `npm run build` when the command line is missing. Not fixed in this build.
+- Relay: the authorization page no longer prints `npm run cli -- remote-approve …` (`relay/src/index.ts`). Relay typecheck PASS; five suites PASS again (18, 50, 53, 8, 3). Not deployed. The relay is not part of the installer, so the signed build is unchanged.
+- Real window rerun on the current build after the last text change: 19/19 PASS; screenshots 20 to 25 refreshed.
+- Dates: the whole session ran on 2026-12-08. Entries that said 2026-12-09, and the labels "evening", "night", "late night", were wrong and are now numbered (1) to (11).
+- The worktree's `release\enroll.key` was moved into `release\_older-builds-with-shared-key\` (not deleted). A copy of the 0.4.0 installer, its checksum, build report and `channel-stable\` is in the main checkout's `release\0.4.0\` (ignored by Git).
+- `RELEASE_VALIDATION.md` section 7 and `FINAL_REPORT.md` section 12 hold these additions, including what was not done: the review of current ChatGPT and Claude connector documentation.

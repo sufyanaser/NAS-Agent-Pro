@@ -1,6 +1,6 @@
 # NAS Agent Pro 0.4.0 Public Edition — Final Readiness Report
 
-2026-12-09. Branch `release/0.4.0-public-edition` (from `fix/approval-window-pending` at `3d731b6`). Written by a Claude Code session for the owner's decision. Status words: **PASS**, **FAIL**, **NOT VERIFIED**, **BLOCKED**.
+2026-12-08. Branch `release/0.4.0-public-edition` (from `fix/approval-window-pending` at `3d731b6`). Written by a Claude Code session for the owner's decision. Status words: **PASS**, **FAIL**, **NOT VERIFIED**, **BLOCKED**.
 
 ## Summary
 
@@ -13,7 +13,7 @@
 
 ## 1. Files changed
 
-70 files against `3d731b6`, this report included: 27 added, 42 modified, 1 deleted; about 5,000 lines added, 202 removed; 11 local commits, the last of which adds this report.
+70 files against `3d731b6`, this report included: 27 added, 42 modified, 1 deleted; about 5,000 lines added, 202 removed; local commits only (see section 7).
 
 | Area | Files |
 |---|---|
@@ -177,3 +177,17 @@ Before a 0.4.0 copy can link: delete `ENROLL_KEY_SHA256`, set `ADMIN_TOKEN_SHA25
 3. Whether to deploy the relay changes.
 4. Whether to keep or replace the update key, and where its backup goes.
 5. Whether to push the branch (that also runs CI for the first time).
+
+## 12. Added after the last review
+
+| Item | Status |
+|---|---|
+| The first screen of a new install opens the Connect card, shows no developer command and contacts no relay | PASS (real window, fresh profile, 5/5) |
+| The setup wizard's relay step offers `node …cli.js remote-status` to an unlinked install, and `npm run build` when the command line is missing | **FAIL** against brief section 08 (by code reading). Needs a new build |
+| The relay's authorization page printed a developer command | Fixed in `relay/src/index.ts`; relay suites pass; not deployed. The page is Arabic only |
+| Review of the current ChatGPT and Claude connector documentation (brief section 09) | **Not done.** The existing OAuth flow was kept |
+| The installation guide's sentence about the "trust publisher" option removing later warnings | NOT VERIFIED; to correct in the next build |
+| Deleting `ENROLL_KEY_SHA256` | Registered devices keep working. An install made by 0.2.x to 0.3.x, the one on this PC included, will try to register again every 60 seconds and log a 403 each time until it is upgraded |
+| Where the deliverables are | `G:\PROJECTS\NAS Agent Pro\.claude\worktrees\daemon-unification\release\` (ignored by Git, inside a worktree: removing the worktree removes them). A copy of the installer, its `.sha256` and `channel-stable\` is in `G:\PROJECTS\NAS Agent Pro\release\0.4.0\` |
+| Do not distribute | `release\_superseded-0.4.0-902c0a1\` and `release\_older-builds-with-shared-key\` |
+| Dates | The whole session ran on 2026-12-08; earlier entries dated 2026-12-09 were corrected |

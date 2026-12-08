@@ -1,6 +1,6 @@
 # NAS Agent Pro — Relay Operations
 
-What running the relay for public users means: what it is, what the operator is responsible for, what it costs to run, and its limits. Written from the code in `relay/` on 2026-12-09. **Prices are not quoted here**: they change, and they must be read from Cloudflare's own pricing pages by the operator before opening the relay to the public.
+What running the relay for public users means: what it is, what the operator is responsible for, what it costs to run, and its limits. Written from the code in `relay/` on 2026-12-08. **Prices are not quoted here**: they change, and they must be read from Cloudflare's own pricing pages by the operator before opening the relay to the public.
 
 Nothing in this document was deployed. The live relay still runs the earlier code.
 

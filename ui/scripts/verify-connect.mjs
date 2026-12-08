@@ -57,8 +57,10 @@ try {
   check('the throwaway engine is up and has made its identity', !!up && !!made);
   const deviceId = made ? JSON.parse(readFileSync(identityFile, 'utf8')).deviceId : '';
 
-  // A fresh profile would open the setup wizard first; these checks start from a completed setup.
-  writeFileSync(join(profile, 'ui-settings.json'), JSON.stringify({ setup: { completedAt: new Date().toISOString() } }));
+  // A fresh profile opens what a new user sees first. With --first-run that screen is captured and reported, and nothing else is checked;
+  // without it the checks start from a completed setup.
+  const firstRun = process.argv.includes('--first-run');
+  if (!firstRun) writeFileSync(join(profile, 'ui-settings.json'), JSON.stringify({ setup: { completedAt: new Date().toISOString() } }));
   const debugPort = 9400 + Math.floor(Math.random() * 400);
   const child = spawn(electronBinary, [uiDir, `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`], { cwd: uiDir, env, stdio: 'ignore' });
   await until(async () => { try { return (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).ok; } catch { return false; } }, 30_000);
@@ -73,6 +75,29 @@ try {
   const card = win.locator('section[aria-labelledby=connect-pc]');
   const overflow = () => win.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   const shot = (name) => win.screenshot({ path: join(shots, name) });
+
+  if (firstRun) {
+    await sleep(6000);
+    const hash = await win.evaluate(() => window.location.hash);
+    const DEVELOPER = /npm run [a-z]+|node\s+\S*cli\.js|wrangler\s+\S+|dist\\src\\cli\.js/gi;
+    const seen = (await win.locator('main').innerText()).replace(/\s+/g, ' ');
+    await shot('26-first-run-en.png');
+    console.log(`FIRST RUN opens: ${hash || '(no hash)'}`);
+    console.log(`FIRST RUN text: ${seen.slice(0, 900)}`);
+    const developer = seen.match(DEVELOPER) ?? [];
+    check('the first screen a new user sees shows no developer command', developer.length === 0, developer.slice(0, 4).join(' | '));
+    check('the window did not contact the relay on its first run', contacts === 0, `contacts=${contacts}`);
+    // The setup wizard is one click away (Settings), and is the first screen when the identity does not exist yet.
+    await go('#/setup');
+    await sleep(8000);
+    const wizard = (await win.locator('main').innerText()).replace(/\s+/g, ' ');
+    await shot('27-setup-wizard-en.png');
+    console.log(`WIZARD text: ${wizard.slice(0, 2600)}`);
+    const inWizard = wizard.match(DEVELOPER) ?? [];
+    check('the setup wizard shows no developer command on a healthy new install', inWizard.length === 0, [...new Set(inWizard)].slice(0, 6).join(' | '));
+    check('the wizard did not contact the relay while unlinked', contacts === 0, `contacts=${contacts}`);
+    throw new Error('first-run capture finished');
+  }
 
   // ---- 1. not linked ----
   await go('#/connect');
@@ -135,7 +160,7 @@ try {
   check('"Open Permissions" opens the Permissions screen', (await win.evaluate(() => window.location.hash)) === '#/permissions');
   check('no console or page errors during the run', consoleErrors.length === 0, consoleErrors.slice(0, 2).join(' | '));
 } catch (error) {
-  check('the run completed without an unexpected error', false, error instanceof Error ? error.message.slice(0, 220) : String(error));
+  if (!(error instanceof Error && error.message === 'first-run capture finished')) check('the run completed without an unexpected error', false, error instanceof Error ? error.message.slice(0, 220) : String(error));
 } finally {
   if (app) await app.close();
   try { engine.kill(); } catch { /* already gone */ }

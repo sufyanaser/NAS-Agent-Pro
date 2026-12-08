@@ -395,8 +395,6 @@ const DefaultHandler = {
 <p>رمز الموافقة:</p>
 <div class="code ltr" aria-label="رمز الموافقة">${code}</div>
 <p>افتح تطبيق NAS Agent Pro على حاسوبك، وأدخل الرمز في شاشة «ربط ChatGPT» ثم اضغط «موافقة».</p>
-<p class="muted">بديل لمن يعمل من سطر الأوامر، داخل مجلد المشروع:</p>
-<code>npm run cli -- remote-approve ${code} --config data\\config.json</code>
 <p class="muted">ينتهي الرمز خلال عشر دقائق. لا تُدخل أي كلمة مرور في هذه الصفحة.</p>
 <div class="status" role="status" aria-live="polite" id="status">بانتظار الموافقة من الحاسوب…</div>
 <form method="post" action="/authorize/complete" id="done"></form>`,

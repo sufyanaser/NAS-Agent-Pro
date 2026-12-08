@@ -197,7 +197,7 @@ Operating facts: the relay runs on the owner's Cloudflare account, and its origi
 
 One decision belongs to the owner and shapes step 3: what gates registration once the shared key is gone (open registration with limits on the owner's Cloudflare account, invitations issued by the owner, or a relay each user hosts).
 
-## 12. Status of each finding after the 0.4.0 work (2026-12-09)
+## 12. Status of each finding after the 0.4.0 work (2026-12-08, later the same day)
 
 Sections 0 to 11 above are the state found on 2026-12-08 and are kept as written. This table says what happened to each finding on the branch `release/0.4.0-public-edition`. Test results are in `RELEASE_VALIDATION.md`.
 
