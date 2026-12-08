@@ -13,7 +13,7 @@
 
 ## 1. Files changed
 
-69 files against `3d731b6`: 26 added, 42 modified, 1 deleted; 4,805 lines added, 202 removed; 10 local commits before this report.
+70 files against `3d731b6`, this report included: 27 added, 42 modified, 1 deleted; about 5,000 lines added, 202 removed; 11 local commits, the last of which adds this report.
 
 | Area | Files |
 |---|---|
@@ -128,7 +128,7 @@ Detail and the brief's full validation list: `RELEASE_VALIDATION.md`.
 | Item | State |
 |---|---|
 | Branch | `release/0.4.0-public-edition`, local only |
-| Against GitHub (`origin/claude/tool-setup-approval-03ee7f`) | 32 commits ahead, 0 behind; nothing pushed |
+| Against GitHub (`origin/claude/tool-setup-approval-03ee7f`) | 33 commits ahead, 0 behind; nothing pushed |
 | `develop` | An ancestor of this branch; can be fast-forwarded. Not moved |
 | Original branch `fix/approval-window-pending` | Unchanged at `3d731b6` |
 | Force push, deleted branches, rewritten history | None |
