@@ -837,3 +837,14 @@ Record each coherent development or modification task here. Use the date in Asia
 - Strings added in English and Arabic (`connect.en.ts`, `connect.ar.ts`), same keys.
 - Checks, actual results: UI lint PASS, typecheck PASS, vitest 543/543 PASS (15 new: the card, linking, cancelling, unlinking, a refusal in words, identity not made yet, legacy install, the main-process consent flow, the command validation, no relay contact while unlinked), `npm --prefix ui run build` PASS; root typecheck PASS, lint PASS.
 - NOT VERIFIED: the card and the native dialog on screen (no installed 0.4.0 copy was run); RTL layout of the new card on screen; keyboard order on screen. Covered only by jsdom tests.
+
+## 2026-12-09 (end) — Claude (Claude Code session) — 0.4.0 built, signed and validated locally
+
+- Branch `release/0.4.0-public-edition`. Version 0.4.0 at `902c0a1`; documents `SECURITY_ARCHITECTURE.md`, `PUBLIC_INSTALLATION_GUIDE.md`, `CHANGELOG.md`, `RELEASE_CHECKLIST.md`, `RELEASE_VALIDATION.md`; `scripts/verify-release.mjs` (runs the packaged engine in a throwaway profile).
+- Gates at `902c0a1`, all PASS: secret scan clean; `npm audit --omit=dev` 0 in root, `ui`, `relay`; content gate 14/14; root lint, typecheck, 314/314; relay typecheck and five suites (18, 50, 53, 8, 3); UI lint, typecheck, 543/543.
+- Build: `node scripts/build-installer.mjs --rebuild-release --channel stable`. PASS: build gate, content gate, package gate; four binaries signed and timestamped. `release\NAS-Agent-Pro-Setup-0.4.0.exe`, 210.1 MB, sha256 `9ceaeb03d665c1fb147d73ba5388cc346859af37d31d5b89a9264eebfc2bf616`. Byte search of the installer: neither enrollment key on this PC, and no `EnrollKey` field.
+- Update set: `node scripts/release-kit/sign-update.mjs --channel stable` wrote `release\channel-stable\` (manifest, signature, installer), signed with update key `772a2216dedcd1ea`, verified with the packaged verifier 8/8 (changed byte, missing signature, other channel, altered installer all refused). Not uploaded.
+- Packaged engine in a throwaway profile, `node scripts/verify-release.mjs`: 19/19 PASS (bundled runtime with no Node.js on PATH, identity made with real DPAPI, no relay contact before `remote-link on`, contact stops after `off`, identity unchanged after a restart).
+- NOT VERIFIED: the installer and uninstaller were not run (on this PC they replace the installed 0.3.3 and re-enable the engine task, and the owner asked for the engine to stay stopped); clean PC; second Windows user; two real accounts; a real update; the window on screen; CI on GitHub.
+- BLOCKED on the owner: delete `ENROLL_KEY_SHA256` and remove the `v0.3.0` asset (the leaked key is still valid); approve the relay deployment; back up the update key.
+- Nothing pushed, published, deployed or deleted. The engine on this PC is still stopped (task `NASAgentPro-Daemon` Disabled).
