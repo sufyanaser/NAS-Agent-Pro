@@ -58,6 +58,15 @@ export function devModeSpec(args: string[], projectRoot: string, configPath: str
   return { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000 };
 }
 
+/**
+ * The daemon command line for the remote link's own words only (remote-identity, remote-link on|off|status), with --config first.
+ * Used by the main process: reading is free, switching on comes only after the owner's native confirmation (electron/remote-link.ts).
+ */
+export function remoteLinkSpec(args: string[], projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
+  const ok = (args.length === 1 && args[0] === 'remote-identity') || (args.length === 2 && args[0] === 'remote-link' && (args[1] === 'on' || args[1] === 'off' || args[1] === 'status'));
+  return ok ? { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000, maxOutput: 2_000 } : null;
+}
+
 const PERMISSIONS_OUTPUT = 64 * 1024;
 const TOOLS_ARG = (PERMISSION_TOOLS as readonly string[]);
 
@@ -95,6 +104,10 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
     case 'dev-mode-off': return { command: node, args: [cli, '--config', configPath, 'dev-mode', 'off'], timeoutMs: 15_000 };
     // Switching on needs the owner's folder and consent, which only the main process can ask for (electron/dev-mode.ts): never a plain command.
     case 'dev-mode-on': return null;
+    // Turning the remote link off narrows what can reach this PC, so it is a plain command. Turning it on tells the relay this PC
+    // exists and lets linked connectors reach it: that needs the owner's native confirmation (electron/remote-link.ts).
+    case 'remote-link-off': return remoteLinkSpec(['remote-link', 'off'], projectRoot, configPath, node);
+    case 'remote-link-on': return null;
     // The permission requests widen or narrow what the daemon may do: they need the owner's native dialogs, so they are the main process's flow (electron/permissions.ts), never a plain command.
     case 'permissions-status': case 'permissions-import': case 'permissions-tool': case 'permissions-root-add': case 'permissions-root-remove':
     case 'permissions-discard': case 'permissions-approve': case 'permissions-revoke': return null;

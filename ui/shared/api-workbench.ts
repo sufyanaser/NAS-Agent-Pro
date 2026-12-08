@@ -58,6 +58,15 @@ export interface ConfigFlags {
 /** What the relay answered when the owner typed the code shown on its authorization page into the app. */
 export interface ConnectorApproval { approved: boolean; client: string }
 export interface RemoteStatus { deviceConnected: boolean; grants: number; origin: string | null }
+/**
+ * This PC's own identity for the relay, as `cli.js remote-identity` reports it: public facts only, read from local files, nothing sent.
+ * `mode` is "key" for an install with its own key pair and "legacy" for one that still carries a device token from an earlier version.
+ * `linked` is the owner's switch (null in legacy mode, which has none). `deviceId` is null until the daemon has made the identity.
+ */
+export interface ConnectorIdentity {
+  mode: 'key' | 'legacy'; deviceId: string | null; fingerprint: string | null; protection: string | null; createdAt: string | null;
+  rotationPending: boolean; linked: boolean | null;
+}
 /** The hub for the wizard: the health check (the same report and parser as the Computer screen's hub.health), or the plain server list. */
 export type HubReport =
   | ({ kind: 'health' } & HubHealthReport)
@@ -97,6 +106,7 @@ export type WorkbenchRequest =
   | { method: 'setup.hub'; health: boolean }                                                                    // hub_list_servers, or mcp_hub_status when health
   | { method: 'setup.desktop' }                                                                                 // desktop_status
   | { method: 'setup.task' }
+  | { method: 'connector.identity' }                                                                            // cli.js remote-identity (local files only)
   | { method: 'connector.approve'; code: string };                                                              // cli.js remote-approve <code>                                                                                   // Get-ScheduledTask, read-only
 
 export interface WorkbenchResults {
@@ -105,10 +115,10 @@ export interface WorkbenchResults {
   'activity.list': ActivityLog; 'activity.run': ActivityRun; 'activity.close': SessionRecord;
   'ws.runCancel': { cancelled: boolean }; 'ws.checkpoint': DaemonAnswer; 'ws.rollback': DaemonAnswer; 'ws.git': GitResult;
   'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': SetupDesktop; 'setup.task': ScheduledTask;
-  'connector.approve': ConnectorApproval;
+  'connector.approve': ConnectorApproval; 'connector.identity': ConnectorIdentity;
 }
 export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
-  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'connector.approve'] as const satisfies readonly (keyof WorkbenchResults)[];
+  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'connector.approve', 'connector.identity'] as const satisfies readonly (keyof WorkbenchResults)[];
 
 // ---- parsing helpers ---------------------------------------------------------------------------------------------------
 
@@ -243,6 +253,18 @@ export function parseRemoteStatus(output: string): RemoteStatus {
   try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('remote-status'); }
   if (!isObject(value) || typeof value.deviceConnected !== 'boolean') return fail('remote-status');
   return { deviceConnected: value.deviceConnected, grants: num(value.grants) ?? 0, origin: strOrNull(value.origin) };
+}
+
+export function parseConnectorIdentity(output: string): ConnectorIdentity {
+  let value: unknown;
+  try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('remote-identity'); }
+  if (!isObject(value) || (value.mode !== 'key' && value.mode !== 'legacy')) return fail('remote-identity');
+  const identity = isObject(value.identity) ? value.identity : {};
+  const link = isObject(value.link) ? value.link : null;
+  return {
+    mode: value.mode, deviceId: strOrNull(identity.deviceId), fingerprint: strOrNull(identity.publicKeyFingerprint), protection: strOrNull(identity.protection),
+    createdAt: strOrNull(identity.createdAt), rotationPending: identity.rotationPending === true, linked: link ? link.enabled === true : null,
+  };
 }
 
 export function parseApproval(output: string): ConnectorApproval {

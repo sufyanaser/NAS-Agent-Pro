@@ -160,7 +160,11 @@ describe('workbench requests reach exactly one daemon tool with exactly its argu
       remoteStatus: async () => ({ ok: true, value: { output: '{"deviceConnected":true,"grants":1,"origin":"https://relay.example"}' } }),
       scheduledTask: async () => ({ ok: false, error: 'Access is denied.' }),
       approve: async (code) => ({ ok: true, value: { output: code === 'ABCD2345' ? '{"approved":true,"client":"ChatGPT","redirectHost":"chatgpt.com"}' : '{"nope":1}' } }),
+      identity: async () => ({ ok: true, value: { output: '{"mode":"key","identity":{"deviceId":"0123456789abcdef0123456789abcdef","publicKeyFingerprint":"0123456789abcdef","protection":"dpapi-current-user","createdAt":"2026-12-08T10:00:00.000Z","rotationPending":false},"link":{"enabled":false},"connectorUrl":"https://relay.example/mcp"}' } }),
     };
+    expect((await run1({ method: 'connector.identity' }, {}, probes)).reply).toEqual({ ok: true, value: {
+      mode: 'key', deviceId: '0123456789abcdef0123456789abcdef', fingerprint: '0123456789abcdef', protection: 'dpapi-current-user', createdAt: '2026-12-08T10:00:00.000Z', rotationPending: false, linked: false } });
+    expect((await run1({ method: 'connector.identity' }, {})).reply).toMatchObject({ ok: false });
     expect((await run1({ method: 'connector.approve', code: 'ABCD2345' }, {}, probes)).reply).toEqual({ ok: true, value: { approved: true, client: 'ChatGPT' } });
     expect((await run1({ method: 'connector.approve', code: 'WXYZ6789' }, {}, probes)).reply).toMatchObject({ ok: false });
     expect((await run1({ method: 'setup.remote' }, {}, probes)).reply).toEqual({ ok: true, value: { deviceConnected: true, grants: 1, origin: 'https://relay.example' } });

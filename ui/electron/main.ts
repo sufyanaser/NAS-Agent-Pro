@@ -9,8 +9,9 @@ import { runControl } from './control.js';
 import { DaemonLink, resolveConnection } from './daemon-link.js';
 import { liveControlConfig } from './control-config.js';
 import { readAppBuild } from './instance.js';
-import { devModeSpec, ownerControlSpec, permissionsSpec } from './desktop-api.js';
+import { devModeSpec, ownerControlSpec, permissionsSpec, remoteLinkSpec } from './desktop-api.js';
 import { enableDeveloperMode } from './dev-mode.js';
+import { enableRemoteLink } from './remote-link.js';
 import { managePermissions, type PermissionsDeps } from './permissions.js';
 import { DUPLICATE_EXIT_CODE, duplicateNotice, logDuplicate, readInstance, userDataPath, writeInstance, type UiInstance } from './single-instance.js';
 import { validateControl } from '../shared/desktop-api.js';
@@ -102,6 +103,30 @@ function developerModeDeps(): Parameters<typeof enableDeveloperMode>[1] {
       return answer.response === 0;
     },
     refresh: () => link.refreshIdentity(),
+  };
+}
+
+/** The native side of "Link this PC": the owner's confirmation, naming the relay (electron/remote-link.ts decides the order). */
+function remoteLinkDeps(): Parameters<typeof enableRemoteLink>[0] {
+  const arabic = settings.load().language === 'ar' || (settings.load().language === 'system' && app.getLocale().toLowerCase().startsWith('ar'));
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  return {
+    run: (args) => {
+      const spec = remoteLinkSpec(args, projectRoot, controlConfigPath());
+      return spec ? runControl(spec) : Promise.resolve({ ok: false as const, error: 'Refused' });
+    },
+    confirm: async ({ relayHost }) => {
+      const options = {
+        type: 'question' as const, buttons: arabic ? ['ربط هذا الجهاز', 'إلغاء'] : ['Link this PC', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+        title: arabic ? 'ربط هذا الجهاز' : 'Link this PC',
+        message: arabic ? `ربط هذا الجهاز بالخادم الوسيط ${relayHost}؟` : `Link this PC to the relay ${relayHost}?`,
+        detail: arabic
+          ? 'سيسجَّل هذا الجهاز لدى الخادم الوسيط بمفتاحه العام، ويفتح اتصالاً صادراً إليه.\nلا يصل أحد إلى الجهاز بهذا وحده: كل حساب ChatGPT أو Claude يحتاج رمز موافقة تُدخله أنت هنا.\nما يُسمح به عن بُعد تحدده صفحة «الصلاحيات». يمكنك فصل الجهاز في أي وقت من هذه الشاشة.'
+          : 'This PC will register with the relay under its public key and open one outbound connection to it.\nThat alone lets nobody in: each ChatGPT or Claude account needs an approval code that you type here.\nWhat a linked account may do is set on the Permissions page. You can unlink this PC from this screen at any time.',
+      };
+      const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return answer.response === 0;
+    },
   };
 }
 
@@ -346,6 +371,11 @@ app.whenReady().then(() => {
     if (request !== null && typeof request === 'object' && request.method === 'dev-mode-on') {
       if (senderOf(event) !== 'main') return { ok: false, error: 'Developer Mode can be switched on from the main window only.' };
       return enableDeveloperMode(request.hours, developerModeDeps());
+    }
+    // Linking this PC to the relay is the owner's consent to be reachable: it is asked in a native dialog here, and only from the main window.
+    if (request !== null && typeof request === 'object' && request.method === 'remote-link-on') {
+      if (senderOf(event) !== 'main') return { ok: false, error: 'This PC can be linked from the main window only.' };
+      return enableRemoteLink(remoteLinkDeps());
     }
     // Permissions & Access: the owner's flow with native dialogs (electron/permissions.ts). The main window only; the companion, monitor and approval pages never manage permissions.
     if (request !== null && typeof request === 'object' && request.method.startsWith('permissions-')) {

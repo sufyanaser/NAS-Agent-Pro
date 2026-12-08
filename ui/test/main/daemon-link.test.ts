@@ -137,6 +137,8 @@ describe('DaemonLink', () => {
   });
 
   it('shows the relay as connected or disconnected from its public health endpoint', async () => {
+    // The owner's own copy: a device token from before key pairs existed, and no id file.
+    writeFileSync(join(dir, 'remote-device.token'), 'a'.repeat(64));
     const relay = await listen((request, reply) => { reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ deviceConnected: request.url === '/health' })); });
     const daemon = await listen((_request, reply) => { sse(reply); send(reply, 'hello', { version: 1, at: new Date().toISOString(), halted: false, tasks: {} }); });
     const link = makeLink(daemon, { remote: { relayUrl: `http://127.0.0.1:${relay}` } });
@@ -147,11 +149,45 @@ describe('DaemonLink', () => {
   it('asks the relay about this install\'s own device when it has a device id (an installed copy)', async () => {
     const id = 'c'.repeat(32);
     writeFileSync(join(dir, 'remote-device.id'), id);
+    writeFileSync(join(dir, 'remote-device.token'), 'b'.repeat(64));
     const relay = await listen((request, reply) => { reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ deviceConnected: request.url === `/health?d=${id}` })); });
     const daemon = await listen((_request, reply) => { sse(reply); send(reply, 'hello', { version: 1, at: new Date().toISOString(), halted: false, tasks: {} }); });
     const link = makeLink(daemon, { remote: { relayUrl: `http://127.0.0.1:${relay}` } });
     link.start();
     await waitFor(() => link.state.relay === 'connected');
+  });
+
+  it('an install with its own key pair does not contact the relay at all while the owner has not linked it', async () => {
+    const id = 'd'.repeat(32);
+    writeFileSync(join(dir, 'device-identity.json'), JSON.stringify({ version: 1, deviceId: id, publicKey: 'x', protectedPrivateKey: 'synthetic', protection: 'test', createdAt: '2026-12-08T10:00:00.000Z' }));
+    const asked: string[] = [];
+    const relay = await listen((request, reply) => { asked.push(String(request.url)); reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ deviceConnected: true })); });
+    const daemon = await listen((_request, reply) => { sse(reply); send(reply, 'hello', { version: 1, at: new Date().toISOString(), halted: false, tasks: {} }); });
+    const link = makeLink(daemon, { remote: { relayUrl: `http://127.0.0.1:${relay}` } });
+    link.start();
+    await waitFor(() => link.state.link === 'online');
+    await new Promise((done) => setTimeout(done, 150));
+    expect(asked).toEqual([]);
+    expect(link.state.relay).toBe('unknown');
+    link.stop();
+
+    // Once the owner turns the link on, the relay is asked about this device and no other.
+    writeFileSync(join(dir, 'remote-link.json'), JSON.stringify({ enabled: true }));
+    const linked = makeLink(daemon, { remote: { relayUrl: `http://127.0.0.1:${relay}` } });
+    linked.start();
+    await waitFor(() => linked.state.relay === 'connected');
+    expect(asked).toEqual([`/health?d=${id}`]);
+  });
+
+  it('a fresh install with no identity yet and no token does not contact the relay either', async () => {
+    const asked: string[] = [];
+    const relay = await listen((request, reply) => { asked.push(String(request.url)); reply.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ deviceConnected: true })); });
+    const daemon = await listen((_request, reply) => { sse(reply); send(reply, 'hello', { version: 1, at: new Date().toISOString(), halted: false, tasks: {} }); });
+    const link = makeLink(daemon, { remote: { relayUrl: `http://127.0.0.1:${relay}` } });
+    link.start();
+    await waitFor(() => link.state.link === 'online');
+    await new Promise((done) => setTimeout(done, 150));
+    expect(asked).toEqual([]);
   });
 });
 

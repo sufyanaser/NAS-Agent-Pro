@@ -13,18 +13,23 @@ const flags = (remote: Partial<ConfigFlags['remote']> = {}): ConfigFlags => ({
   computerUse: { enabled: false, allowedApps: [], screenCapture: false, manage: false, apps: {} },
 });
 
-function bridgeFor(handler: (request: ApiRequest) => ApiReply<unknown>, options: { firstRun?: boolean } = {}) {
+function bridgeFor(handler: (request: ApiRequest) => ApiReply<unknown>, options: { firstRun?: boolean; control?: (method: unknown) => ApiReply<{ output: string }> } = {}) {
   const requests: ApiRequest[] = [];
+  const controls: unknown[] = [];
   const bridge: NasBridge = {
     getSnapshot: async () => ({ state: ONLINE, feed: [], settings: { ...DEFAULT_SETTINGS, language: 'en' }, systemLanguage: 'en-US', firstRun: options.firstRun }),
     onState: () => () => undefined, onEvent: () => () => undefined, onSettings: () => () => undefined,
-    control: async () => ({ ok: true as const, value: { output: '' } }), openApp: () => undefined,
+    control: (async (method: unknown) => { controls.push(method); return options.control ? options.control(method) : { ok: true as const, value: { output: '' } }; }) as NasBridge['control'], openApp: () => undefined,
     companion: { getLayout: async () => ({ mode: 'compact' as const, edge: null }), onLayout: () => () => undefined, moveBy: () => undefined, drop: async () => ({ mode: 'compact' as const, edge: null }), setMode: async () => ({ mode: 'compact' as const, edge: null }), dock: async () => ({ mode: 'docked' as const, edge: 'right' as const }) },
     setSettings: async (next) => next,
     request: (async (request: ApiRequest) => { requests.push(request); return handler(request); }) as NasBridge['request'],
   };
-  return { bridge, requests };
+  return { bridge, requests, controls };
 }
+
+/** What `connector.identity` answers for an install with its own key pair. */
+const keyIdentity = (over: Record<string, unknown> = {}): ApiReply<unknown> => ({ ok: true, value: {
+  mode: 'key', deviceId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', fingerprint: 'a1b2c3d4e5f60718', protection: 'dpapi-current-user', createdAt: '2026-12-08T10:00:00.000Z', rotationPending: false, linked: false, ...over } });
 
 const handler = (over: Record<string, ApiReply<unknown>> = {}) => (request: ApiRequest): ApiReply<unknown> => {
   const answers: Record<string, ApiReply<unknown>> = {
@@ -83,6 +88,74 @@ describe('Connect ChatGPT screen', () => {
     await mount(bridgeFor(handler({ 'setup.config': { ok: true, value: flags({ configured: false, enrolled: false, relayHost: null }) } })), '#/connect');
     expect(await screen.findByText(/no remote section/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('an install that is not linked shows its own state and asks the relay nothing', async () => {
+    const f = bridgeFor(handler({ 'connector.identity': keyIdentity() }));
+    await mount(f, '#/connect');
+    expect(await screen.findByRole('heading', { name: 'This PC' })).toBeInTheDocument();
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.getByText('a1b2c3d4')).toBeInTheDocument();
+    expect(screen.queryByText('a1b2c3d4e5f60718293a4b5c6d7e8f90')).toBeNull();
+    expect(screen.getByText(/protected by Windows for your user account/)).toBeInTheDocument();
+    expect(screen.getByText('Off')).toBeInTheDocument();
+    expect(screen.getByText(/nothing about this PC is sent to the relay/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Link this PC' })).toBeEnabled();
+    // No link to paste, no approval form and no status question while the owner has not agreed.
+    expect(screen.queryByText('https://relay.example/mcp')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(f.requests.some((request) => request.method === 'setup.remote')).toBe(false);
+    expect(f.controls).toEqual([]);
+  });
+
+  it('linking goes through the owner control, and the steps appear once the link is on', async () => {
+    let linked = false;
+    const f = bridgeFor((request) => (request.method === 'connector.identity' ? keyIdentity({ linked }) : handler()(request)),
+      { control: () => { linked = true; return { ok: true, value: { output: '{"enabled":true}' } }; } });
+    await mount(f, '#/connect');
+    fireEvent.click(await screen.findByRole('button', { name: 'Link this PC' }));
+    expect(await screen.findByText('https://relay.example/mcp')).toBeInTheDocument();
+    expect(f.controls).toEqual([{ method: 'remote-link-on' }]);
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unlink this PC' })).toBeEnabled();
+    expect(await screen.findByText('This PC is connected to the relay.')).toBeInTheDocument();
+  });
+
+  it('when the owner cancels the confirmation nothing changes', async () => {
+    const f = bridgeFor(handler({ 'connector.identity': keyIdentity() }), { control: () => ({ ok: true, value: { output: '', canceled: true } as { output: string } }) });
+    await mount(f, '#/connect');
+    fireEvent.click(await screen.findByRole('button', { name: 'Link this PC' }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByText('Off')).toBeInTheDocument();
+    expect(screen.queryByText('https://relay.example/mcp')).toBeNull();
+    expect(screen.queryByText(/The link was not changed/)).toBeNull();
+  });
+
+  it('a linked install can be unlinked at once, and a refusal is shown in words', async () => {
+    let linked = true;
+    const f = bridgeFor((request) => (request.method === 'connector.identity' ? keyIdentity({ linked }) : handler()(request)),
+      { control: (method) => ((method as { method: string }).method === 'remote-link-off' ? (linked = false, { ok: true, value: { output: '{"enabled":false}' } }) : { ok: false, error: 'Refused' }) });
+    await mount(f, '#/connect');
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlink this PC' }));
+    expect(await screen.findByRole('button', { name: 'Link this PC' })).toBeInTheDocument();
+    expect(f.controls).toEqual([{ method: 'remote-link-off' }]);
+    expect(screen.queryByText('https://relay.example/mcp')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Link this PC' }));
+    expect(await screen.findByText('The link was not changed: Refused')).toBeInTheDocument();
+  });
+
+  it('before the engine has made the identity, linking is not offered yet', async () => {
+    await mount(bridgeFor(handler({ 'connector.identity': keyIdentity({ deviceId: null, fingerprint: null, protection: null, createdAt: null }) })), '#/connect');
+    expect(await screen.findByText(/The engine makes it the first time it starts/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Link this PC' })).toBeDisabled();
+  });
+
+  it('an install from an earlier version (device token) keeps the screen it had: no switch, the steps as before', async () => {
+    const f = bridgeFor(handler({ 'connector.identity': { ok: true, value: { mode: 'legacy', deviceId: null, fingerprint: null, protection: null, createdAt: null, rotationPending: false, linked: null } } }));
+    await mount(f, '#/connect');
+    expect(await screen.findByText('https://relay.example/mcp')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'This PC' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Link this PC' })).toBeNull();
   });
 
   it('on the first run an enrolled install opens this screen, not the setup wizard', async () => {

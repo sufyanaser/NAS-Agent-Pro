@@ -287,14 +287,37 @@ export class DaemonLink extends EventEmitter {
     } catch { /* the feed stays authoritative; capabilities are refreshed on the next task event */ }
   }
 
+  /**
+   * Which device to ask the relay about, or null when the relay must not be asked at all.
+   *  - An install with its own key pair (0.4.0 on): only while the owner's link switch is on, and then about its own device id. While
+   *    the link is off the window contacts the relay no more than the daemon does, so nothing about this PC reaches it before consent.
+   *  - An install with a device token from an earlier version: its id file, as before; the owner's own copy has none and asks plainly.
+   */
+  private relayQuery(): string | null {
+    if ('error' in this.connection) return null;
+    const dir = this.connection.stateDir;
+    const identityFile = join(dir, 'device-identity.json');
+    if (existsSync(identityFile) || !existsSync(join(dir, 'remote-device.token'))) {
+      try {
+        if ((JSON.parse(readFileSync(join(dir, 'remote-link.json'), 'utf8')) as { enabled?: unknown }).enabled !== true) return null;
+        // Only the public device id is read; the key in the same file is never touched here.
+        const id = String((JSON.parse(readFileSync(identityFile, 'utf8')) as { deviceId?: unknown }).deviceId ?? '');
+        return /^[a-f0-9]{32}$/.test(id) ? `/health?d=${id}` : null;
+      } catch { return null; }
+    }
+    const idFile = join(dir, 'remote-device.id');
+    const id = existsSync(idFile) ? readFileSync(idFile, 'utf8').trim() : '';
+    return /^[a-f0-9]{32}$/.test(id) ? `/health?d=${id}` : '/health';
+  }
+
   /** The relay's public health endpoint tells whether the PC tunnel is up, including at the moment the UI starts. */
   private async pollRelay(): Promise<void> {
     if (this.stopped || 'error' in this.connection || !this.connection.relayUrl) return;
+    const query = this.relayQuery();
+    // Not linked: the relay is not asked, and the tunnel is reported as unknown (not as a fault).
+    if (query === null) { this.update({ relay: 'unknown' }); return; }
     try {
-      // An installed copy has its own device id on the shared relay; the owner's copy has none and asks about the owner's device.
-      const idFile = join(this.connection.stateDir, 'remote-device.id');
-      const id = existsSync(idFile) ? readFileSync(idFile, 'utf8').trim() : '';
-      const response = await this.fetcher(new URL(/^[a-f0-9]{32}$/.test(id) ? `/health?d=${id}` : '/health', this.connection.relayUrl), { signal: AbortSignal.timeout(8_000) });
+      const response = await this.fetcher(new URL(query, this.connection.relayUrl), { signal: AbortSignal.timeout(8_000) });
       const body = (await response.json()) as { deviceConnected?: unknown };
       this.update({ relay: body.deviceConnected === true ? 'connected' : 'disconnected' });
     } catch { this.update({ relay: 'unknown' }); }

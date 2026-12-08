@@ -1,7 +1,7 @@
 import type { ApiReply } from '../shared/api.js';
 import {
   type GitOperation, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseFileText, parseGit, parseListing, parseLocalCapabilities,
-  parseActivity, parseActivityRun, parseApproval, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
+  parseActivity, parseActivityRun, parseApproval, parseConnectorIdentity, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
 } from '../shared/api-workbench.js';
 import { readDesktopStatus, readHubHealth, readHubServers } from './daemon-reads.js';
 import type { SetupProbes } from './setup-probes.js';
@@ -121,6 +121,7 @@ export function validateWorkbenchRequest(value: unknown): WorkbenchRequest | nul
     case 'setup.desktop': return { method: 'setup.desktop' };
     case 'setup.task': return { method: 'setup.task' };
     case 'setup.hub': return { method: 'setup.hub', health: raw.health === true };
+    case 'connector.identity': return { method: 'connector.identity' };
     case 'connector.approve': {
       const code = typeof raw.code === 'string' ? raw.code.toUpperCase().replace(/-/g, '') : '';
       return /^[A-Z0-9]{8}$/.test(code) ? { method: 'connector.approve', code } : null;
@@ -210,6 +211,12 @@ export async function handleWorkbenchApi(request: WorkbenchRequest, call: CallTo
         const reply = await probes.approve(request.code);
         if (!reply.ok) return reply;
         return { ok: true, value: parseApproval(reply.value.output) };
+      }
+      case 'connector.identity': {
+        if (!probes) throw new Error('This check is not available in this window.');
+        const reply = await probes.identity();
+        if (!reply.ok) return reply;
+        return { ok: true, value: parseConnectorIdentity(reply.value.output) };
       }
       case 'setup.config': case 'setup.remote': case 'setup.task': {
         if (!probes) throw new Error('This check is not available in this window.');

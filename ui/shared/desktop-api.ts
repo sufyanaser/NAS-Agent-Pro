@@ -109,7 +109,9 @@ export type DesktopControl =
   | { method: 'desktop-approve'; id: string }     // cli.js desktop-approve <uuid>
   | { method: 'desktop-deny'; id: string }        // cli.js desktop-deny <uuid>
   | { method: 'dev-mode-off' }                    // cli.js dev-mode off, at once
-  | { method: 'dev-mode-on'; hours: number };     // only the length: the main process asks the owner for the folder and the consent (electron/dev-mode.ts), then runs cli.js dev-mode on
+  | { method: 'dev-mode-on'; hours: number }      // only the length: the main process asks the owner for the folder and the consent (electron/dev-mode.ts), then runs cli.js dev-mode on
+  | { method: 'remote-link-off' }                 // cli.js remote-link off, at once: this PC leaves the relay's reach
+  | { method: 'remote-link-on' };                 // the main process asks the owner in a native dialog (electron/remote-link.ts), then runs cli.js remote-link on
 /** The permission requests (shared/permissions.ts) go through the same channel: the main process handles them, with native dialogs for everything that widens access. */
 export type ControlRequest = 'halt' | 'resume' | DesktopControl | PermissionsControl;
 
@@ -127,6 +129,8 @@ export function validateControl(value: unknown): ControlRequest | null {
   switch (raw.method) {
     case 'desktop-resume': return { method: 'desktop-resume' };
     case 'dev-mode-off': return { method: 'dev-mode-off' };
+    case 'remote-link-off': return { method: 'remote-link-off' };
+    case 'remote-link-on': return { method: 'remote-link-on' };
     case 'dev-mode-on': return Number.isInteger(raw.hours) && (raw.hours as number) >= 1 && (raw.hours as number) <= MAX_DEV_HOURS ? { method: 'dev-mode-on', hours: raw.hours as number } : null;
     case 'desktop-stop': {
       if (raw.reason === undefined) return { method: 'desktop-stop' };

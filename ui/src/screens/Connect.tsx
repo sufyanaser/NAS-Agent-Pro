@@ -10,11 +10,27 @@ const CODE = /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/;
  * The link is the relay in this PC's configuration plus /mcp; the approval goes to the relay through the daemon's own command line.
  */
 export function Connect(): ReactNode {
-  const { request, t, num } = useApp();
+  const { request, bridge, state, t, num } = useApp();
   const config = useRemote('connect.config', () => request({ method: 'setup.config' }), true);
   const relayHost = config.data?.remote.relayHost ?? null;
   const configured = config.data?.remote.configured === true && relayHost !== null;
-  const status = useRemote('connect.status', () => request({ method: 'setup.remote' }), configured, true);
+  // This PC's own identity and the owner's link switch: local facts, read without contacting the relay.
+  const identity = useRemote('connect.identity', () => request({ method: 'connector.identity' }), configured, true);
+  // An install with its own key pair talks to the relay only while the owner's switch is on. Until then the relay is not asked anything.
+  const keyInstall = identity.data?.mode === 'key';
+  const linked = !keyInstall || identity.data?.linked === true;
+  const status = useRemote('connect.status', () => request({ method: 'setup.remote' }), configured && identity.data !== undefined ? linked : configured && identity.error !== undefined, true);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const setLink = (on: boolean): void => {
+    if (!bridge) return;
+    setLinkBusy(true); setLinkError(null);
+    // Linking is confirmed by the owner in a native dialog that the main process shows; unlinking takes effect at once.
+    void bridge.control({ method: on ? 'remote-link-on' : 'remote-link-off' }).then((reply) => {
+      if (!reply.ok) setLinkError(reply.error);
+      identity.reload(); status.reload();
+    }).finally(() => setLinkBusy(false));
+  };
   const [code, setCode] = useState('');
   const [result, setResult] = useState<{ kind: 'ok'; client: string } | { kind: 'error'; message: string } | { kind: 'invalid' } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,7 +49,30 @@ export function Connect(): ReactNode {
       <p className="page-intro">{t('connect.intro')}</p>
       {config.error ? <p className="notice" role="alert">{t('common.error')} {config.error}</p> : null}
       {config.data && !configured ? <p className="notice" role="note">{t('connect.notConfigured')}</p> : null}
-      {configured ? (
+      {configured && keyInstall && identity.data ? (
+        <section className="card stack" aria-labelledby="connect-pc">
+          <h2 id="connect-pc">{t('connect.pc')}</h2>
+          <dl className="kv">
+            <dt>{t('connect.pcEngine')}</dt>
+            <dd>{state.link === 'online' ? t('connect.pcEngineOn') : t('connect.pcEngineOff')}</dd>
+            <dt>{t('connect.pcIdentity')}</dt>
+            <dd>{identity.data.deviceId ? <bdi className="ltr mono">{identity.data.deviceId.slice(0, 8)}</bdi> : t('connect.pcIdentityPending')}</dd>
+            <dt>{t('connect.pcKey')}</dt>
+            <dd>{identity.data.deviceId === null ? t('connect.pcKeyPending') : identity.data.protection === 'dpapi-current-user' ? t('connect.pcKeyWindows') : <bdi className="ltr mono">{identity.data.protection}</bdi>}</dd>
+            <dt>{t('connect.pcLink')}</dt>
+            <dd>{linked ? t('connect.pcLinkOn') : t('connect.pcLinkOff')}</dd>
+          </dl>
+          <p className="muted">{linked ? t('connect.pcLinkedHint') : t('connect.pcUnlinkedHint')}</p>
+          <div className="row">
+            <button type="button" className="btn" disabled={linkBusy || (!linked && identity.data.deviceId === null)} onClick={() => setLink(!linked)}>
+              {linkBusy ? t('connect.pcWorking') : linked ? t('connect.pcUnlink') : t('connect.pcLinkAction')}
+            </button>
+            <a className="btn" href="#/permissions">{t('connect.pcPermissions')}</a>
+          </div>
+          <p role="status" aria-live="polite">{linkError ? t('connect.pcLinkFailed', { error: linkError }) : null}</p>
+        </section>
+      ) : null}
+      {configured && linked ? (
         <>
           <section className="card stack" aria-labelledby="connect-step1">
             <h2 id="connect-step1">{t('connect.step1')}</h2>
