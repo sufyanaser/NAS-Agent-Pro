@@ -4,8 +4,8 @@
 // Usage: node scripts/build-macos.mjs --arch arm64|x64 [--channel developer|beta|stable] [--out release] [--skip-build] [--allow-dirty]
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { FORBIDDEN_NAME, buildContext, findDeveloperData, needlesFor, scanText } from './release-kit/content-gate.mjs';
 
 const PACKAGER = '@electron/packager@19.0.5';
@@ -50,6 +50,27 @@ const fail = (title, problems) => {
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exit(1);
 };
+
+function auditBundleSymlinks(bundle) {
+  const problems = [];
+  const pending = [bundle];
+  while (pending.length) {
+    const folder = pending.pop();
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isSymbolicLink()) {
+        const target = readlinkSync(path);
+        const resolved = resolve(dirname(path), target);
+        let exists = false;
+        try { statSync(path); exists = true; } catch { /* dangling */ }
+        const inside = resolved === bundle || resolved.startsWith(bundle + sep);
+        console.log(`bundle symlink ${relative(bundle, path)} -> ${target} (resolvedInside=${inside}, exists=${exists})`);
+        if (!inside || !exists) problems.push(`${relative(bundle, path)} -> ${target} (inside=${inside}, exists=${exists})`);
+      } else if (entry.isDirectory()) pending.push(path);
+    }
+  }
+  if (problems.length) fail('invalid symbolic link destinations in Electron bundle', problems);
+}
 
 // Before packaging: root package.json, ui/package.json, daemon and UI builds must all match HEAD and the same version.
 function gateSources() {
@@ -260,6 +281,7 @@ run('npx', ['--yes', PACKAGER, ui, 'NAS Agent Pro', '--platform=darwin', `--arch
 const appBundle = join(work, `NAS Agent Pro-darwin-${arch}`, 'NAS Agent Pro.app');
 if (!existsSync(appBundle)) { console.error(`Missing packaged app: ${appBundle}`); process.exit(1); }
 gatePackage(appBundle, expectedIcnsHash);
+auditBundleSymlinks(appBundle);
 
 // 5. Stamp VERSION.json & default config template inside Resources BEFORE code signing so the signature seal stays intact.
 const resDir = join(appBundle, 'Contents', 'Resources');
@@ -287,7 +309,9 @@ run('codesign', ['--verify', '--deep', '--strict', appBundle]);
 // 6. Create .dmg with Applications symlink
 const dmgStage = join(work, 'dmg-stage');
 mkdirSync(dmgStage, { recursive: true });
-cpSync(appBundle, join(dmgStage, 'NAS Agent Pro.app'), { recursive: true });
+  const stagedApp = join(dmgStage, 'NAS Agent Pro.app');
+cpSync(appBundle, stagedApp, { recursive: true, verbatimSymlinks: true });
+run('codesign', ['--verify', '--deep', '--strict', stagedApp]);
 run('ln', ['-s', '/Applications', join(dmgStage, 'Applications')]);
 mkdirSync(outRoot, { recursive: true });
 const dmgPath = join(outRoot, `NAS-Agent-Pro-${pkg.version}-mac-${arch}.dmg`);
