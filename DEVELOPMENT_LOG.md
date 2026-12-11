@@ -2,6 +2,25 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-11 (2) — Antigravity — Flagship Product Website Redesign Preview (Not Deployed)
+
+- **Branch:** `develop` (local commit only; NOT pushed and NOT deployed to Cloudflare production pending separate owner approval).
+- **Changed area:**
+  - `relay/scripts/sync-portal-assets.mjs` (new): hash-verified build-time asset embedder extracting exact PNG slices (`256/48/32`) from canonical `ui/build/nas-agent-pro.ico` (SHA-256 `618d0c4db6642ada9099e630d991e4501509ec9a3799f67a13c6c19c2b9ce44a`), compositing canonical `1200x630` `/og-image.png`, bundling real isolated Electron UI screenshots (`proof-en.jpg` 49 KB, `proof-ar.jpg` 43 KB), and bundling local GSAP `3.15.1` (`73 KB`) into `relay/src/portal-assets.ts`.
+  - `relay/src/portal-styles.ts` (new): obsidian-graphite flagship design system derived from canonical icon palette (`#080c12`, `#45e3d0` / `#2dd4bf`, `#f59e0b`), `Plus Jakarta Sans` + `IBM Plex Sans Arabic` + `JetBrains Mono`, 69.6px desktop H1 scale, logical RTL/LTR mirroring, mobile drawer, focus rings, `[hidden]` enforcement, and `prefers-reduced-motion` support.
+  - `relay/src/portal-demo.ts` (new): client-side sandbox interactive execution demo (4 clients × 4 scenarios including interactive Approve/Deny/30s-Timeout gate, zero network calls), GSAP entrance/pulse gated on `!prefers-reduced-motion`, keyboard-accessible tabs (Arrow/Home/End), copy buttons, and mobile drawer Escape dismissal.
+  - `relay/src/portal.ts` (rewritten): full bilingual flagship landing page + unified subpages (`/downloads`, `/activate`, `/connect`, `/devices`, `/permissions`, `/privacy`, `/terms`, `/support`), canonical icon & OG/manifest/asset routes, CSP updated to allow Cloudflare Web Analytics beacon without console errors, honest signing/verification labels, and preserved `/updates` proxy. `relay/src/index.ts` untouched.
+- **Checks (actual):**
+  - `npm run typecheck`, `npm run lint`, `npm --prefix relay run typecheck`, `node scripts/secret-scan.mjs`: **PASS**.
+  - `relay/test/run-e2e.mjs`: **PASS** (5/5 suites: 18/50/53/8/3).
+  - Playwright full QA against isolated `wrangler dev --local` preview (`http://127.0.0.1:8788`):
+    - Route regression matrix: **PASS** (28/28).
+    - Responsive matrix (`360/390/768/1024/1440/1920` × EN/AR): **PASS** (12/12, 0px horizontal overflow after fixing `[hidden]`, grid `min-width:0`, `.trace-row` wrap, and `1100px` header collapse).
+    - Interactive verification (Hero clients/scenarios/approval gate with 0 backend calls, Integration tabs keyboard, Copy URL, Language switch + persistence, Mobile drawer + Escape): **PASS** (6/6).
+    - Accessibility, `prefers-reduced-motion: reduce`, internal link crawl (13/13), 0 console/page/request errors: **PASS**.
+    - Lab vitals (local preview only): `LCP 652ms`, `CLS 0.0051` (down from `0.1515` after reserving `.trace-list` / `.prompt-bubble` height).
+- **NOT VERIFIED / Blocker:** Production deployment (`wrangler deploy`), real mobile iOS/Safari device check, production field CrUX metrics — held awaiting separate owner approval.
+
 ## 2026-12-11 — Antigravity — v0.4.1 Production Consolidation, agent.nascw.net Portal, Cross-Platform & Centralized Updates
 
 - **Branch:** `develop` (consolidated via `--ff-only` from `release/0.4.0-public-edition` `c4b28e4`; prior uncommitted edits on `integrate/stage-d-fixes` preserved in `stash@{0}`).

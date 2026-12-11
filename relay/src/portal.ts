@@ -1,5 +1,9 @@
-// Official NAS Agent Pro (2NAS) web portal, activation hub, downloads, and centralized signed update service.
+// Official NAS Agent Pro (2NAS) flagship product website, activation portal, downloads, and centralized signed update service.
 // Served on https://agent.nascw.net (Cloudflare Workers Custom Domain) by the production relay Worker.
+// All protocol routes (/mcp, /authorize, /token, /register, /device/*, /admin/*, /health, /.well-known/*) remain untouched in index.ts.
+import { GSAP_MIN_JS, ICON_256_PNG, ICON_48_PNG, ICON_ICO, OG_IMAGE_PNG, PROOF_AR_JPG, PROOF_EN_JPG } from './portal-assets';
+import { PORTAL_CLIENT_JS } from './portal-demo';
+import { PORTAL_CSS } from './portal-styles';
 
 export interface PortalEnv {
   GITHUB_REPO?: string;
@@ -9,11 +13,7 @@ const DEFAULT_REPO = 'sufyanaser/NAS-Agent-Pro';
 const SAFE_CHANNEL = /^(stable|beta|developer)$/;
 const SAFE_UPDATE_FILE = /^(?:update-(?:stable|beta|developer)\.json(?:\.sig)?|SHA256SUMS\.txt|NAS-Agent-Pro-Setup-\d{1,5}\.\d{1,5}\.\d{1,5}(?:-win-x64)?\.exe|NAS-Agent-Pro-\d{1,5}\.\d{1,5}\.\d{1,5}-mac-(?:arm64|x64)\.dmg)$/;
 
-// Official NASai icon (67x67 PNG from unmodified brand assets, preserved from relay favicon work).
-export const ICON_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAEMAAABDCAYAAADHyrhzAAAACXBIWXMAAAsTAAALEwEAmpwYAAAHiklEQVR4nN2bCdBVYxjHf9/Xp1FEjVCyRVlaPqXIWnYqVCKZrCGMdcYaMsiWdWStkT0Zyq6UZE0qU8ieEUINSaXsyjzjf2eu2znnfc97zu27/GbufDPfueec9z7nfZ/3ef7Pc6oYN481yDpAG6AWaAe0B7YA5gJXAW9Sh9SU+fpVwDFAL2AHoCVQHfG9VkA3oCPwKXVE1MDyZBTwAHAYsLXjfg2Bk6hDymmMDsAJKc/pxP90mbQJOMd8SJqxHwd0Br4CRutvRRrj+4BzNgSaAQs9xj0B2K/of1cCVwDXAn9V2jKZE3iez+y4vMQQBQMNBV4Dtqo0YywMnB0uY+wJXJRwfDdgtpZQRe0mcwLOsan+CnATcJSWTYHGwENAPcc11gPuBx4DmpTDZ7RXnDAtxRP/ANiHdKyrmMM+xio96Yf11C1I8+UIYBugC/BbHjOjPvA48B7wNGAh65kKqOJopSdzCtmx++wI3AwcHnD+Dr7n+Rjj9pKLWUg9HJismVJMA+B6zYjjZMhKoE0exugNnBxzzKb/u8AgPb2dgVnA+RVkhAKv+3ypKiFRa6alYXu/i7cVcZY71wnhaT1UJ3GDrwLu9TQEigIrke80c8lijNOB7pSPz4F39HcR8KeW1kby/pa9Ns/hPqfIIMHGaAkMI39mKYN9yjOHMKfXFzg+MKIs3MubKAd6ttLpvJgmZ9tJu5BvMvWhwuvWwJHAJynuuRQ4K+1Ao4yxLfmwDBgI7A68nOE6KxVJmjp2mZaUi/WB/nkYYzbZeV9O9T5FkHnwu2bKXh5ZrXGLZlUmY9ygHxPKVKCrdM1yMFWzzZxvErbU78hqjB+BXSXZhSRmPXWNcmKGONBjp9gf6OF70bgIdLn0SAvDF3te6wfgYDmvNcFnQB/gD8f3TPQpnTE7Af2AXYpzrKQItMCmwIPA3iTTW9Fe3jTQD45znBcDVzuuMQJoKidcKky/KvV+qU+i9rXWaRLPlMkQtlznAzMSomHzcR95BF995VBLf3M31Wy8xZ2jHVvfYPKni3TODRSRTtSWWYrNmiEZ73WQrzHaA1smHH9WAVKedI748QWDmIpVypPAxxnuZ0unkY8x9nUct4QuTyxSfTFmFnSR8RtGzE7za6GYE+1QnTEjXaGnlYQlYGNU11jb8d2OMoRpnXF0VTmglLFko0NNRmO84dAWC5LhoUUaSS9t3asNRobwEXAt0y1lrpztZoQROzOaAwdItWrtyETjqKfZUDAEStgmRTz5WhnCnCUey/KamGOz85gZnVQtr9XHZ1AkhNz1lEIfHrNdTpEH/06tCZMVB7gYCZyakO9kSQHa1SiYeiFQt4wrGdiTG+DwDa9ILhjtqajdCZzhSPyilo8v9QslufqBF/g5IWp1sb2WjA+mg5zjkQFnSQWWVCs+zxIqRzFINc88uFEzyEcKiIpBfLCt+cJqj1JdEk0TttzuivuzcJ2cuC9NUuojlmXfo0rdSFsm3wAtCMMqZ0lLyNLn5yXIpGWolK00uMQcq99OV5FrbmnGWyPrtCAMK93hMEhPRY1paq5DCslTjuP5CbhASyKSagm2oXT1WGZmkEO0ffowONAQmyvHiGNmkiEKxsjSbri+R+5SMEgvj93jPPmJEKyJzlX1w2WMt0LbfoRvU8jPUqaiDLJK0r6t6VCsvpLESz7GWK4Ccij9IqrxSQbpXZLcmSFOA24LHsE/eqjLXzh3tkJuMibDQGrUbePLLzLIBM3IgZLlQqn28DFj0zSrDAfGRRyfr0Hf5aGEuTTSYn6VU22pppYsnOZR+K71qaGUCsKdddJ81U6WFB2bqEw2SSvtmDE/SEs7xQ0NPZeoOei746JZH3W8WGWa5mhfmqInHpez5MmG2gmTAr8obKafCCzI0u03HXjE8Z19JObE5Sx5sbHilrSGQGnCTMUlmVofz4qyaAk9tH3agMvBdlLYzA+E0kKNtZmMsTihx6uYPdSMkmfDS5Wy4ZmBM6IU82+Zm2InAV96fM/0zvHAE0BbstFVTWoj1CeaBwvzMMYlKRtT+6hRbryaVK110ocN9IrGVAVMVnnPi1VR0W6a3QS1N07N2NX3h8qFc9SNs0wRYmPpEdtIk60tYzv3rVLOgo3RQOpzXp09dcX7qsJb4Pcv0lh+WAUb4sMU6taAKEOkMUatlOlKY7HePGirfhJbcklcKv9FFmPs5Yg81zQr9aqFKeyP6n+jlLnGZacvuyQCX2PMpTJYJQnRcqhjI9qYvlAUfK6y4+LKX3+X0uXrQKuVdxTeAfFlip5I/xxiDfTOiVX+fNhUmfQCjcEpYKXZTRppSzohxXqulfqOejz2liffWcfWIh0zlDCWhbRxBmoHGuFRjz3C0SZwRoC6tUKFosTpHkpIUDNOTzVJ3L3fo18i5P21dULfTPQhNML7VlX0syP27FmefduWyFHmF4FTUZPRsw9XBd8y2U2UUY70FHeWqql+NV3BQdlmRh5vDn2ash5aulTSGsNKg2Wh3O+1krWwU8JzHj1k/1ljPODRU7FIBaAzVWLI6y2F1ajrF+zmKWK0kqK1N1k/uC0d+1hhy/66ZMbc+BsFHYy8lyxSEgAAAABJRU5ErkJggg==';
-export const ICON_PNG = Uint8Array.from(atob(ICON_PNG_B64), (c) => c.charCodeAt(0));
-
-// Unmodified official NASai mono mark SVG (H:\Projects\NASai\assets\brand\nasai-mark-mono.svg).
+// Unmodified official NASai mono mark SVG kept for /icon.svg backward compatibility.
 export const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="8" r="5" fill="currentColor"/><path fill="currentColor" fill-rule="evenodd" d="M32 15C18.2 15 9 25.7 9 40.1c0 11.7 5.3 17.4 12.9 17.4 4.7 0 7.3-3 10.1-3s5.4 3 10.1 3C49.7 57.5 55 51.8 55 40.1 55 25.7 45.8 15 32 15Zm-8.5 20.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm17 0a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-14 4.2a1.75 1.75 0 0 0-2.8 2.1c1.9 2.6 4.7 4 8.3 4s6.4-1.4 8.3-4a1.75 1.75 0 0 0-2.8-2.1c-1.2 1.6-2.9 2.6-5.5 2.6s-4.3-1-5.5-2.6Z" clip-rule="evenodd"/></svg>`;
 
 const esc = (value: string): string =>
@@ -22,17 +22,36 @@ const esc = (value: string): string =>
 interface ReleaseAsset { name: string; size: number; browser_download_url: string }
 interface GithubRelease { tag_name: string; name: string; published_at: string; body: string; html_url: string; assets: ReleaseAsset[] }
 
-async function fetchLatestRelease(repo: string): Promise<GithubRelease | null> {
+// Verified v0.4.1 release fallback metadata (used only if GitHub API is unreachable or rate-limited).
+const FALLBACK_V041: GithubRelease = {
+  tag_name: 'v0.4.1',
+  name: 'NAS Agent Pro v0.4.1 (Stable)',
+  published_at: '2026-12-11T18:48:25Z',
+  body: '',
+  html_url: `https://github.com/${DEFAULT_REPO}/releases/tag/v0.4.1`,
+  assets: [
+    { name: 'NAS-Agent-Pro-Setup-0.4.1-win-x64.exe', size: 220263904, browser_download_url: `https://github.com/${DEFAULT_REPO}/releases/download/v0.4.1/NAS-Agent-Pro-Setup-0.4.1-win-x64.exe` },
+    { name: 'NAS-Agent-Pro-0.4.1-mac-arm64.dmg', size: 223469450, browser_download_url: `https://github.com/${DEFAULT_REPO}/releases/download/v0.4.1/NAS-Agent-Pro-0.4.1-mac-arm64.dmg` },
+    { name: 'NAS-Agent-Pro-0.4.1-mac-x64.dmg', size: 233761905, browser_download_url: `https://github.com/${DEFAULT_REPO}/releases/download/v0.4.1/NAS-Agent-Pro-0.4.1-mac-x64.dmg` },
+    { name: 'SHA256SUMS.txt', size: 399, browser_download_url: `https://github.com/${DEFAULT_REPO}/releases/download/v0.4.1/SHA256SUMS.txt` },
+  ],
+};
+
+const KNOWN_SHA256: Record<string, string> = {
+  'NAS-Agent-Pro-Setup-0.4.1-win-x64.exe': '2467867538c0062ee9ac096baf52b9a89617cf6b69860a77b8731ff2495c5927',
+  'NAS-Agent-Pro-0.4.1-mac-arm64.dmg': '0def8ae33e80a327005562e03a02d4080a6389fba633c439018922ca7594beef',
+  'NAS-Agent-Pro-0.4.1-mac-x64.dmg': 'e84d99f819a2afaa1b4dd13543eeb3671e322e2ba7c4d36db1329d6b783aaac9',
+};
+
+async function fetchLatestRelease(repo: string): Promise<{ release: GithubRelease; live: boolean }> {
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: { 'user-agent': 'NAS-Agent-Pro-Portal/0.4.1', accept: 'application/vnd.github+json' },
       cf: { cacheTtl: 120, cacheEverything: true },
     } as RequestInit);
-    if (!res.ok) return null;
-    return (await res.json()) as GithubRelease;
-  } catch {
-    return null;
-  }
+    if (res.ok) return { release: (await res.json()) as GithubRelease, live: true };
+  } catch { /* fall back to verified release metadata */ }
+  return { release: FALLBACK_V041, live: false };
 }
 
 const fmtBytes = (bytes: number): string => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -45,81 +64,129 @@ const langOf = (url: URL, request: Request): Lang => {
   return al.startsWith('ar') ? 'ar' : 'en';
 };
 
-function layout(opts: { lang: Lang; title: string; path: string; origin: string; body: string; script?: string }): Response {
-  const { lang, title, path, origin, body, script = '' } = opts;
+function layout(opts: { lang: Lang; title: string; desc: string; path: string; origin: string; version: string; body: string; extraScript?: string }): Response {
+  const { lang, title, desc, path, origin, version, body, extraScript = '' } = opts;
   const ar = lang === 'ar';
   const dir = ar ? 'rtl' : 'ltr';
   const otherLang = ar ? 'en' : 'ar';
   const otherLabel = ar ? 'English' : 'العربية';
-  const nav = [
-    ['/', ar ? 'الرئيسية' : 'Overview'],
-    ['/downloads', ar ? 'التحميل' : 'Downloads'],
-    ['/activate', ar ? 'التفعيل' : 'Activate'],
-    ['/connect', ar ? 'الربط' : 'Connect'],
-    ['/devices', ar ? 'الأجهزة' : 'Devices'],
-    ['/permissions', ar ? 'الصلاحيات' : 'Permissions'],
-    ['/support', ar ? 'الدعم' : 'Support'],
-  ].map(([href, label]) => `<a href="${href}?lang=${lang}"${path === href ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+  const q = `?lang=${lang}`;
+  const navItems: [string, string, boolean][] = [
+    ['/', ar ? 'المنتج' : 'Product', path === '/'],
+    ['/#integrations', ar ? 'التكاملات' : 'Integrations', path === '/connect'],
+    ['/downloads', ar ? 'التنزيل' : 'Downloads', path === '/downloads'],
+    ['/activate', ar ? 'التفعيل' : 'Activate', path === '/activate'],
+    ['/permissions', ar ? 'الأمان والصلاحيات' : 'Security', path === '/permissions'],
+    ['/support', ar ? 'الدعم' : 'Support', path === '/support'],
+  ];
+  const navHtml = navItems.map(([href, label, current]) => {
+    const url = href.startsWith('/#') ? `/${q}${href.slice(1)}` : `${href}${q}`;
+    return `<a href="${url}"${current ? ' aria-current="page"' : ''}>${label}</a>`;
+  }).join('');
 
   const html = `<!doctype html><html lang="${lang}" dir="${dir}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — NAS Agent Pro (2NAS)</title>
-<link rel="icon" type="image/png" href="/favicon.png">
-<meta name="description" content="NAS Agent Pro (2NAS) by NAS CodeWorks — local execution platform for ChatGPT and Claude via OAuth 2.1 and MCP.">
-<style>
-:root{color-scheme:dark;--bg:#0b1118;--panel:#121b26;--panel2:#0e1620;--line:#243244;--text:#e8eef5;--muted:#9fb0c3;--accent:#38bdf8;--ok:#22c55e;--warn:#f59e0b}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 system-ui,"Segoe UI",Tahoma,sans-serif}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
-header{border-bottom:1px solid var(--line);background:rgba(11,17,24,.92);position:sticky;top:0;backdrop-filter:blur(10px);z-index:10}
-.bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:700;font-size:1.05rem}
-.brand svg{width:28px;height:28px;color:var(--accent)}
-.badge{font-size:.75rem;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font-weight:600}
-nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:.92rem}
-nav a{color:var(--muted);padding:4px 6px;border-radius:6px}
-nav a[aria-current="page"],nav a:hover{color:var(--text);background:var(--panel);text-decoration:none}
-.lang{border:1px solid var(--line);padding:4px 10px;border-radius:8px;color:var(--text)!important}
-main{padding:36px 0 64px}
-.hero{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:32px;margin-bottom:24px;animation:fadeUp .35s ease}
-@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-h1{margin:0 0 12px;font-size:1.9rem;line-height:1.25}h2{margin:0 0 10px;font-size:1.22rem}h3{margin:0 0 8px;font-size:1.02rem}
-p{margin:0 0 12px;color:var(--muted)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:16px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
-.btn{display:inline-flex;align-items:center;gap:8px;background:var(--accent);color:#06121c;font-weight:700;padding:10px 18px;border-radius:10px;border:0;cursor:pointer;font-size:.94rem}
-.btn:hover{filter:brightness(1.08);text-decoration:none}
-.btn.sec{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
-code,.mono{direction:ltr;unicode-bidi:isolate;font-family:ui-monospace,Consolas,monospace;font-size:.88rem}
-pre{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-x:auto;direction:ltr;text-align:left;color:var(--text)}
-.kv{display:grid;grid-template-columns:minmax(140px,220px) 1fr;gap:8px 16px;margin:12px 0}
-.kv dt{color:var(--muted)}.kv dd{margin:0;color:var(--text)}
-.ok{color:var(--ok)}.warn{color:var(--warn)}
-.steps{counter-reset:s;list-style:none;padding:0;margin:14px 0;display:grid;gap:10px}
-.steps li{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
-.steps li::before{counter-increment:s;content:counter(s);flex:none;width:24px;height:24px;border-radius:50%;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;font-weight:700;font-size:.82rem;color:var(--accent)}
-input{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:.95rem;min-width:220px}
-footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:.86rem}
-footer .fbar{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
-footer .flinks{display:flex;gap:16px;flex-wrap:wrap}
-</style></head><body>
-<header><div class="wrap bar">
-  <a class="brand" href="/?lang=${lang}">${MARK_SVG}<span>NAS Agent Pro</span><span class="badge">2NAS</span></a>
-  <nav>${nav}<a class="lang" href="${path}?lang=${otherLang}">${otherLabel}</a></nav>
-</div></header>
-<main><div class="wrap">${body}</div></main>
-<footer><div class="wrap fbar">
-  <span>© ${new Date().getUTCFullYear()} NAS CodeWorks — NAS Agent Pro (2NAS) · <span class="mono">${esc(origin)}</span></span>
-  <div class="flinks">
-    <a href="/downloads?lang=${lang}">${ar ? 'التحميل' : 'Downloads'}</a>
-    <a href="/privacy?lang=${lang}">${ar ? 'الخصوصية' : 'Privacy'}</a>
-    <a href="/terms?lang=${lang}">${ar ? 'الشروط' : 'Terms'}</a>
-    <a href="/support?lang=${lang}">${ar ? 'الدعم' : 'Support'}</a>
-    <a href="https://github.com/sufyanaser/NAS-Agent-Pro" rel="noopener">GitHub</a>
+<meta name="description" content="${esc(desc)}">
+<meta name="theme-color" content="#080c12">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon.png">
+<link rel="icon" type="image/png" sizes="256x256" href="/icon.png">
+<link rel="apple-touch-icon" sizes="256x256" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="NAS Agent Pro (2NAS)">
+<meta property="og:title" content="${esc(title)} — NAS Agent Pro (2NAS)">
+<meta property="og:description" content="${esc(desc)}">
+<meta property="og:url" content="${esc(origin + path)}">
+<meta property="og:image" content="${esc(origin)}/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)} — NAS Agent Pro (2NAS)">
+<meta name="twitter:description" content="${esc(desc)}">
+<meta name="twitter:image" content="${esc(origin)}/og-image.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>${PORTAL_CSS}</style>
+</head><body>
+<a class="skip" href="#main-content">${ar ? 'تخطّ إلى المحتوى' : 'Skip to content'}</a>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/${q}">
+      <img class="brand-icon" src="/icon.png" alt="NAS Agent Pro" width="34" height="34">
+      <span>NAS Agent Pro</span>
+      <span class="brand-pill">2NAS</span>
+    </a>
+    <nav class="nav-links" aria-label="${ar ? 'التنقل الرئيسي' : 'Main navigation'}">${navHtml}</nav>
+    <div class="header-actions">
+      <a class="lang-btn" href="${esc(path)}?lang=${otherLang}" hreflang="${otherLang}">${otherLabel}</a>
+      <a class="btn btn-primary btn-sm header-cta" href="/downloads${q}">${ar ? `تحميل ${esc(version)}` : `Download ${esc(version)}`}</a>
+      <button type="button" class="menu-btn" id="mobile-menu-btn" aria-expanded="false" aria-controls="mobile-drawer" aria-label="${ar ? 'القائمة' : 'Menu'}">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+    </div>
   </div>
-</div></footer>${script}</body></html>`;
+  <div class="mobile-drawer" id="mobile-drawer">
+    <nav aria-label="${ar ? 'قائمة الجوال' : 'Mobile navigation'}">${navHtml}
+      <a href="/downloads${q}" style="color:var(--accent);font-weight:700">${ar ? `تحميل الإصدار ${esc(version)}` : `Download ${esc(version)}`}</a>
+    </nav>
+  </div>
+</header>
+<main id="main-content">${body}</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="/${q}" style="margin-bottom:14px">
+          <img class="brand-icon" src="/icon.png" alt="NAS Agent Pro" width="34" height="34">
+          <span>NAS Agent Pro</span>
+          <span class="brand-pill">2NAS</span>
+        </a>
+        <p style="max-width:36ch;font-size:.92rem">${ar ? 'طبقة التنفيذ المحلية بين ذكائك الاصطناعي ومساحة عملك. صُنع بواسطة NAS CodeWorks.' : 'The local execution layer between your AI and your workspace. Built by NAS CodeWorks.'}</p>
+        <p style="font-size:.82rem"><span class="mono">${esc(origin)}</span></p>
+      </div>
+      <div class="footer-col">
+        <h4>${ar ? 'المنتج' : 'Product'}</h4>
+        <ul>
+          <li><a href="/downloads${q}">${ar ? 'التنزيلات' : 'Downloads'}</a></li>
+          <li><a href="/activate${q}">${ar ? 'تفعيل جهاز' : 'Activate Device'}</a></li>
+          <li><a href="/connect${q}">${ar ? 'ربط ChatGPT وClaude' : 'Connect AI Clients'}</a></li>
+          <li><a href="/devices${q}">${ar ? 'حالة الجهاز' : 'Device Status'}</a></li>
+          <li><a href="/permissions${q}">${ar ? 'الأمان والصلاحيات' : 'Permissions'}</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>${ar ? 'الموارد' : 'Resources'}</h4>
+        <ul>
+          <li><a href="/updates">${ar ? 'خدمة التحديثات (JSON)' : 'Update Service (JSON)'}</a></li>
+          <li><a href="/health">${ar ? 'حالة الخدمة (/health)' : 'Relay Health (/health)'}</a></li>
+          <li><a href="/support${q}">${ar ? 'الدعم الفني' : 'Support'}</a></li>
+          <li><a href="https://github.com/sufyanaser/NAS-Agent-Pro" rel="noopener">GitHub Repository</a></li>
+          <li><a href="https://github.com/sufyanaser/NAS-Agent-Pro/releases/latest" rel="noopener">GitHub Releases</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>${ar ? 'قانوني' : 'Legal'}</h4>
+        <ul>
+          <li><a href="/privacy${q}">${ar ? 'سياسة الخصوصية' : 'Privacy Policy'}</a></li>
+          <li><a href="/terms${q}">${ar ? 'شروط الاستخدام' : 'Terms of Service'}</a></li>
+          <li><a href="${esc(path)}?lang=${otherLang}">${otherLabel}</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>© ${new Date().getUTCFullYear()} NAS CodeWorks — NAS Agent Pro (2NAS) · ${esc(version)}</span>
+      <span>${ar ? 'التشغيل محلي أولاً · مفاتيح مستقلة لكل جهاز' : 'Local-first execution · Per-device cryptographic identity'}</span>
+    </div>
+  </div>
+</footer>
+<script src="/assets/gsap.min.js" defer></script>
+<script src="/assets/portal.js" defer></script>
+${extraScript}
+</body></html>`;
+
   return new Response(html, {
     headers: {
       'content-type': 'text/html; charset=utf-8',
@@ -127,9 +194,255 @@ footer .flinks{display:flex;gap:16px;flex-wrap:wrap}
       'x-frame-options': 'DENY',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'strict-origin-when-cross-origin',
-      'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; frame-ancestors 'none'",
     },
   });
+}
+
+function demoFixtures(ar: boolean): string {
+  const data = ar ? {
+    clients: { chatgpt: 'ChatGPT', claude: 'Claude', claudecode: 'Claude Code', mcp: 'عميل MCP' },
+    scenarios: [
+      {
+        label: 'تنظيم مجلد تجريبي',
+        prompt: 'رتّب ملفات sample-workspace/inbox في مجلدات حسب النوع واحفظ نقطة استعادة قبل التعديل.',
+        hubState: 'نطاق مسموح · نقطة استعادة #4',
+        steps: [
+          { text: 'fs_list("sample-workspace/inbox") → 6 files', badge: 'ALLOWED', tone: 'ok' },
+          { text: 'checkpoint_create("pre-organize") → seq #4', badge: 'JOURNALED', tone: 'ok' },
+          { text: 'fs_move → reports/ (3), invoices/ (2), notes/ (1)', badge: 'DONE', tone: 'ok' },
+        ],
+      },
+      {
+        label: 'فحص مشروع وGit',
+        prompt: 'افحص حالة Git واقرأ التقرير دون لمس أي ملفات أسرار.',
+        hubState: 'Path Guard نشط · حماية الأسرار',
+        steps: [
+          { text: 'git({ op: "status" }) → branch main, 2 modified', badge: 'READ-ONLY', tone: 'ok' },
+          { text: 'fs_read(".env.local") → blocked by Path Guard', badge: 'REFUSED', tone: 'deny' },
+          { text: 'fs_read("docs/release-summary.md") → 142 lines', badge: 'VERIFIED', tone: 'ok' },
+        ],
+      },
+      {
+        label: 'تشغيل فحص معتمد',
+        prompt: 'شغّل أمر التحقق npm-test داخل مساحة العمل المعتمدة وأرجع النتيجة.',
+        hubState: 'أمر مسمّى معتمد · بلا Shell مفتوح',
+        steps: [
+          { text: 'run_command("npm-test") in sample-workspace', badge: 'SCOPED', tone: 'ok' },
+          { text: 'vitest: 24 passed, 0 failed (1.4s)', badge: 'PASS', tone: 'ok' },
+          { text: 'verify_record stored in workbench.db', badge: 'AUDITED', tone: 'ok' },
+        ],
+      },
+      {
+        label: 'موافقة عملية حساسة',
+        prompt: 'نفّذ عملية تعديل حساسة تتطلب موافقة صريحة من المالك على الجهاز.',
+        hubState: 'بانتظار قرار المالك · رفض عند المهلة',
+        steps: [
+          { text: 'policy_check → sensitive scope requires approval', badge: 'HOLD', tone: 'warn' },
+          { text: 'approval_popup → 30s deny-only countdown', badge: 'OWNER GATE', tone: 'warn' },
+        ],
+        approval: {
+          title: 'طلب موافقة محاكى — تعديل خارج النطاق الاعتيادي',
+          pendingText: 'جرّب قرار المالك أدناه: في التطبيق الحقيقي يؤدي انتهاء المهلة دائماً إلى الرفض.',
+          approvedText: 'تمت الموافقة (محاكاة): نُفّذت العملية وسُجّلت في سجل التدقيق المحلي.',
+          deniedText: 'تم الرفض (محاكاة): أُوقفت العملية فوراً ولم يتغيّر أي ملف.',
+          timeoutText: 'انتهت المهلة (30 ثانية): الرفض التلقائي هو القرار الافتراضي دائماً.',
+        },
+      },
+    ],
+  } : {
+    clients: { chatgpt: 'ChatGPT', claude: 'Claude', claudecode: 'Claude Code', mcp: 'MCP Client' },
+    scenarios: [
+      {
+        label: 'Organize folder',
+        prompt: 'Sort sample-workspace/inbox by document type and create a rollback checkpoint first.',
+        hubState: 'Scoped workspace · checkpoint #4',
+        steps: [
+          { text: 'fs_list("sample-workspace/inbox") → 6 files', badge: 'ALLOWED', tone: 'ok' },
+          { text: 'checkpoint_create("pre-organize") → seq #4', badge: 'JOURNALED', tone: 'ok' },
+          { text: 'fs_move → reports/ (3), invoices/ (2), notes/ (1)', badge: 'DONE', tone: 'ok' },
+        ],
+      },
+      {
+        label: 'Inspect Git & guard',
+        prompt: 'Check repository status and read the summary while keeping secrets unreachable.',
+        hubState: 'Path Guard active · secret filter',
+        steps: [
+          { text: 'git({ op: "status" }) → branch main, 2 modified', badge: 'READ-ONLY', tone: 'ok' },
+          { text: 'fs_read(".env.local") → blocked by Path Guard', badge: 'REFUSED', tone: 'deny' },
+          { text: 'fs_read("docs/release-summary.md") → 142 lines', badge: 'VERIFIED', tone: 'ok' },
+        ],
+      },
+      {
+        label: 'Run verified check',
+        prompt: 'Run the approved npm-test command inside the authorized workspace and report results.',
+        hubState: 'Named command · no raw shell',
+        steps: [
+          { text: 'run_command("npm-test") in sample-workspace', badge: 'SCOPED', tone: 'ok' },
+          { text: 'vitest: 24 passed, 0 failed (1.4s)', badge: 'PASS', tone: 'ok' },
+          { text: 'verify_record saved to workbench.db', badge: 'AUDITED', tone: 'ok' },
+        ],
+      },
+      {
+        label: 'Approval gate',
+        prompt: 'Run a sensitive action that requires explicit owner confirmation on the machine.',
+        hubState: 'Waiting for owner · deny on timeout',
+        steps: [
+          { text: 'policy_check → sensitive scope requires approval', badge: 'HOLD', tone: 'warn' },
+          { text: 'approval_popup → 30s deny-only countdown', badge: 'OWNER GATE', tone: 'warn' },
+        ],
+        approval: {
+          title: 'Simulated Approval Request — Sensitive Action',
+          pendingText: 'Try an owner decision below. In the real app, an unanswered countdown always denies.',
+          approvedText: 'Approved (simulation): action ran within scope and was recorded in the local audit log.',
+          deniedText: 'Denied (simulation): request blocked immediately with zero workspace changes.',
+          timeoutText: 'Timed out (30s): automatic Deny enforced — sensitive requests never auto-approve.',
+        },
+      },
+    ],
+  };
+  return JSON.stringify(data).replace(/</g, '\\u003c');
+}
+
+function downloadSectionHtml(ar: boolean, release: GithubRelease, repo: string, origin: string): string {
+  const assets = release.assets ?? [];
+  const pick = (re: RegExp) => assets.find((a) => re.test(a.name));
+  const win = pick(/Setup-.*win-x64\.exe$/i) ?? pick(/Setup-.*\.exe$/i);
+  const macArm = pick(/mac-arm64\.dmg$/i);
+  const macX64 = pick(/mac-x64\.dmg$/i);
+  const sums = pick(/SHA256SUMS\.txt$/i);
+  const ver = release.tag_name || 'v0.4.1';
+  const relUrl = release.html_url || `https://github.com/${repo}/releases/latest`;
+
+  const shaOf = (a?: ReleaseAsset): string => (a && KNOWN_SHA256[a.name]) ? KNOWN_SHA256[a.name]! : (ar ? 'راجع SHA256SUMS.txt' : 'See SHA256SUMS.txt');
+
+  const platformPanel = (id: string, hidden: boolean, opts: {
+    name: string; req: string; trustClass: string; trustLabel: string; trustDetail: string; asset?: ReleaseAsset; verifyCmd: string;
+  }) => {
+    const hash = shaOf(opts.asset);
+    return `
+<div class="panel-box" role="tabpanel" id="${id}" aria-labelledby="tab-${id}"${hidden ? ' hidden' : ''}>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px">
+    <div>
+      <h3 style="font-size:1.3rem;margin-bottom:6px">${esc(opts.name)} · <span class="mono">${esc(ver)}</span></h3>
+      <p style="margin:0;font-size:.94rem">${esc(opts.req)}</p>
+    </div>
+    <span class="status-pill ${opts.trustClass}">${esc(opts.trustLabel)}</span>
+  </div>
+  <p style="font-size:.92rem">${esc(opts.trustDetail)}</p>
+  ${opts.asset ? `
+  <dl class="kv-list">
+    <dt>${ar ? 'الملف' : 'Artifact'}</dt><dd class="mono">${esc(opts.asset.name)} (${fmtBytes(opts.asset.size)})</dd>
+    <dt>SHA-256</dt><dd class="mono">${esc(hash)}</dd>
+  </dl>
+  <div class="cta-row" style="margin-top:16px">
+    <a class="btn btn-primary" href="${esc(opts.asset.browser_download_url)}">${ar ? `تحميل ${esc(opts.asset.name)}` : `Download ${esc(opts.asset.name)}`}</a>
+    ${sums ? `<a class="btn btn-secondary" href="${esc(sums.browser_download_url)}">SHA256SUMS.txt</a>` : ''}
+    <a class="btn btn-ghost" href="${esc(relUrl)}" rel="noopener">${ar ? 'ملاحظات الإصدار' : 'Release Notes'}</a>
+  </div>
+  <div class="copy-box" style="margin-top:18px">
+    <code>${esc(opts.verifyCmd)}</code>
+    <button type="button" class="btn btn-ghost btn-sm" data-copy="${esc(opts.verifyCmd)}" data-copied="${ar ? 'تم النسخ' : 'Copied'}">${ar ? 'نسخ أمر التحقق' : 'Copy verify cmd'}</button>
+  </div>` : `
+  <div class="cta-row"><a class="btn btn-secondary" href="${esc(relUrl)}" rel="noopener">GitHub Releases</a></div>`}
+</div>`;
+  };
+
+  return `
+<div data-tabs="install">
+  <div class="tab-bar" role="tablist" aria-label="${ar ? 'اختيار نظام التشغيل' : 'Choose platform'}">
+    <button type="button" class="tab-btn" role="tab" id="tab-os-win" aria-controls="os-win" aria-selected="true" tabindex="0">Windows (x64)</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-os-mac-arm" aria-controls="os-mac-arm" aria-selected="false" tabindex="-1">macOS Apple Silicon (ARM64)</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-os-mac-x64" aria-controls="os-mac-x64" aria-selected="false" tabindex="-1">macOS Intel (x64)</button>
+  </div>
+  ${platformPanel('os-win', false, {
+    name: 'Windows 11 / 10 (64-bit)',
+    req: ar ? 'حساب مستخدم عادي (لا يتطلب صلاحيات Administrator). يضم Node.js 24 وواجهة سطح المكتب.' : 'Standard Windows user account (no Administrator rights required). Bundles Node.js 24 and desktop UI.',
+    trustClass: 'pill-warn',
+    trustLabel: ar ? 'توقيع ذاتي موقّت + بانتظار اختبار جهاز نظيف' : 'Self-Signed Authenticode · Clean-PC test pending',
+    trustDetail: ar ? 'موقّع بشهادة NAS CodeWorks الذاتية مع ختم زمني من DigiCert. قد يعرض Windows SmartScreen تحذيراً على الأجهزة الجديدة حتى شراء شهادة CA تجارية — تحقّق دائماً من SHA-256.' : 'Signed with NAS CodeWorks self-signed certificate (DigiCert timestamped). Windows SmartScreen may warn on new PCs until a commercial CA certificate is purchased — always verify SHA-256.',
+    asset: win,
+    verifyCmd: `(Get-FileHash .\\${win?.name ?? 'NAS-Agent-Pro-Setup-0.4.1-win-x64.exe'} -Algorithm SHA256).Hash.ToLower()`,
+  })}
+  ${platformPanel('os-mac-arm', true, {
+    name: 'macOS Apple Silicon (M1 / M2 / M3 / M4)',
+    req: ar ? 'macOS 13 أو أحدث، معمارية ARM64. يحفظ المفتاح الخاص عبر macOS Keychain.' : 'macOS 13 or newer, ARM64. Protects device private keys with macOS Keychain.',
+    trustClass: 'pill-warn',
+    trustLabel: ar ? 'توقيع Ad-hoc · غير موثّق لدى Apple بعد' : 'Ad-hoc Signed · Not Apple-Notarized yet',
+    trustDetail: ar ? 'بُنيت الحزمة عبر GitHub Actions (macos-latest). التوثيق الرسمي (Apple Notarization) يتطلب اعتماد Apple Developer ID، كما لم يُجرَ اختبار ميداني على جهاز Mac فعلي بعد.' : 'Built on GitHub Actions (macos-latest). Apple Developer ID signing and Notarization are not active yet, and physical Mac verification is pending. Confirm in System Settings → Privacy & Security without disabling Gatekeeper.',
+    asset: macArm,
+    verifyCmd: `shasum -a 256 ${macArm?.name ?? 'NAS-Agent-Pro-0.4.1-mac-arm64.dmg'}`,
+  })}
+  ${platformPanel('os-mac-x64', true, {
+    name: 'macOS Intel (x64)',
+    req: ar ? 'macOS 13 أو أحدث، معمارية Intel x64. يحفظ المفتاح الخاص عبر macOS Keychain.' : 'macOS 13 or newer, Intel x64. Protects device private keys with macOS Keychain.',
+    trustClass: 'pill-warn',
+    trustLabel: ar ? 'توقيع Ad-hoc · غير موثّق لدى Apple بعد' : 'Ad-hoc Signed · Not Apple-Notarized yet',
+    trustDetail: ar ? 'بُنيت الحزمة عبر GitHub Actions (macos-latest) مع حزمة Node.js x64. غير موثّقة لدى Apple بعد ولم تُختبر على جهاز Intel Mac فعلي.' : 'Built on GitHub Actions (macos-latest) with bundled darwin-x64 runtime. Not Apple-notarized yet; physical Intel Mac testing is pending.',
+    asset: macX64,
+    verifyCmd: `shasum -a 256 ${macX64?.name ?? 'NAS-Agent-Pro-0.4.1-mac-x64.dmg'}`,
+  })}
+  <p style="margin-top:16px;font-size:.86rem">${ar ? 'التحديثات اللاحقة تُفحص عبر خدمة التحديث الموقّعة:' : 'Subsequent releases are verified via the signed update service:'} <a class="mono" href="/updates">${esc(origin)}/updates</a></p>
+</div>`;
+}
+
+function integrationsSectionHtml(ar: boolean, origin: string): string {
+  const mcpUrl = `${origin}/mcp`;
+  const claudeCmd = `claude mcp add --transport http nas-agent-pro ${mcpUrl}`;
+  return `
+<div data-tabs="clients">
+  <div class="tab-bar" role="tablist" aria-label="${ar ? 'عملاء الذكاء الاصطناعي' : 'AI clients'}">
+    <button type="button" class="tab-btn" role="tab" id="tab-c-chatgpt" aria-controls="c-chatgpt" aria-selected="true" tabindex="0">ChatGPT</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-c-claude" aria-controls="c-claude" aria-selected="false" tabindex="-1">Claude &amp; Desktop</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-c-cc" aria-controls="c-cc" aria-selected="false" tabindex="-1">Claude Code</button>
+    <button type="button" class="tab-btn" role="tab" id="tab-c-mcp" aria-controls="c-mcp" aria-selected="false" tabindex="-1">${ar ? 'عملاء MCP آخرون' : 'Other MCP Clients'}</button>
+  </div>
+
+  <div class="panel-box" role="tabpanel" id="c-chatgpt" aria-labelledby="tab-c-chatgpt">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+      <h3>${ar ? 'ربط ChatGPT عبر Remote MCP + OAuth 2.1' : 'Connect ChatGPT via Remote MCP + OAuth 2.1'}</h3>
+      <span class="status-pill pill-info">${ar ? 'Custom MCP جاهز · إدراج الدليل بانتظار التقديم' : 'Custom MCP Ready · Directory listing pending'}</span>
+    </div>
+    <p>${ar ? 'يتطلب حساب ChatGPT يدعم الموصّلات المخصصة (Custom MCP Connectors حسب خطة OpenAI). فعّل «ربط هذا الحاسوب» في تطبيق NAS Agent Pro أولاً، ثم أضف الرابط أدناه في Settings → Apps / Connectors:' : 'Requires a ChatGPT plan supporting Custom MCP Connectors (subject to OpenAI availability). Enable Link this PC in NAS Agent Pro first, then add this endpoint in Settings → Apps / Connectors:'}</p>
+    <div class="copy-box">
+      <code>${esc(mcpUrl)}</code>
+      <button type="button" class="btn btn-primary btn-sm" data-copy="${esc(mcpUrl)}" data-copied="${ar ? 'تم النسخ' : 'Copied!'}">${ar ? 'نسخ رابط MCP' : 'Copy MCP URL'}</button>
+    </div>
+    <p style="font-size:.9rem;margin:0">${ar ? 'ستفتح صفحة تفويض OAuth 2.1 وتعرض رمز تأكيد مؤقت من 8 خانات؛ أدخله داخل تطبيق NAS Agent Pro لإتمام الربط.' : 'ChatGPT opens the OAuth 2.1 authorization page displaying an 8-character one-time pairing code. Enter it in NAS Agent Pro to complete pairing.'}</p>
+  </div>
+
+  <div class="panel-box" role="tabpanel" id="c-claude" aria-labelledby="tab-c-claude" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+      <h3>${ar ? 'ربط Claude (الويب و Claude Desktop)' : 'Connect Claude & Claude Desktop'}</h3>
+      <span class="status-pill pill-ok">${ar ? 'تم التحقق عبر Remote MCP' : 'Verified via Remote MCP'}</span>
+    </div>
+    <p>${ar ? 'من Settings → Connectors في claude.ai أو Claude Desktop أضف Remote MCP Connector بالرابط أدناه وأكمل موافقة OAuth 2.1:' : 'In claude.ai or Claude Desktop Settings → Connectors, add a custom Remote MCP Connector with the endpoint below and complete OAuth 2.1 pairing:'}</p>
+    <div class="copy-box">
+      <code>${esc(mcpUrl)}</code>
+      <button type="button" class="btn btn-primary btn-sm" data-copy="${esc(mcpUrl)}" data-copied="${ar ? 'تم النسخ' : 'Copied!'}">${ar ? 'نسخ رابط MCP' : 'Copy MCP URL'}</button>
+    </div>
+    <p style="font-size:.9rem;margin:0">${ar ? 'لا يطلب التطبيق كلمة مرور حسابك في Claude إطلاقاً.' : 'NAS Agent Pro never asks for or stores your Claude account password.'}</p>
+  </div>
+
+  <div class="panel-box" role="tabpanel" id="c-cc" aria-labelledby="tab-c-cc" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+      <h3>${ar ? 'إضافة الخادم في Claude Code' : 'Add to Claude Code CLI'}</h3>
+      <span class="status-pill pill-info">Streamable HTTP · OAuth 2.1</span>
+    </div>
+    <p>${ar ? 'سجّل نقطة MCP البعيدة مباشرة من الطرفية:' : 'Register the official remote MCP endpoint directly from your terminal:'}</p>
+    <div class="copy-box">
+      <code>${esc(claudeCmd)}</code>
+      <button type="button" class="btn btn-primary btn-sm" data-copy="${esc(claudeCmd)}" data-copied="${ar ? 'تم النسخ' : 'Copied!'}">${ar ? 'نسخ الأمر' : 'Copy Command'}</button>
+    </div>
+  </div>
+
+  <div class="panel-box" role="tabpanel" id="c-mcp" aria-labelledby="tab-c-mcp" hidden>
+    <h3>${ar ? 'عملاء MCP المتوافقون مع OAuth 2.1 و PKCE' : 'MCP Clients Supporting OAuth 2.1 + PKCE'}</h3>
+    <p>${ar ? 'يدعم الخادم بروتوكول MCP عبر Streamable HTTP مع اكتشاف تلقائي لبيانات التفويض (OAuth 2.1 + PKCE S256). النطاقات المسموحة لإعادة التوجيه تشمل chatgpt.com و claude.ai و localhost للاختبار المحلي.' : 'Supports Streamable HTTP MCP with OAuth 2.1 authorization-server metadata discovery and PKCE (S256). Allowed redirect hosts cover chatgpt.com, claude.ai, and loopback for local clients.'}</p>
+    <pre class="code-block">Endpoint:  ${esc(mcpUrl)}
+OAuth:     ${esc(origin)}/.well-known/oauth-authorization-server</pre>
+  </div>
+</div>`;
 }
 
 export async function handlePortal(request: Request, env: PortalEnv, origin: string): Promise<Response | null> {
@@ -139,17 +452,52 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
 
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
 
-  // ---- Brand icons & favicons ----
-  if (path === '/favicon.ico' || path === '/favicon.png' || path === '/icon.png') {
-    return new Response(ICON_PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+  // ---- Canonical official brand & portal assets ----
+  if (path === '/favicon.ico') {
+    return new Response(ICON_ICO, { headers: { 'content-type': 'image/x-icon', 'cache-control': 'public, max-age=86400' } });
+  }
+  if (path === '/favicon.png') {
+    return new Response(ICON_48_PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+  }
+  if (path === '/icon.png' || path === '/apple-touch-icon.png') {
+    return new Response(ICON_256_PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
   }
   if (path === '/icon.svg') {
     return new Response(MARK_SVG, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
   }
+  if (path === '/og-image.png') {
+    return new Response(OG_IMAGE_PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+  }
+  if (path === '/assets/proof-en.jpg') {
+    return new Response(PROOF_EN_JPG, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
+  }
+  if (path === '/assets/proof-ar.jpg') {
+    return new Response(PROOF_AR_JPG, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
+  }
+  if (path === '/assets/gsap.min.js') {
+    return new Response(GSAP_MIN_JS, { headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'public, max-age=604800' } });
+  }
+  if (path === '/assets/portal.js') {
+    return new Response(PORTAL_CLIENT_JS, { headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
+  }
+  if (path === '/site.webmanifest') {
+    return new Response(JSON.stringify({
+      name: 'NAS Agent Pro (2NAS)',
+      short_name: '2NAS',
+      start_url: '/',
+      display: 'standalone',
+      background_color: '#080c12',
+      theme_color: '#080c12',
+      icons: [
+        { src: '/favicon.png', sizes: '48x48', type: 'image/png' },
+        { src: '/icon.png', sizes: '256x256', type: 'image/png' },
+      ],
+    }, null, 2), { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
+  }
 
-  // ---- Centralized Signed Update Service: https://agent.nascw.net/updates ----
+  // ---- Centralized Signed Update Service: https://agent.nascw.net/updates (PRESERVED) ----
   if (path === '/updates' || path === '/updates/') {
-    const latest = await fetchLatestRelease(repo);
+    const { release } = await fetchLatestRelease(repo);
     return new Response(JSON.stringify({
       service: 'nas-agent-pro-updates',
       origin,
@@ -159,7 +507,7 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
         beta: `${origin}/updates/channel-beta/update-beta.json`,
         developer: `${origin}/updates/channel-developer/update-developer.json`,
       },
-      latestRelease: latest ? { version: latest.tag_name.replace(/^v/, ''), tag: latest.tag_name, publishedAt: latest.published_at, url: latest.html_url } : null,
+      latestRelease: { version: release.tag_name.replace(/^v/, ''), tag: release.tag_name, publishedAt: release.published_at, url: release.html_url },
     }, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60' } });
   }
 
@@ -171,7 +519,6 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
       return new Response(JSON.stringify({ error: 'invalid update channel or file name' }), { status: 400, headers: { 'content-type': 'application/json' } });
     }
     const ghAssetUrl = `https://github.com/${repo}/releases/download/channel-${channel}/${encodeURIComponent(file)}`;
-    // Large binary installers redirect directly to GitHub's release CDN; small signed manifests are proxied byte-for-byte.
     if (file.endsWith('.exe') || file.endsWith('.dmg')) {
       return new Response(null, { status: 302, headers: { location: ghAssetUrl, 'cache-control': 'public, max-age=60' } });
     }
@@ -188,221 +535,387 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
 
   const lang = langOf(url, request);
   const ar = lang === 'ar';
+  const q = `?lang=${lang}`;
+  const { release } = await fetchLatestRelease(repo);
+  const ver = release.tag_name || 'v0.4.1';
 
+  // ---- HOME: Flagship Product Landing Page ----
   if (path === '/') {
-    const latest = await fetchLatestRelease(repo);
-    const ver = latest?.tag_name ?? 'v0.4.1';
-    const body = ar ? `
-<section class="hero">
-  <h1>NAS Agent Pro <span class="badge">2NAS · ${esc(ver)}</span></h1>
-  <p>منصة تنفيذ محلية آمنة ومستقلة من <strong>NAS CodeWorks</strong> لربط محادثات ChatGPT وClaude مباشرة بحاسوبك عبر بروتوكول MCP وOAuth 2.1 مع هوية مستقلة لكل جهاز.</p>
-  <div class="row">
-    <a class="btn" href="/downloads?lang=ar">تحميل الإصدار المستقر (${esc(ver)})</a>
-    <a class="btn sec" href="/connect?lang=ar">ربط ChatGPT وClaude</a>
-    <a class="btn sec" href="/activate?lang=ar">تفعيل جهاز</a>
-  </div>
-</section>
-<div class="grid">
-  <div class="card"><h2>تطبيق مستقل بالكامل</h2><p>لا يتطلب تثبيت Node.js أو Git مسبقاً. يتضمن بيئة التشغيل الكاملة لنظامي Windows وmacOS مع تحديثات موقّعة تلقائياً.</p></div>
-  <div class="card"><h2>هوية جهاز مستقلة</h2><p>ينشئ كل جهاز زوج مفاتيح Ed25519 محلياً محمياً عبر Windows DPAPI أو macOS Keychain، ولا يغادر المفتاح الخاص جهازك أبداً.</p></div>
-  <div class="card"><h2>مركز صلاحيات موحّد</h2><p>تحكم كامل بالملفات، Git، الجلسات، المتصفح، والتطبيقات مع رفض تلقائي للعمليات الحساسة عند انتهاء المهلة وزر إيقاف طوارئ فوري.</p></div>
-</div>` : `
-<section class="hero">
-  <h1>NAS Agent Pro <span class="badge">2NAS · ${esc(ver)}</span></h1>
-  <p>A standalone, local-first execution platform by <strong>NAS CodeWorks</strong> connecting ChatGPT and Claude directly to your Windows or macOS computer through MCP and OAuth 2.1 with independent per-device identity.</p>
-  <div class="row">
-    <a class="btn" href="/downloads?lang=en">Download Stable (${esc(ver)})</a>
-    <a class="btn sec" href="/connect?lang=en">Connect ChatGPT &amp; Claude</a>
-    <a class="btn sec" href="/activate?lang=en">Activate Device</a>
-  </div>
-</section>
-<div class="grid">
-  <div class="card"><h2>Standalone App</h2><p>No pre-installed Node.js or developer tools required. Bundles its own runtime for Windows and macOS with signed updates via <code>${esc(origin)}/updates</code>.</p></div>
-  <div class="card"><h2>Independent Device Identity</h2><p>Each device generates its own Ed25519 key pair protected by Windows DPAPI or macOS Keychain. Private keys never leave your machine.</p></div>
-  <div class="card"><h2>Unified Permissions</h2><p>Granular control over projects, files, Git, sessions, browser, and desktop apps — deny-on-timeout for sensitive actions and an instant emergency stop.</p></div>
-</div>`;
-    return layout({ lang, title: 'NAS Agent Pro', path, origin, body });
-  }
-
-  if (path === '/downloads') {
-    const latest = await fetchLatestRelease(repo);
-    const assets = latest?.assets ?? [];
-    const pick = (re: RegExp) => assets.find((a) => re.test(a.name));
-    const win = pick(/Setup-.*win-x64\.exe$/i) ?? pick(/Setup-.*\.exe$/i);
-    const macArm = pick(/mac-arm64\.dmg$/i);
-    const macX64 = pick(/mac-x64\.dmg$/i);
-    const sums = pick(/SHA256SUMS\.txt$/i);
-    const releaseUrl = latest?.html_url ?? `https://github.com/${repo}/releases/latest`;
-    const ver = latest?.tag_name ?? 'latest';
-    const card = (name: string, desc: string, asset?: ReleaseAsset) => `
-<div class="card">
-  <h2>${esc(name)}</h2>
-  <p>${esc(desc)}</p>
-  ${asset
-    ? `<p class="mono">${esc(asset.name)} · ${fmtBytes(asset.size)}</p><div class="row"><a class="btn" href="${esc(asset.browser_download_url)}">${ar ? 'تحميل مباشر' : 'Download'}</a></div>`
-    : `<p class="warn">${ar ? 'يتم البناء عبر GitHub Actions — راجع صفحة الإصدار على GitHub.' : 'Building via GitHub Actions — check the GitHub release page.'}</p><div class="row"><a class="btn sec" href="${esc(releaseUrl)}">GitHub Releases</a></div>`}
-</div>`;
+    const scenarios = ar
+      ? ['تنظيم مجلد تجريبي', 'فحص مشروع و Git', 'تشغيل فحص معتمد', 'موافقة عملية حساسة']
+      : ['Organize folder', 'Git & guard', 'Verified check', 'Approval gate'];
     const body = `
-<section class="hero">
-  <h1>${ar ? 'التحميلات الرسمية' : 'Official Downloads'} <span class="badge">${esc(ver)}</span></h1>
-  <p>${ar ? 'الإصدار المستقر الموقّع من NAS CodeWorks. التحديثات اللاحقة تصل تلقائياً عبر قناة Stable.' : 'Official Stable release by NAS CodeWorks. Installed copies check signed updates via the Stable channel.'}</p>
-  <div class="row">
-    <a class="btn sec" href="${esc(releaseUrl)}">${ar ? 'ملاحظات الإصدار على GitHub' : 'View Release on GitHub'}</a>
-    ${sums ? `<a class="btn sec" href="${esc(sums.browser_download_url)}">SHA256SUMS.txt</a>` : ''}
-    <a class="btn sec" href="/updates">${ar ? 'خدمة التحديث (JSON)' : 'Update Service (JSON)'}</a>
+<section class="hero-section">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="eyebrow hero-anim"><span class="eyebrow-dot"></span><span>${ar ? `الإصدار ${esc(ver)} · Windows و macOS · وكيل محلي مستقل` : `Release ${esc(ver)} · Windows & macOS · Standalone Local Agent`}</span></div>
+      <h1 class="display hero-anim">${ar ? 'ذكاؤك الاصطناعي يعمل<br><span class="accent">في مساحة عملك.</span>' : 'Your AI, working<br><span class="accent">in your workspace.</span>'}</h1>
+      <p class="lead hero-anim">${ar ? 'اربط ChatGPT و Claude مباشرة بمجلدات مشاريعك ومستودعات Git وأوامر التحقق على جهازك — بهوية تشفير مستقلة لكل جهاز، وصلاحيات محددة، وموافقة صريحة على كل عملية حساسة.' : 'Connect ChatGPT and Claude directly to authorized project folders, Git repositories, verified commands, and desktop tools on your machine — with independent per-device keys and approval-gated control.'}</p>
+      <div class="cta-row hero-anim">
+        <a class="btn btn-primary" href="#install">${ar ? `تحميل NAS Agent Pro (${esc(ver)})` : `Download NAS Agent Pro (${esc(ver)})`}</a>
+        <a class="btn btn-secondary" href="#integrations">${ar ? 'ربط ChatGPT و Claude' : 'Connect ChatGPT & Claude'}</a>
+      </div>
+      <div class="hero-facts hero-anim">
+        <span><i></i>${ar ? 'لا يتطلب Node.js مسبقاً' : 'Bundled Node.js 24 runtime'}</span>
+        <span><i></i>${ar ? 'مفاتيح Ed25519 (DPAPI / Keychain)' : 'Ed25519 keys (DPAPI / Keychain)'}</span>
+        <span><i></i>${ar ? 'OAuth 2.1 + PKCE دون كلمات مرور' : 'OAuth 2.1 + PKCE · Zero passwords'}</span>
+      </div>
+    </div>
+
+    <div class="demo-stage hero-anim" id="hero-demo" aria-label="${ar ? 'عرض توضيحي تفاعلي لتدفق التنفيذ' : 'Interactive execution workflow demonstration'}">
+      <div class="demo-top">
+        <span class="demo-badge">${ar ? 'عرض توضيحي · بيانات محاكاة آمنة' : 'Interactive Demo · Sandbox Fixtures'}</span>
+        <span class="mono" style="font-size:.76rem;color:var(--muted)">OAuth 2.1 · MCP</span>
+      </div>
+
+      <div class="client-row" role="group" aria-label="${ar ? 'اختر عميل الذكاء الاصطناعي' : 'Select AI client'}">
+        <button type="button" class="client-chip" data-client="chatgpt" aria-pressed="true"><span>ChatGPT</span><small>MCP</small></button>
+        <button type="button" class="client-chip" data-client="claude" aria-pressed="false"><span>Claude</span><small>Web &amp; Desktop</small></button>
+        <button type="button" class="client-chip" data-client="claudecode" aria-pressed="false"><span>Claude Code</span><small>CLI</small></button>
+        <button type="button" class="client-chip" data-client="mcp" aria-pressed="false"><span>${ar ? 'عميل MCP' : 'MCP Client'}</span><small>OAuth 2.1</small></button>
+      </div>
+
+      <div class="flow-bridge" aria-hidden="true">
+        <svg class="flow-svg" viewBox="0 0 440 40">
+          <path class="flow-line" d="M55 0 C55 20, 220 12, 220 40"/>
+          <path class="flow-line" d="M165 0 C165 20, 220 14, 220 40"/>
+          <path class="flow-line" d="M275 0 C275 20, 220 14, 220 40"/>
+          <path class="flow-line" d="M385 0 C385 20, 220 12, 220 40"/>
+          <path class="flow-line-active" d="M165 0 C165 20, 220 14, 220 40"/>
+          <path class="flow-line-active" d="M275 0 C275 20, 220 14, 220 40"/>
+        </svg>
+        <div class="hub-core" id="demo-hub-core">
+          <img src="/icon.png" alt="NAS Agent Pro" width="44" height="44">
+          <div class="hub-meta">
+            <strong>NAS Agent Pro (2NAS)</strong>
+            <span id="demo-hub-state">Scoped workspace · checkpoint #4</span>
+          </div>
+        </div>
+        <svg class="flow-svg" viewBox="0 0 440 24" style="height:24px">
+          <path class="flow-line-active" d="M220 0 L220 24"/>
+        </svg>
+      </div>
+
+      <div class="demo-console">
+        <div class="scenario-tabs" role="tablist" aria-label="${ar ? 'سيناريوهات المحاكاة' : 'Demo scenarios'}">
+          ${scenarios.map((label, i) => `<button type="button" class="scenario-tab" role="tab" data-scenario="${i}" aria-selected="${i === 0 ? 'true' : 'false'}" tabindex="${i === 0 ? '0' : '-1'}">${esc(label)}</button>`).join('')}
+        </div>
+        <div class="console-body">
+          <div class="prompt-bubble">
+            <strong id="demo-prompt-client">ChatGPT → 2NAS</strong>
+            <span id="demo-prompt-text"></span>
+          </div>
+          <div class="trace-list" id="demo-traces" aria-live="polite"></div>
+          <div class="approval-sim" id="demo-approval-box" hidden>
+            <div class="approval-sim-head">
+              <span id="demo-approval-title"></span>
+              <span class="mono" style="color:var(--warn)">30s → DENY</span>
+            </div>
+            <div class="approval-bar"><span id="demo-approval-bar"></span></div>
+            <div class="cta-row">
+              <button type="button" class="btn btn-primary btn-sm" id="demo-approve-btn">${ar ? 'موافقة' : 'Approve'}</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="demo-deny-btn">${ar ? 'رفض' : 'Deny'}</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="demo-timeout-btn">${ar ? 'محاكاة انتهاء المهلة' : 'Simulate Timeout'}</button>
+            </div>
+            <p id="demo-approval-result" style="margin:0;font-size:.84rem;color:var(--text-2)" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="demo-foot">
+          <span>${ar ? 'محاكاة توضيحية ثابتة — لا تُرسل أوامر حقيقية لجهازك.' : 'Static sandbox simulation — triggers no real device or network calls.'}</span>
+          <a href="/activate${q}">${ar ? 'كيف يعمل الربط الحقيقي ←' : 'How real pairing works →'}</a>
+        </div>
+      </div>
+      <script type="application/json" id="demo-fixtures">${demoFixtures(ar)}</script>
+    </div>
   </div>
 </section>
-<div class="grid">
-  ${card('Windows 11 / 10 (x64)', ar ? 'مثبّت أصلي موقّع رقمياً مع بيئة Node.js وواجهة سطح المكتب.' : 'Native signed Windows installer bundling Node.js runtime and desktop app.', win)}
-  ${card('macOS Apple Silicon (ARM64)', ar ? 'حزمة DMG أصلية لأجهزة Mac بمعالجات M1/M2/M3/M4.' : 'Native DMG package for Apple Silicon Macs (M1/M2/M3/M4).', macArm)}
-  ${card('macOS Intel (x64)', ar ? 'حزمة DMG أصلية لأجهزة Mac بمعالجات Intel.' : 'Native DMG package for Intel-based Macs.', macX64)}
-</div>`;
-    return layout({ lang, title: ar ? 'التحميلات' : 'Downloads', path, origin, body });
+
+<section class="section section-border" id="journey">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>${ar ? 'أربع خطوات واضحة من التنزيل إلى التشغيل' : 'Four clear steps from download to working'}</h2>
+      <p>${ar ? 'لا توجد ملفات JSON يدوية، ولا مفاتيح مشتركَة في المثبّت، ولا تواصل مع الخادم قبل موافقتك الصريحة.' : 'No manual JSON config, no shared enrollment key in the installer, and zero relay contact until you explicitly link your device.'}</p>
+    </div>
+    <div class="grid-4">
+      <div class="card">
+        <div class="step-num">01</div>
+        <h3>${ar ? 'نزّل وثبّت' : 'Download & Install'}</h3>
+        <p>${ar ? 'اختر حزمة Windows أو macOS المستقلة مع بيئة التشغيل الكاملة وتحقّق من SHA-256.' : 'Install the standalone Windows or macOS package with bundled runtime and verify its SHA-256 checksum.'}</p>
+      </div>
+      <div class="card">
+        <div class="step-num">02</div>
+        <h3>${ar ? 'هوية محلية تلقائية' : 'Automatic Identity'}</h3>
+        <p>${ar ? 'عند أول تشغيل يُولّد زوج مفاتيح Ed25519 محلياً ويُحمى بـ Windows DPAPI أو macOS Keychain.' : 'First launch generates a unique Ed25519 key pair wrapped by Windows DPAPI or macOS Keychain.'}</p>
+      </div>
+      <div class="card">
+        <div class="step-num">03</div>
+        <h3>${ar ? 'اربط واعتمد بالرمز' : 'Link & Approve Code'}</h3>
+        <p>${ar ? 'فعّل «ربط هذا الحاسوب»، أضف رابط MCP في ChatGPT أو Claude، وأدخل رمز التأكيد ذي 8 خانات داخل التطبيق.' : 'Enable Link this PC, add the MCP URL in ChatGPT or Claude, and approve the one-time 8-character code inside the app.'}</p>
+      </div>
+      <div class="card">
+        <div class="step-num">04</div>
+        <h3>${ar ? 'اعمل ضمن صلاحياتك' : 'Work Within Scope'}</h3>
+        <p>${ar ? 'تُنفّذ العمليات الاعتيادية في مجلداتك المعتمدة، وتطلب العمليات الحساسة موافقتك المباشرة.' : 'Routine workspace operations run cleanly inside allowed folders; sensitive requests pause for your explicit approval.'}</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-border" id="proof">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>${ar ? 'واجهة تطبيق حقيقية، لا لقطات تسويقية مصطنعة' : 'Real desktop application, verified from the build'}</h2>
+      <p>${ar ? 'لقطة فعلية من واجهة NAS Agent Pro (من ملف اختبار معزول بلا أي مسارات شخصية) تُظهر الهوية المحلية ومفتاح الربط المُغلق افتراضياً قبل موافقتك.' : 'Captured directly from the real Electron application (isolated test profile, no personal paths or secrets), showing local device identity and the default-off remote link switch.'}</p>
+    </div>
+    <div class="proof-grid">
+      <figure class="window-frame" style="margin:0">
+        <div class="window-chrome">
+          <div class="window-dots"><span></span><span></span><span></span></div>
+          <span class="mono">NAS Agent Pro UI · ${ar ? 'شاشة الربط (وضع معزول)' : 'Connect screen (isolated test profile)'}</span>
+        </div>
+        <img src="${ar ? '/assets/proof-ar.jpg' : '/assets/proof-en.jpg'}" alt="${ar ? 'لقطة حقيقية لشاشة الربط في تطبيق NAS Agent Pro تُظهر الهوية المحلية وزر ربط هذا الحاسوب' : 'Actual screenshot of the NAS Agent Pro Connect screen showing local Ed25519 identity and the Link this PC control'}" width="960" height="600" decoding="async">
+        <figcaption class="proof-caption">${ar ? 'ملف اختبار معزول (هوية e86bd04f): لا يغادر المفتاح الخاص الجهاز، ولا يُرسل شيء إلى الـ Relay قبل الضغط على «ربط هذا الحاسوب».' : 'Isolated test profile (device e86bd04f): private key stays protected on-device, and nothing contacts the relay before clicking Link this PC.'}</figcaption>
+      </figure>
+      <div style="display:grid;gap:16px">
+        <div class="card">
+          <span class="status-pill pill-ok" style="margin-bottom:10px">${ar ? 'مُتحقّق آلياً' : 'Verified in Test Suite'}</span>
+          <h3>${ar ? 'ضمانات التشغيل والجودة' : 'Verified Engineering Gates'}</h3>
+          <p style="margin-bottom:0">${ar ? '316 اختبار محرك، 543 اختبار واجهة، و5 مجموعات اختبارات Relay في workerd تتحقق من عزل الأجهزة، إيقاف الطوارئ، ومنع التراجع في التحديثات.' : '316 engine tests, 543 desktop UI tests, and 5 workerd relay suites verify tenant isolation, emergency stop, Path Guard, and signed update enforcement.'}</p>
+        </div>
+        <div class="card">
+          <span class="status-pill pill-warn" style="margin-bottom:10px">${ar ? 'شفافية الحالة' : 'Honest Release Status'}</span>
+          <h3>${ar ? 'ما لم يُختبر بعد' : 'What Is Still Pending'}</h3>
+          <p style="margin-bottom:0">${ar ? 'التنصيب الجديد على جهاز Windows نظيف بالكامل واختبار macOS على جهاز Mac فعلي قيد التحقق، وتوقيع Windows ذاتي حالياً بينما حزم macOS بتوقيع Ad-hoc دون توثيق Apple بعد.' : 'Fresh install on a separate clean Windows PC and physical macOS hardware verification are pending. Windows uses a self-signed Authenticode cert; macOS DMGs are ad-hoc signed pending Apple Notarization.'}</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-border" id="integrations">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>${ar ? 'اربط عملاء الذكاء الاصطناعي المعتمدين' : 'Connect your AI clients via MCP'}</h2>
+      <p>${ar ? 'نقطة اتصال واحدة رسمية عبر OAuth 2.1 وPKCE، مع عزل كامل بين الأجهزة والحسابات.' : 'One official OAuth 2.1 + PKCE MCP endpoint with strict per-device grant isolation.'}</p>
+    </div>
+    ${integrationsSectionHtml(ar, origin)}
+  </div>
+</section>
+
+<section class="section section-border" id="install">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>${ar ? `تنزيل الإصدار المستقر ${esc(ver)}` : `Download Stable ${esc(ver)}`}</h2>
+      <p>${ar ? 'اختر نظام التشغيل والمعمارية لعرض الحزمة الرسمية، بصمة SHA-256، وحالة التوقيع الدقيقة لكل منصة.' : 'Select your OS and architecture for exact release files, SHA-256 checksums, and accurate platform signing status.'}</p>
+    </div>
+    ${downloadSectionHtml(ar, release, repo, origin)}
+  </div>
+</section>
+
+<section class="section section-border" id="security">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>${ar ? 'حدود واضحة للأمان والخصوصية' : 'Clear security and privacy boundaries'}</h2>
+      <p>${ar ? 'لا وعود مطلقة ولا تعتيم: إليك بالضبط ما يبقى على جهازك وما يمر عبر الـ Relay.' : 'No absolute marketing claims: here is exactly what stays local, what crosses the relay, and how you keep control.'}</p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <h3>${ar ? 'ما يبقى محلياً على جهازك' : 'What stays on your machine'}</h3>
+        <p style="margin:0">${ar ? 'ملفات مشاريعك، سجل الجلسات، والمفتاح الخاص Ed25519 (محمي بـ Windows DPAPI أو macOS Keychain). لا يرفع الـ Relay ملفاتك ولا يخزّنها.' : 'Your project files, local workbench history, and Ed25519 private key (wrapped by Windows DPAPI or macOS Keychain). The relay stores no workspace files.'}</p>
+      </div>
+      <div class="card">
+        <h3>${ar ? 'ما يمر عبر الـ Relay والمزوّد' : 'What crosses the relay & AI provider'}</h3>
+        <p style="margin:0">${ar ? 'يمرر agent.nascw.net طلبات MCP المشفّرة عبر TLS فقط أثناء تفعيل الربط، ويخزّن المفتاح العام للجهاز وتفويضات OAuth. بيانات المحادثة مع ChatGPT أو Claude تخضع لسياسة مزوّدك.' : 'agent.nascw.net relays TLS-encrypted MCP JSON-RPC frames only while linked, storing your device public key and OAuth grants. Content sent to ChatGPT or Claude is governed by your AI provider.'}</p>
+      </div>
+      <div class="card">
+        <h3>${ar ? 'رفض عند المهلة وإيقاف فوري' : 'Deny-on-timeout & emergency stop'}</h3>
+        <p style="margin:0">${ar ? 'تُمنع ملفات الأسرار (.env و.ssh وغيرها) عبر Path Guard، والعد التنازلي للموافقة يرفض تلقائياً عند الصفر، كما يوقف زر الطوارئ أو إلغاء الربط الوصول فوراً.' : 'Path Guard blocks credential files (.env, .ssh, tokens). The 30s approval countdown is strictly deny-only, and Halt / Unlink cuts access immediately.'}</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-border" id="faq">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>${ar ? 'الأسئلة الشائعة' : 'Frequently asked questions'}</h2>
+    </div>
+    <div class="faq-list">
+      <details class="faq-item">
+        <summary>${ar ? 'هل أحتاج إلى تثبيت Node.js أو Git مسبقاً؟' : 'Do I need Node.js or Git pre-installed?'}</summary>
+        <div class="faq-body">${ar ? 'لا. حزم Windows وmacOS تتضمن بيئة Node.js 24 والواجهة الرسومية كاملة. تحتاج إلى Git فقط إذا فعّلت أدوات Git لمشاريعك.' : 'No. Both Windows and macOS installers bundle Node.js 24 and the desktop application. Git is only needed if you choose to enable Git workspace tools.'}</div>
+      </details>
+      <details class="faq-item">
+        <summary>${ar ? 'لماذا قد يظهر تحذير SmartScreen على Windows أو Gatekeeper على macOS؟' : 'Why might Windows SmartScreen or macOS Gatekeeper show a warning?'}</summary>
+        <div class="faq-body">${ar ? 'لأن إصدار 0.4.1 موقّع حالياً بشهادة NAS CodeWorks الذاتية على Windows وبتوقيع Ad-hoc على macOS (دون شهادة CA تجارية أو Apple Notarization بعد). تحقّق دائماً من SHA-256 المنشور في SHA256SUMS.txt قبل التشغيل.' : 'Release 0.4.1 currently uses a self-signed Authenticode certificate on Windows and ad-hoc signing on macOS (commercial CA signing and Apple Notarization are not yet enabled). Always verify the SHA-256 hash from SHA256SUMS.txt before launching.'}</div>
+      </details>
+      <details class="faq-item">
+        <summary>${ar ? 'هل يطلب التطبيق كلمة مرور ChatGPT أو Claude؟' : 'Does NAS Agent Pro ever ask for my ChatGPT or Claude password?'}</summary>
+        <div class="faq-body">${ar ? 'أبداً. يتم الربط عبر OAuth 2.1 + PKCE في متصفحك مع رمز تأكيد أحادي الاستخدام يُعتمد داخل تطبيق NAS Agent Pro على جهازك.' : 'Never. Authorization uses OAuth 2.1 + PKCE in your browser with a one-time pairing code approved inside NAS Agent Pro on your own device.'}</div>
+      </details>
+      <details class="faq-item">
+        <summary>${ar ? 'كيف تحافظ التحديثات التلقائية على الأمان وهوية الجهاز؟' : 'How do signed updates protect security and preserve device identity?'}</summary>
+        <div class="faq-body">${ar ? 'تتحقق النسخ المثبّتة من توقيع Ed25519 على ملف manifest للقناة نفسها (Stable) مع منع الرجوع لإصدار أقدم ومطابقة SHA-256، وتُبقي ملفات البيانات والهوية والصلاحيات كما هي.' : 'Installed copies verify the Ed25519 manifest signature for their fixed channel (Stable), enforce strict version upgrades (no downgrades), and check SHA-256 before updating while preserving identity, settings, and permissions.'}</div>
+      </details>
+      <details class="faq-item">
+        <summary>${ar ? 'كيف أوقف الوصول البعيد فوراً إذا أردت؟' : 'How can I revoke remote access immediately?'}</summary>
+        <div class="faq-body">${ar ? 'اضغط «إلغاء ربط هذا الحاسوب» في شاشة Connect أو فعّل مفتاح الإيقاف الطارئ (Halt)، ويمكنك إلغاء كل تفويضات OAuth عبر الأمر remote-revoke.' : 'Click Unlink this PC on the Connect screen or flip the Halt switch in the app. You can also revoke all active OAuth grants immediately with remote-revoke.'}</div>
+      </details>
+    </div>
+  </div>
+</section>
+`;
+    return layout({
+      lang,
+      title: ar ? 'ذكاؤك الاصطناعي يعمل في مساحة عملك' : 'Your AI, working in your workspace',
+      desc: ar ? 'NAS Agent Pro (2NAS) من NAS CodeWorks — طبقة التنفيذ المحلية لـ ChatGPT وClaude على Windows وmacOS عبر MCP وOAuth 2.1.' : 'NAS Agent Pro (2NAS) by NAS CodeWorks — standalone local execution platform for ChatGPT & Claude on Windows and macOS via MCP and OAuth 2.1.',
+      path,
+      origin,
+      version: ver,
+      body,
+    });
   }
 
+  // ---- /downloads ----
+  if (path === '/downloads') {
+    const body = `
+<section class="sub-hero">
+  <div class="wrap">
+    <div class="eyebrow"><span class="eyebrow-dot"></span><span>${ar ? `الإصدار المستقر ${esc(ver)}` : `Stable Release ${esc(ver)}`}</span></div>
+    <h1>${ar ? 'التنزيلات الرسمية' : 'Official Downloads'}</h1>
+    <p class="lead">${ar ? 'حزم مستقلة لنظامي Windows وmacOS من مستودع GitHub الرسمي مع بصمات SHA-256 وبيان توقيع واضح لكل منصة.' : 'Standalone Windows and macOS packages published on GitHub Releases with SHA-256 checksums and transparent signing status per platform.'}</p>
+  </div>
+</section>
+<section class="section section-tight">
+  <div class="wrap">${downloadSectionHtml(ar, release, repo, origin)}</div>
+</section>`;
+    return layout({ lang, title: ar ? 'التنزيلات الرسمية' : 'Official Downloads', desc: `Download NAS Agent Pro ${ver} for Windows x64, macOS Apple Silicon (ARM64), and macOS Intel (x64).`, path, origin, version: ver, body });
+  }
+
+  // ---- /activate ----
   if (path === '/activate') {
     const code = (url.searchParams.get('code') ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 9);
-    const body = ar ? `
-<section class="hero">
-  <h1>تفعيل وربط الجهاز</h1>
-  <p>يتم الربط بتأكيد ثنائي بين متصفحك وتطبيق NAS Agent Pro على جهازك — لا تُرسل أي كلمات مرور ولا يُخزَّن أي مفتاح مشترك.</p>
-  ${code ? `<p>رمز التفعيل الحالي:</p><pre style="font-size:1.5rem;text-align:center;letter-spacing:.14em">${esc(code)}</pre>` : ''}
+    const body = `
+<section class="sub-hero">
+  <div class="wrap">
+    <div class="eyebrow"><span class="eyebrow-dot"></span><span>OAuth 2.1 + PKCE · ${ar ? 'تفعيل آمن' : 'Verified Pairing'}</span></div>
+    <h1>${ar ? 'تفعيل وربط الجهاز' : 'Device Activation'}</h1>
+    <p class="lead">${ar ? 'يُثبت الربط ملكيتك للجهاز عبر رمز تأكيد مؤقت صالح لمرة واحدة لمدة 10 دقائق يُدخل داخل تطبيق NAS Agent Pro — دون كلمات مرور ودون مفاتيح مشتركة.' : 'Device pairing proves ownership with a single-use 8-character code valid for 10 minutes, confirmed inside NAS Agent Pro on your machine.'}</p>
+    ${code ? `<div class="panel-box" style="max-width:460px;margin-top:20px"><p style="margin-bottom:8px">${ar ? 'رمز التفعيل الحالي:' : 'Current pairing code:'}</p><pre class="code-block" style="font-size:1.6rem;text-align:center;letter-spacing:.14em">${esc(code)}</pre></div>` : ''}
+  </div>
 </section>
-<ol class="steps">
-  <li><div><strong>افتح تطبيق NAS Agent Pro (2NAS)</strong><p>انتقل إلى شاشة «الربط» (Connect) وتأكد أن حالة المحرك «يعمل» وأن هوية الجهاز مُولَّدة محلياً.</p></div></li>
-  <li><div><strong>فعّل الربط السحابي (Link this PC)</strong><p>أكّد مربع الحوار الأصلي في النظام لتسجيل المفتاح العام لجهازك على <span class="mono">${esc(origin)}</span>.</p></div></li>
-  <li><div><strong>أضف رابط MCP في ChatGPT أو Claude</strong><p>استخدم العنوان الرسمي <code>${esc(origin)}/mcp</code> وسجّل الدخول عبر OAuth 2.1.</p></div></li>
-  <li><div><strong>أدخل رمز التأكيد المؤقت داخل التطبيق</strong><p>ستظهر صفحة التفويض رمزاً من 8 أحرف صالحاً لمرة واحدة لمدة 10 دقائق؛ أدخله في التطبيق واضغط «موافقة» ليكتمل الربط تلقائياً.</p></div></li>
-</ol>
-<div class="row"><a class="btn" href="/connect?lang=ar">خطوات ربط ChatGPT وClaude</a><a class="btn sec" href="/devices?lang=ar">فحص حالة جهاز</a></div>` : `
-<section class="hero">
-  <h1>Device Activation</h1>
-  <p>Pairing is verified between your browser OAuth session and the NAS Agent Pro app running on your machine. No passwords are collected and no shared secret is shipped.</p>
-  ${code ? `<p>Current pairing code:</p><pre style="font-size:1.5rem;text-align:center;letter-spacing:.14em">${esc(code)}</pre>` : ''}
-</section>
-<ol class="steps">
-  <li><div><strong>Launch NAS Agent Pro (2NAS)</strong><p>Open the Connect screen and confirm the local engine is running with its automatically created device identity.</p></div></li>
-  <li><div><strong>Enable Link this PC</strong><p>Confirm the native consent dialog to register this device's Ed25519 public key with <span class="mono">${esc(origin)}</span>.</p></div></li>
-  <li><div><strong>Add the MCP endpoint in ChatGPT or Claude</strong><p>Use <code>${esc(origin)}/mcp</code> and authorize via OAuth 2.1 + PKCE.</p></div></li>
-  <li><div><strong>Approve the one-time pairing code</strong><p>The authorization screen shows an 8-character single-use code valid for 10 minutes. Enter it in the desktop app to finish linking automatically.</p></div></li>
-</ol>
-<div class="row"><a class="btn" href="/connect?lang=en">ChatGPT &amp; Claude Setup</a><a class="btn sec" href="/devices?lang=en">Check Device Status</a></div>`;
-    return layout({ lang, title: ar ? 'تفعيل الجهاز' : 'Activate Device', path, origin, body });
+<section class="section section-tight">
+  <div class="wrap">
+    <div class="grid-2">
+      <div class="card"><div class="step-num">01</div><h3>${ar ? 'افتح شاشة Connect في التطبيق' : 'Open Connect in NAS Agent Pro'}</h3><p>${ar ? 'تأكد أن المحرك يعمل وأن هوية الجهاز التشفيرية قد أُنشئت محلياً.' : 'Confirm the local engine is running and your Ed25519 device identity is present.'}</p></div>
+      <div class="card"><div class="step-num">02</div><h3>${ar ? 'أكّد «ربط هذا الحاسوب»' : 'Confirm Link this PC'}</h3><p>${ar ? 'وافق في مربع الحوار الأصلي للنظام لتسجيل المفتاح العام لجهازك لدى agent.nascw.net.' : 'Approve the native OS dialog to register this device public key with agent.nascw.net.'}</p></div>
+      <div class="card"><div class="step-num">03</div><h3>${ar ? 'أضف رابط MCP في ChatGPT أو Claude' : 'Add the MCP endpoint in ChatGPT or Claude'}</h3><p>${ar ? 'استخدم https://agent.nascw.net/mcp وابدأ مصادقة OAuth 2.1.' : 'Use https://agent.nascw.net/mcp and start the OAuth 2.1 authorization flow.'}</p></div>
+      <div class="card"><div class="step-num">04</div><h3>${ar ? 'أدخل رمز التأكيد واضغط موافقة' : 'Enter the pairing code & approve'}</h3><p>${ar ? 'أدخل الرمز المكوّن من 8 خانات داخل التطبيق ليكتمل الربط تلقائياً وتظهر حالة Connected.' : 'Type the 8-character code into the app to complete linking automatically.'}</p></div>
+    </div>
+    <div class="cta-row" style="margin-top:28px">
+      <a class="btn btn-primary" href="/connect${q}">${ar ? 'إعداد ChatGPT وClaude' : 'ChatGPT & Claude Setup'}</a>
+      <a class="btn btn-secondary" href="/devices${q}">${ar ? 'فحص حالة جهاز' : 'Check Device Status'}</a>
+    </div>
+  </div>
+</section>`;
+    return layout({ lang, title: ar ? 'تفعيل الجهاز' : 'Device Activation', desc: 'Activate and pair your Windows or macOS device with NAS Agent Pro via OAuth 2.1.', path, origin, version: ver, body });
   }
 
+  // ---- /connect ----
   if (path === '/connect') {
-    const mcpUrl = `${origin}/mcp`;
-    const body = ar ? `
-<section class="hero">
-  <h1>ربط ChatGPT وClaude</h1>
-  <p>استخدم نقطة MCP الرسمية أدناه مع مصادقة OAuth 2.1 + PKCE.</p>
-  <pre id="mcp-url">${esc(mcpUrl)}</pre>
-  <div class="row"><button class="btn" type="button" id="copy-mcp">نسخ رابط MCP</button><a class="btn sec" href="/activate?lang=ar">دليل التفعيل</a></div>
+    const body = `
+<section class="sub-hero">
+  <div class="wrap">
+    <div class="eyebrow"><span class="eyebrow-dot"></span><span>MCP · Streamable HTTP · OAuth 2.1</span></div>
+    <h1>${ar ? 'ربط ChatGPT وClaude' : 'Connect ChatGPT & Claude'}</h1>
+    <p class="lead">${ar ? 'إرشادات الإعداد الدقيقة لكل عميل مدعوم باستخدام النطاق الرسمي agent.nascw.net.' : 'Exact setup steps for each supported AI client using the official agent.nascw.net endpoint.'}</p>
+  </div>
 </section>
-<div class="grid">
-  <div class="card"><h2>ChatGPT (MCP Connector)</h2><p>من إعدادات ChatGPT → Apps / Connectors → أضف خادم MCP جديد بعنوان <code>${esc(mcpUrl)}</code> واختر مصادقة OAuth ثم أكمل رمز التأكيد داخل تطبيق NAS Agent Pro.</p></div>
-  <div class="card"><h2>Claude &amp; Claude Desktop</h2><p>من Settings → Connectors في claude.ai أو Claude Desktop أضف Remote MCP Connector بعنوان <code>${esc(mcpUrl)}</code> وأكمل الموافقة عبر OAuth 2.1.</p></div>
-  <div class="card"><h2>Claude Code</h2><p>أضف الخادم البعيد عبر الأمر:</p><pre>claude mcp add --transport http nas-agent-pro ${esc(mcpUrl)}</pre></div>
-</div>` : `
-<section class="hero">
-  <h1>Connect ChatGPT &amp; Claude</h1>
-  <p>Use the official MCP endpoint below with OAuth 2.1 + PKCE authorization.</p>
-  <pre id="mcp-url">${esc(mcpUrl)}</pre>
-  <div class="row"><button class="btn" type="button" id="copy-mcp">Copy MCP URL</button><a class="btn sec" href="/activate?lang=en">Activation Guide</a></div>
-</section>
-<div class="grid">
-  <div class="card"><h2>ChatGPT (MCP Connector)</h2><p>In ChatGPT Settings → Apps / Connectors, add a custom MCP server with URL <code>${esc(mcpUrl)}</code> using OAuth, then approve the 8-character code inside NAS Agent Pro.</p></div>
-  <div class="card"><h2>Claude &amp; Claude Desktop</h2><p>In claude.ai or Claude Desktop Settings → Connectors, add a Remote MCP Connector pointing to <code>${esc(mcpUrl)}</code> and finish OAuth 2.1 pairing.</p></div>
-  <div class="card"><h2>Claude Code</h2><p>Register the remote MCP server directly:</p><pre>claude mcp add --transport http nas-agent-pro ${esc(mcpUrl)}</pre></div>
-</div>`;
-    const script = `<script>document.getElementById('copy-mcp').onclick=function(){navigator.clipboard&&navigator.clipboard.writeText(${JSON.stringify(mcpUrl)});this.textContent=${JSON.stringify(ar ? 'تم النسخ' : 'Copied')};};</script>`;
-    return layout({ lang, title: ar ? 'ربط الخدمات' : 'Connect', path, origin, body, script });
+<section class="section section-tight">
+  <div class="wrap">${integrationsSectionHtml(ar, origin)}</div>
+</section>`;
+    return layout({ lang, title: ar ? 'ربط الخدمات' : 'Connect AI Clients', desc: 'Connect ChatGPT, Claude, Claude Desktop, and Claude Code to NAS Agent Pro.', path, origin, version: ver, body });
   }
 
+  // ---- /devices ----
   if (path === '/devices') {
-    const body = ar ? `
-<section class="hero">
-  <h1>إدارة الأجهزة</h1>
-  <p>يُدار كل جهاز محلياً من تطبيق NAS Agent Pro على نفس الجهاز (تدوير المفتاح، إلغاء التفويض، إلغاء التسجيل). يمكنك فحص حالة نفق جهاز معيّن باستخدام معرّفه الكامل (32 خانة ست عشرية):</p>
-  <form id="dev-form" class="row"><input id="dev-id" class="mono" dir="ltr" maxlength="32" placeholder="32-char device id" pattern="[a-fA-F0-9]{32}" required><button class="btn" type="submit">فحص الاتصال</button></form>
-  <p id="dev-out" role="status" aria-live="polite" style="margin-top:12px"></p>
+    const body = `
+<section class="sub-hero">
+  <div class="wrap">
+    <h1>${ar ? 'إدارة وفحص حالة الجهاز' : 'Device Management & Status'}</h1>
+    <p class="lead">${ar ? 'تُدار المفاتيح والتفويضات محلياً من جهازك (تدوير المفتاح، إلغاء التفويض، إلغاء التسجيل). يمكنك التحقق من حالة نفق جهاز معيّن باستخدام معرّفه الكامل (32 خانة ست عشرية).' : 'Keys and grants are managed locally on your device. Check whether a specific device tunnel is currently online using its full 32-character hex Device ID.'}</p>
+  </div>
 </section>
-<div class="card"><h2>عزل الأجهزة</h2><p>لا يعرض هذا الموقع قائمة بأجهزة المستخدمين الآخرين. لكل جهاز نفق Durable Object مستقل، ولا يمكن لأي تفويض OAuth الوصول إلى جهاز آخر.</p></div>` : `
-<section class="hero">
-  <h1>Device Management</h1>
-  <p>Each device is managed locally from the NAS Agent Pro app (key rotation, grant revocation, unregistration). You can check the live tunnel status of a specific device using its full 32-character hex Device ID:</p>
-  <form id="dev-form" class="row"><input id="dev-id" class="mono" dir="ltr" maxlength="32" placeholder="32-char device id" pattern="[a-fA-F0-9]{32}" required><button class="btn" type="submit">Check Status</button></form>
-  <p id="dev-out" role="status" aria-live="polite" style="margin-top:12px"></p>
-</section>
-<div class="card"><h2>Tenant &amp; Device Isolation</h2><p>This portal never enumerates other users' devices. Every device runs in an isolated Durable Object tunnel and OAuth grants are strictly bound to the approving device.</p></div>`;
-    const script = `<script>document.getElementById('dev-form').onsubmit=function(e){e.preventDefault();var id=document.getElementById('dev-id').value.trim().toLowerCase();var out=document.getElementById('dev-out');out.textContent='...';fetch('/health?d='+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){out.textContent=d.deviceConnected?${JSON.stringify(ar ? 'الجهاز متصل بالـ Relay الآن.' : 'Device is currently connected to the relay.')}:${JSON.stringify(ar ? 'الجهاز غير متصل حالياً.' : 'Device is currently offline.')};out.className=d.deviceConnected?'ok':'warn';}).catch(function(){out.textContent=${JSON.stringify(ar ? 'تعذّر فحص الحالة.' : 'Status check failed.')};});};</script>`;
-    return layout({ lang, title: ar ? 'الأجهزة' : 'Devices', path, origin, body, script });
+<section class="section section-tight">
+  <div class="wrap grid-2">
+    <div class="card">
+      <h3>${ar ? 'فحص اتصال نفق الجهاز' : 'Check Live Tunnel Status'}</h3>
+      <form id="dev-form" class="cta-row" style="margin-top:14px">
+        <label class="skip" for="dev-id">${ar ? 'معرّف الجهاز' : 'Device ID'}</label>
+        <input id="dev-id" class="input-field mono" dir="ltr" maxlength="32" placeholder="32-char hex device id" pattern="[a-fA-F0-9]{32}" required>
+        <button class="btn btn-primary" type="submit">${ar ? 'فحص الحالة' : 'Check Status'}</button>
+      </form>
+      <p id="dev-out" role="status" aria-live="polite" style="margin-top:14px;font-weight:600"></p>
+    </div>
+    <div class="card">
+      <h3>${ar ? 'عزل الأجهزة والحسابات' : 'Device & Tenant Isolation'}</h3>
+      <p style="margin:0">${ar ? 'لا يعرض هذا الموقع قوائم أجهزة المستخدمين الآخرين. يعمل كل جهاز في Durable Object مستقل ولا يمكن لتفويض OAuth معتمد لجهاز A الوصول إلى جهاز B.' : 'This portal never lists other users’ devices. Every device uses an isolated Durable Object tunnel and OAuth grants approved on device A can never reach device B.'}</p>
+    </div>
+  </div>
+</section>`;
+    const extraScript = `<script>document.getElementById('dev-form').onsubmit=function(e){e.preventDefault();var id=document.getElementById('dev-id').value.trim().toLowerCase();var out=document.getElementById('dev-out');out.textContent='...';fetch('/health?d='+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){out.textContent=d.deviceConnected?${JSON.stringify(ar ? 'الجهاز متصل بالـ Relay حالياً.' : 'Device is currently connected to the relay.')}:${JSON.stringify(ar ? 'الجهاز غير متصل حالياً.' : 'Device is currently offline.')};out.style.color=d.deviceConnected?'var(--ok)':'var(--warn)';}).catch(function(){out.textContent=${JSON.stringify(ar ? 'تعذّر فحص الحالة.' : 'Status check failed.')};out.style.color='var(--danger)';});};</script>`;
+    return layout({ lang, title: ar ? 'حالة الجهاز' : 'Device Status', desc: 'Check live tunnel status for your NAS Agent Pro device.', path, origin, version: ver, body, extraScript });
   }
 
+  // ---- /permissions ----
   if (path === '/permissions') {
     const scopes = ar
-      ? [['الوصول للمشاريع', 'تحديد المجلدات المصرح بها فقط؛ خارجها مرفوض تلقائياً.'], ['قراءة وكتابة الملفات', 'تعديلات مُسجّلة مع نقاط استعادة وتراجع آمن.'], ['عمليات Git', 'عمليات محلية بدون دفع أو تعديل تاريخ غير مصرح به.'], ['أدوات التطوير والجلسات', 'تشغيل أوامر محددة مسبقاً داخل مساحة العمل بدون Shell مفتوح.'], ['المتصفح وسطح المكتب', 'تحكم مقيّد بالتطبيقات المعتمدة فقط مع إيقاف طوارئ فوري.'], ['الاتصال البعيد', 'مفصول افتراضياً ولا يعمل إلا بموافقتك الصريحة على الجهاز.']]
-      : [['Project Access', 'Explicitly allowed workspace folders only; everything outside is denied.'], ['File Read & Write', 'Journaled edits with checkpoints and conflict-safe rollback.'], ['Git Operations', 'Local repository operations with credential-file blocking.'], ['Development Tools & Sessions', 'Named commands inside authorized workspaces; no unrestricted shell.'], ['Browser & Computer Integration', 'Restricted to permitted apps and public URLs with instant emergency stop.'], ['Remote Connectivity', 'Off by default until explicitly enabled in the native consent dialog.']];
-    const body = `<section class="hero"><h1>${ar ? 'مركز الصلاحيات' : 'Permissions Center'}</h1><p>${ar ? 'تُدار جميع الصلاحيات محلياً من تطبيق NAS Agent Pro. العمليات الحساسة تُرفض تلقائياً عند انتهاء مهلة الموافقة ولا تُمنح صلاحيات Administrator أو Root افتراضياً.' : 'All permissions are controlled locally inside NAS Agent Pro. Sensitive requests default to Deny on timeout, and Administrator/Root privileges are never requested by default.'}</p></section>
-<div class="grid">${scopes.map(([t, d]) => `<div class="card"><h3>${esc(t!)}</h3><p>${esc(d!)}</p></div>`).join('')}</div>`;
-    return layout({ lang, title: ar ? 'الصلاحيات' : 'Permissions', path, origin, body });
+      ? [['الوصول للمشاريع', 'مجلدات مصرح بها صراحةً فقط؛ كل ما خارجها مرفوض افتراضياً.'], ['قراءة وكتابة الملفات', 'تعديلات مُسجّلة مع نقاط استعادة وتراجع آمن عند التعارض.'], ['عمليات Git', 'عمليات محلية مع حظر تلقائي لملفات الأسرار وبيانات الاعتماد.'], ['أدوات التطوير والجلسات', 'أوامر مسمّاة داخل مساحة العمل المعتمدة دون Shell مفتوح.'], ['المتصفح وسطح المكتب', 'مقيّد بالتطبيقات المسموحة والعناوين العامة مع إيقاف طوارئ فوري.'], ['الاتصال البعيد والتحديثات', 'مغلق افتراضياً حتى توافق؛ تحديثات موقّعة بـ Ed25519 مع منع التراجع.']]
+      : [['Project Access', 'Explicitly allowed workspace folders only; everything outside is denied by default.'], ['File Read & Write', 'Journaled edits with checkpoints and conflict-safe rollback.'], ['Git Operations', 'Local repository operations with automatic secret-file blocking.'], ['Development Tools & Sessions', 'Named commands inside authorized workspaces; no unrestricted remote shell.'], ['Browser & Desktop Control', 'Restricted to permitted apps and public URLs with instant emergency stop.'], ['Remote Link & Signed Updates', 'Off by default until consented; Ed25519-signed updates with downgrade protection.']];
+    const body = `
+<section class="sub-hero">
+  <div class="wrap">
+    <h1>${ar ? 'الأمان ومركز الصلاحيات' : 'Security & Permissions Center'}</h1>
+    <p class="lead">${ar ? 'تُدار كل الصلاحيات محلياً من جهازك. لا يطلب التطبيق صلاحيات Administrator أو Root افتراضياً، وينتهي عدّاد الموافقة على العمليات الحساسة بالرفض دائماً.' : 'All permissions live on your machine. Administrator/Root privileges are never requested by default, and the sensitive-action countdown always defaults to Deny.'}</p>
+  </div>
+</section>
+<section class="section section-tight">
+  <div class="wrap grid-3">${scopes.map(([t, d]) => `<div class="card"><h3>${esc(t!)}</h3><p style="margin:0">${esc(d!)}</p></div>`).join('')}</div>
+</section>`;
+    return layout({ lang, title: ar ? 'الأمان والصلاحيات' : 'Security & Permissions', desc: 'Permissions model, Path Guard, deny-on-timeout approvals, and emergency stop in NAS Agent Pro.', path, origin, version: ver, body });
   }
 
+  // ---- /privacy ----
   if (path === '/privacy') {
-    const body = ar ? `
-<section class="hero"><h1>سياسة الخصوصية</h1><p>الناشر: <strong>NAS CodeWorks</strong> · المنتج: <strong>NAS Agent Pro (2NAS)</strong></p></section>
-<div class="card">
-  <h2>التصميم المحلي أولاً</h2>
-  <p>تبقى ملفاتك وسجلاتك وهوية جهازك ومفاتيحك الخاصة على حاسوبك فقط. يحمي التطبيق المفتاح الخاص عبر Windows DPAPI أو macOS Keychain ولا ينقله أبداً إلى الـ Relay.</p>
-  <h2>ما يمر عبر الـ Relay</h2>
-  <p>يمرر <span class="mono">${esc(origin)}</span> رسائل بروتوكول MCP المشفّرة عبر TLS بين عميل الذكاء الاصطناعي وجهازك فقط عند تفعيل الربط، ولا يخزّن ملفاتك أو محادثاتك. يحتفظ الـ Relay بالمفتاح العام للجهاز، وبيانات تفويض OAuth 2.1، وتجزئة مؤقتة لعنوان الشبكة لغرض حدود الحماية ضد الإغراق فقط.</p>
-  <h2>عدم جمع كلمات المرور</h2>
-  <p>لا يطلب تطبيق NAS Agent Pro ولا يجمع كلمات مرور ChatGPT أو Claude في أي وقت.</p>
-</div>` : `
-<section class="hero"><h1>Privacy Policy</h1><p>Publisher: <strong>NAS CodeWorks</strong> · Product: <strong>NAS Agent Pro (2NAS)</strong></p></section>
-<div class="card">
-  <h2>Local-First Architecture</h2>
-  <p>Your files, project data, logs, and device private keys stay on your computer. Private keys are wrapped by Windows DPAPI or macOS Keychain and never leave your machine.</p>
-  <h2>What Passes Through the Relay</h2>
-  <p><span class="mono">${esc(origin)}</span> forwards TLS-encrypted MCP JSON-RPC requests between your authorized AI client and your local daemon only while remote link is enabled. The relay does not store your files or workspace contents. It stores device public keys, OAuth 2.1 grant records, and short-lived hashed network rate-limit counters.</p>
-  <h2>No Third-Party Passwords</h2>
-  <p>NAS Agent Pro never asks for or stores your ChatGPT or Claude passwords.</p>
-</div>`;
-    return layout({ lang, title: ar ? 'سياسة الخصوصية' : 'Privacy Policy', path, origin, body });
+    const body = `
+<section class="sub-hero"><div class="wrap"><h1>${ar ? 'سياسة الخصوصية' : 'Privacy Policy'}</h1><p class="lead">${ar ? 'الناشر: NAS CodeWorks · المنتج: NAS Agent Pro (2NAS)' : 'Publisher: NAS CodeWorks · Product: NAS Agent Pro (2NAS)'}</p></div></section>
+<section class="section section-tight"><div class="wrap grid-2">
+  <div class="card"><h3>${ar ? 'التصميم المحلي أولاً' : 'Local-First Storage'}</h3><p>${ar ? 'تبقى ملفات مشاريعك وسجلاتك والمفتاح الخاص للجهاز على حاسوبك فقط، محمية عبر Windows DPAPI أو macOS Keychain ولا تغادر الجهاز.' : 'Your files, logs, and device private key remain on your computer, wrapped by Windows DPAPI or macOS Keychain, and never leave your machine.'}</p></div>
+  <div class="card"><h3>${ar ? 'دور الـ Relay والمزوّد الخارجي' : 'Relay & AI Provider Scope'}</h3><p>${ar ? 'يمرّر agent.nascw.net رسائل MCP المشفّرة عبر TLS فقط أثناء تفعيل الربط، ويحتفظ بالمفتاح العام وتفويضات OAuth وعدادات حماية ضد الإغراق (تجزئة عنوان الشبكة). البيانات المرسلة إلى ChatGPT أو Claude تخضع لسياسات OpenAI أو Anthropic. لا نجمع كلمات مرورك أبداً.' : 'agent.nascw.net forwards TLS-encrypted MCP messages only while linked, storing your device public key, OAuth grants, and short-lived hashed rate-limit counters. Content exchanged with ChatGPT or Claude is subject to OpenAI/Anthropic policies. We never collect third-party passwords.'}</p></div>
+</div></section>`;
+    return layout({ lang, title: ar ? 'سياسة الخصوصية' : 'Privacy Policy', desc: 'Privacy policy for NAS Agent Pro (2NAS) by NAS CodeWorks.', path, origin, version: ver, body });
   }
 
+  // ---- /terms ----
   if (path === '/terms') {
-    const body = ar ? `
-<section class="hero"><h1>شروط الاستخدام</h1><p>الناشر: <strong>NAS CodeWorks</strong> · المنتج: <strong>NAS Agent Pro (2NAS)</strong></p></section>
-<div class="card">
-  <h2>نطاق الاستخدام والمسؤولية</h2>
-  <p>ينفّذ NAS Agent Pro الأوامر والعمليات محلياً على جهازك ضمن الصلاحيات التي توافق عليها صراحةً. أنت مسؤول عن مراجعة المجلدات والتطبيقات والأدوات التي تصرّح بها وعن استخدامك المتوافق مع شروط منصات الذكاء الاصطناعي التي تربطها.</p>
-  <h2>إلغاء التفويض والتوقف الفوري</h2>
-  <p>يمكنك في أي وقت إيقاف الاتصال البعيد، إلغاء تفويضات OAuth، أو تفعيل إيقاف الطوارئ من تطبيق NAS Agent Pro أو سطر الأوامر المحلي.</p>
-</div>` : `
-<section class="hero"><h1>Terms of Service</h1><p>Publisher: <strong>NAS CodeWorks</strong> · Product: <strong>NAS Agent Pro (2NAS)</strong></p></section>
-<div class="card">
-  <h2>Scope &amp; User Responsibility</h2>
-  <p>NAS Agent Pro executes actions locally on your machine strictly within the permissions you approve. You are responsible for reviewing granted workspaces, apps, and tools and for complying with the terms of connected AI platforms.</p>
-  <h2>Revocation &amp; Emergency Stop</h2>
-  <p>You may unlink your device, revoke all OAuth grants, or engage the emergency stop at any time directly from NAS Agent Pro.</p>
-</div>`;
-    return layout({ lang, title: ar ? 'شروط الاستخدام' : 'Terms of Service', path, origin, body });
+    const body = `
+<section class="sub-hero"><div class="wrap"><h1>${ar ? 'شروط الاستخدام' : 'Terms of Service'}</h1><p class="lead">${ar ? 'الناشر: NAS CodeWorks · المنتج: NAS Agent Pro (2NAS)' : 'Publisher: NAS CodeWorks · Product: NAS Agent Pro (2NAS)'}</p></div></section>
+<section class="section section-tight"><div class="wrap grid-2">
+  <div class="card"><h3>${ar ? 'مسؤولية التشغيل المحلي' : 'Local Execution Responsibility'}</h3><p>${ar ? 'ينفّذ NAS Agent Pro العمليات محلياً على جهازك ضمن الصلاحيات التي تعتمدها بنفسك. أنت مسؤول عن اختيار المجلدات والتطبيقات والأدوات المصرح بها وعن الالتزام بشروط منصات الذكاء الاصطناعي التي تربطها.' : 'NAS Agent Pro runs locally strictly within the permissions you approve. You are responsible for reviewing allowed workspaces, applications, and tools and for complying with the terms of connected AI platforms.'}</p></div>
+  <div class="card"><h3>${ar ? 'إلغاء التفويض والتوقف الفوري' : 'Revocation & Stop Controls'}</h3><p>${ar ? 'يمكنك في أي لحظة قطع الربط البعيد أو إلغاء جميع تفويضات OAuth أو تفعيل إيقاف الطوارئ من داخل التطبيق أو سطر الأوامر.' : 'You may unlink your device, revoke all OAuth grants, or activate Emergency Stop at any time from the desktop app or CLI.'}</p></div>
+</div></section>`;
+    return layout({ lang, title: ar ? 'شروط الاستخدام' : 'Terms of Service', desc: 'Terms of Service for NAS Agent Pro (2NAS) by NAS CodeWorks.', path, origin, version: ver, body });
   }
 
+  // ---- /support ----
   if (path === '/support') {
-    const body = ar ? `
-<section class="hero"><h1>الدعم الفني</h1><p>للمساعدة والإبلاغ عن الأعطال أو المشاكل الأمنية في NAS Agent Pro (2NAS).</p></section>
-<div class="grid">
-  <div class="card"><h2>البلاغات والأعطال</h2><p>افتح بلاغاً عبر مستودع GitHub الرسمي مع رقم الإصدار ونظام التشغيل.</p><div class="row"><a class="btn" href="https://github.com/${esc(repo)}/issues" rel="noopener">GitHub Issues</a></div></div>
-  <div class="card"><h2>فحص حالة الخدمة</h2><p>يمكنك التحقق من جاهزية الـ Relay وخدمة التحديثات مباشرة:</p><div class="row"><a class="btn sec" href="/health">/health</a><a class="btn sec" href="/updates">/updates</a></div></div>
-</div>` : `
-<section class="hero"><h1>Technical Support</h1><p>Help, troubleshooting, and issue reporting for NAS Agent Pro (2NAS) by NAS CodeWorks.</p></section>
-<div class="grid">
-  <div class="card"><h2>Bug Reports &amp; Questions</h2><p>Open an issue on the official GitHub repository with your app version and operating system.</p><div class="row"><a class="btn" href="https://github.com/${esc(repo)}/issues" rel="noopener">GitHub Issues</a></div></div>
-  <div class="card"><h2>Service Health</h2><p>Verify live relay and update service endpoints directly:</p><div class="row"><a class="btn sec" href="/health">/health</a><a class="btn sec" href="/updates">/updates</a></div></div>
-</div>`;
-    return layout({ lang, title: ar ? 'الدعم الفني' : 'Support', path, origin, body });
+    const body = `
+<section class="sub-hero"><div class="wrap"><h1>${ar ? 'الدعم الفني' : 'Technical Support'}</h1><p class="lead">${ar ? 'الإبلاغ عن الأعطال، استكشاف الأخطاء، والتحقق من حالة الخدمة لـ NAS Agent Pro (2NAS).' : 'Issue reporting, troubleshooting, and live service checks for NAS Agent Pro (2NAS).'}</p></div></section>
+<section class="section section-tight"><div class="wrap grid-2">
+  <div class="card"><h3>${ar ? 'بلاغات الأعطال والمشاكل' : 'Bug Reports & Issues'}</h3><p>${ar ? 'افتح بلاغاً في مستودع GitHub الرسمي مرفقاً برقم الإصدار ونظام التشغيل دون تضمين أي مفاتيح أو أسرار.' : 'Open an issue on the official GitHub repository including your app version and OS (never include secrets or tokens).'}</p><div class="cta-row"><a class="btn btn-primary" href="https://github.com/${esc(repo)}/issues" rel="noopener">GitHub Issues</a></div></div>
+  <div class="card"><h3>${ar ? 'نقاط التحقق الفورية' : 'Live Service Endpoints'}</h3><p>${ar ? 'تحقّق مباشرة من جاهزية الـ Relay وخدمة التحديثات الرسمية:' : 'Verify the relay and centralized update service directly:'}</p><div class="cta-row"><a class="btn btn-secondary" href="/health">/health</a><a class="btn btn-secondary" href="/updates">/updates</a><a class="btn btn-secondary" href="/devices${q}">${ar ? 'فحص جهاز' : 'Check Device'}</a></div></div>
+</div></section>`;
+    return layout({ lang, title: ar ? 'الدعم الفني' : 'Support', desc: 'Technical support and service status for NAS Agent Pro (2NAS).', path, origin, version: ver, body });
   }
 
   return null;

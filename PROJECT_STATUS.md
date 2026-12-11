@@ -1,5 +1,22 @@
 # NAS Agent Pro — current status
 
+## 2026-12-11 (2) — Flagship Website Redesign Preview Ready (Antigravity, branch `develop`, NOT deployed to production)
+
+- **Scope:** Full flagship product website rebuild for `https://agent.nascw.net/` inside `relay/src/portal.ts`, `relay/src/portal-styles.ts`, `relay/src/portal-demo.ts`, `relay/src/portal-assets.ts`, and `relay/scripts/sync-portal-assets.mjs`. Zero changes to `relay/src/index.ts`, OAuth 2.1/PKCE, `/mcp`, `/authorize`, `/device/*`, `/admin/*`, `/health`, `/updates`, or private data handling.
+- **Canonical App Icon Provenance (VERIFIED):** Sourced directly unmodified from `ui/build/nas-agent-pro.ico` (SHA-256 `618d0c4db6642ada9099e630d991e4501509ec9a3799f67a13c6c19c2b9ce44a`, commit `37c042a`, compiled into `NAS Agent Pro UI.exe`, `NAS Agent Pro.exe`, `Setup.exe`, `Uninstall.exe`; 256px slice visually verified identical to `ui/public/nasai/nasai-app-icon.png` / `H:\Projects\NASai\assets\brand\nasai-app-icon.png`). Served unmodified at `/favicon.ico`, `/favicon.png` (48px), `/icon.png` (256px), `/apple-touch-icon.png` (256px), `/site.webmanifest`, and composited cleanly into `/og-image.png` (1200×630).
+- **PASS (verified locally against `wrangler dev --local` preview on `http://127.0.0.1:8788`):**
+  - `npm run typecheck`, `npm run lint`, `npm --prefix relay run typecheck`, `node scripts/secret-scan.mjs`: **PASS**.
+  - `relay/test/run-e2e.mjs` (all 5 workerd suites: 18 + 50 + 53 + 8 + 3 = 132 assertions): **PASS**.
+  - Route regression matrix: **28/28 PASS** (all HTML pages EN/AR, `/updates`, `/health`, `/.well-known/oauth-authorization-server`, all icon/OG/manifest/JS/proof-JPG assets, `POST /device/register` `403`, `POST /device/enroll/challenge` `400`).
+  - Responsive matrix (`360`, `390`, `768`, `1024`, `1440`, `1920` × EN/AR): **12/12 PASS** (0px horizontal overflow, 0 console/page errors, 0 broken images).
+  - Interactive QA: **6/6 PASS** (Hero sandbox demo client switcher + 4 scenarios + Approval Gate Approve/Deny/Timeout with 0 backend calls, Integration & OS tabs mouse+keyboard Arrow/Home/End, Copy URL button + clipboard, EN↔AR switch + subpage persistence, mobile drawer toggle + Escape close).
+  - Accessibility (`a.skip`, landmarks, single `h1`, visible focus ring), `prefers-reduced-motion: reduce`, internal link crawl (13/13): **PASS**.
+  - Typography upgrade: Desktop EN `H1 = 69.6px` (vs old `30.4px`), `H2 = 48.8px` (vs `19.52px`); AR `H1 = 58.4px`, `H2 = 42.4px`. Lab vitals on local preview: `LCP = 652ms`, `CLS = 0.0051` (lab only; not field CrUX).
+- **NOT VERIFIED / PENDING OWNER APPROVAL:**
+  - Production Cloudflare Worker deployment (`wrangler deploy`) and GitHub push are **HELD** pending explicit owner approval of the preview.
+  - Real-device mobile Safari/iOS testing, production CDN field Core Web Vitals (CrUX), clean-PC Windows install, physical macOS hardware verification, commercial Windows CA signing, and Apple Notarization remain `NOT VERIFIED`.
+- **Next:** Owner inspects before/benchmark/after screenshots (or runs `npx wrangler dev --local --ip 127.0.0.1 --port 8788 --var PUBLIC_ORIGIN:http://127.0.0.1:8788` in `relay/`) and approves pushing + deploying `relay/` to `https://agent.nascw.net/`.
+
 ## 2026-12-11 — v0.4.1 Production Release, agent.nascw.net Live Portal & Cross-Platform Distribution (Antigravity, branches `develop` & `main`)
 
 - **Published & Live:**
