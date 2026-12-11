@@ -18,7 +18,7 @@ concurrency:
 jobs:
   gates:
     name: lint, typecheck, tests, security
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 45
     defaults:
       run:
@@ -60,10 +60,12 @@ jobs:
         run: node scripts/release-kit/content-gate.mjs --self-test
 
       - name: Daemon lint, typecheck, tests
+        shell: pwsh
         run: |
-          npm run lint
-          npm run typecheck
-          npm test
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm.cmd run lint
+          npm.cmd run typecheck
+          npm.cmd test
           node scripts/check-version-sync.mjs --require-build-info
 
       - name: Relay typecheck, portal QA and local workerd tests

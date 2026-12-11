@@ -2,6 +2,12 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-12 — Codex on release/0.4.2 — Windows CI and signed staging evidence
+
+6656059 only: signed four timestamped Windows files and portable contents, verified SHA-256, staged version, pinned publisher and Ed25519. Packaged profile PASS 22/22. Previous 0.4.1 updater PASS via local HTTPS update-check, three negative cases via local files, and approved desktop policy persistence in an isolated fixture. No live settings changed. Sandbox kit release/Staging-0.4.2 created locally. XML, script syntax and temporary TLS probe PASS. Guest install/upgrade, live approvals, uninstall and connector NOT VERIFIED. Owner chose to leave Sandbox disabled.
+
+CI 48891182017 FAIL twice: three shell tests, outstanding processes at teardown and timed-out run. Test the Windows Server 2022 gate with native pwsh and failure propagation in both workflows. No timeout, product or test changes. actionlint and affected local tests PASS 10/10. Included in this CI commit. Next check new CI and rebuild from accepted SHA before publication. Test branch only.
+
 ## 2026-12-12 — Codex on develop — 0.4.2 local release candidate
 
 Integrated the pending recovery, portal and release changes. Moved runner.temp out of job env in CI and release workflows (actionlint reproduced the invalid context on 4587887 and passes locally). Added local app proposals, removal and tier limits under digest approval. Newly granted apps no longer inherit manage. Isolated Windows PowerShell signature checks from PowerShell 7 modules. No live policy changes.
