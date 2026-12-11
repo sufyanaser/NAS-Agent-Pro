@@ -18,7 +18,13 @@ Record each coherent development or modification task here. Use the date in Asia
   - `npm run lint`, `npm run typecheck`, `npm test`: **PASS** (316/316)
   - `npm --prefix relay run typecheck`, `relay/test/run-e2e.mjs`: **PASS** (5/5 suites: 18, 50, 53, 8, 3)
   - `npm --prefix ui run verify`: **PASS** (lint, typecheck, 543/543 vitest across 50 files, production build)
-- **Next:** Commit cleanly on `develop`, create/update `main`, build & sign Windows `0.4.1` Stable installer, deploy `relay/` to Cloudflare (`agent.nascw.net`), push to GitHub, run macOS Actions matrix, publish `v0.4.1` Stable Release + `channel-stable`, and remove leaked `v0.3.0` installer asset.
+- **Deployment & Release (actual, 2026-12-11):**
+  - Windows Stable installer built & Authenticode-signed from clean `c3efee0`: `NAS-Agent-Pro-Setup-0.4.1-win-x64.exe` (`210.1 MB`, SHA-256 `24678675...5927`, embedded relay `https://agent.nascw.net`, `embeddedCredentials: none`); signed update manifest generated with key `040ba426e6d7ea37`.
+  - Cloudflare Worker deployed (`e4f440f8-55be-4505-8c70-d2cd81c2ee50`) on both `https://agent.nascw.net` (Custom Domain) and `https://nas-agent-relay.sufianaser.workers.dev` (`workers_dev: true`). Verified `200 OK` on `/`, `/health`, `/activate`, `/connect`, `/devices`, `/permissions`, `/downloads`, `/privacy`, `/terms`, `/support`, `/updates`, `/updates/channel-stable/update-stable.json` + `.sig`, `/favicon.png`, `/icon.svg`, `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource/mcp`; legacy `POST /device/register` verified `403`; existing local daemon verified connected with `3 grants`.
+  - GitHub `develop` and `main` pushed; default branch switched to `main`; `v0.4.1` published as Latest Stable Release alongside `channel-stable`; leaked `v0.3.0` installer & `.sha256` assets deleted.
+  - GitHub Actions `release-macos` (`48851400715`) succeeded on `macos-latest`: built and attached `NAS-Agent-Pro-0.4.1-mac-arm64.dmg` (213.1 MB, SHA-256 `0def8ae3...beef`) and `NAS-Agent-Pro-0.4.1-mac-x64.dmg` (222.9 MB, SHA-256 `e84d99f8...aac9`), and updated `SHA256SUMS.txt` on `v0.4.1`.
+  - Fixed `TEMP`/`TMP` in `.github/workflows/ci.yml` to `${{ runner.temp }}` after first `windows-latest` CI run flagged `RUNNER~1` 8.3 short-path mismatches in 2 tests.
+  - **NOT VERIFIED:** clean-machine Windows install, physical macOS install/Keychain run, Apple Notarization (requires Apple Developer Program), commercial Windows CA signing, OpenAI/Anthropic public directory submission (requires publisher login/legal acceptance).
 
 ## 2026-12-01 — Claude Code — Daemon unification: one instance per user, identity, version footer, safe installer
 
