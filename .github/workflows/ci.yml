@@ -135,7 +135,7 @@ jobs:
   package-macos:
     name: package macOS (${{ matrix.arch }})
     needs: gates
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false

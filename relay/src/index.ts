@@ -304,8 +304,8 @@ const DefaultHandler = {
       return json({ registered: true, connectorUrl: `${originOf(env, request)}/mcp` }, result.status === 'created' ? 201 : 200);
     }
 
-    // ---- daemon side: authenticated with the device token ----
-    if (url.pathname.startsWith('/device')) {
+    // ---- daemon side: authenticated with the device token or Ed25519 key signature ----
+    if (url.pathname === '/device' || url.pathname.startsWith('/device/')) {
       // A PC whose clock is far off would otherwise see only "unauthorized" for ever. The relay's time is not a secret.
       const offered = readAssertion(request);
       if (offered && !withinClock(offered.timestamp)) return json({ error: 'clock_skew', error_description: 'The request time differs from the relay clock by more than two minutes. Set the clock of the PC.', relayTimeMs: Date.now() }, 401);
@@ -445,6 +445,10 @@ setTimeout(tick,2000);})();
         location: redirectTo, 'set-cookie': '__Host-nas_auth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
     }
 
+    if (url.pathname === '/.well-known/oauth-protected-resource' && request.method === 'GET') {
+      const origin = originOf(env, request);
+      return json({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ['mcp:use'], bearer_methods_supported: ['header'] });
+    }
     const portalReply = await handlePortal(request, env, originOf(env, request));
     if (portalReply) return portalReply;
     return json({ error: 'not found' }, 404);
