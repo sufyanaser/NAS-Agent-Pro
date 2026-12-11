@@ -24,7 +24,7 @@ concurrency:
 jobs:
   gates:
     name: release gates (tag, lint, typecheck, tests, security)
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 45
     defaults:
       run:
@@ -84,6 +84,8 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           npm.cmd run lint
           npm.cmd run typecheck
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:PATH"
+          powershell.exe -NoProfile -NonInteractive -Command "Get-Location | Out-Null"
           npm.cmd test
           node scripts/check-version-sync.mjs --require-build-info
 

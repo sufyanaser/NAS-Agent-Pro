@@ -181,7 +181,10 @@ export function resetIdentity(stateDir: string, now: Date = new Date()): { setAs
 
 /** Changes whenever the identity file is created, replaced or removed; the daemon watches it to pick up a rotation or a reset. */
 export function identityStamp(stateDir: string): string {
-  try { const s = statSync(join(stateDir, DEVICE_IDENTITY_FILE)); return `${s.mtimeMs}:${s.size}`; } catch { return 'none'; }
+  try {
+    const s = statSync(join(stateDir, DEVICE_IDENTITY_FILE), { bigint: true });
+    return `${s.dev}:${s.ino}:${s.mtimeNs}:${s.size}`;
+  } catch { return 'none'; }
 }
 
 export const hasIdentity = (stateDir: string): boolean => existsSync(join(stateDir, DEVICE_IDENTITY_FILE));

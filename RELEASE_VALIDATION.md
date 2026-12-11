@@ -1,3 +1,11 @@
+# NAS Agent Pro 0.4.2 — 2026-12-12 release branch
+
+- C1 release/0.4.2 cut from local develop 6656059. Only the test branch was pushed.
+- C2–C5 PASS on 6656059. C6 FAIL on 6656059 and 554d7c3 (Windows shell tests, plus a same-timestamp identity replacement on 554d7c3).
+- C7–C9 PASS locally for **6656059 only**. Four Authenticode signatures with timestamps, stable channel, no embedded credentials, staged commit and all three checksums verified. Setup SHA-256 dd913072c61c7996532067da6c25281d1989c86d2f3a6e4ba5d721403dbb5c78. Ed25519 manifest in isolated candidate folder, previous local channel restored. Rebuild and re-sign any other SHA.
+- C10–C13 BLOCKED in guest. Windows Sandbox disabled by host settings, left unchanged by owner request. Local evidence only: 22 packaged engine checks, previous updater offer via HTTPS, fixture approval continuity, rejection of three tampered inputs. No installed upgrade, uninstall, native approval or live relay result. Sandbox kit for 6656059 only.
+- C14 partial. No production actions. Publication blocked.
+
 # NAS Agent Pro 0.4.2 — 2026-12-12 candidate on develop
 
 C1 PARTIAL develop only. C2–C5 PASS locally (engine 327, UI 562, relay 134, portal 47). C6 BLOCKED pending authorized push after staging. C7–C9 NOT VERIFIED at source commit. C10–C13 BLOCKED pending a clean Windows guest. C14 recorded to date. Live control test deferred because it halts the queue. No publication.

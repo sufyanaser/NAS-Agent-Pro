@@ -2,6 +2,10 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-12 — Codex on release/0.4.2 — Identity change detection and CI diagnostics
+
+Run 48892362643 FAIL on Windows 2022 with the same shell timeouts. Returned gates to windows-latest, preflight native PowerShell and record failure-only timings without output or credentials. Fixed an additional CLI identity reset regression by checking file identity plus nanosecond modification time and size. Added an equal-time equal-size regression test. PASS actionlint, lint, typecheck, engine 328/328. Updated RELEASE_VALIDATION.md to distinguish 6656059 from later sources. Live verification still blocked because it halts the active queue. This commit is for CI on the test branch only. Check the next run before re-signing.
+
 ## 2026-12-12 — Codex on release/0.4.2 — Windows CI and signed staging evidence
 
 6656059 only: signed four timestamped Windows files and portable contents, verified SHA-256, staged version, pinned publisher and Ed25519. Packaged profile PASS 22/22. Previous 0.4.1 updater PASS via local HTTPS update-check, three negative cases via local files, and approved desktop policy persistence in an isolated fixture. No live settings changed. Sandbox kit release/Staging-0.4.2 created locally. XML, script syntax and temporary TLS probe PASS. Guest install/upgrade, live approvals, uninstall and connector NOT VERIFIED. Owner chose to leave Sandbox disabled.
