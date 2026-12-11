@@ -73,6 +73,23 @@ export type HubReport =
   | { kind: 'list'; servers: HubServer[]; healthUnavailable: string | null };
 /** desktop_status for the wizard, parsed by the one parser in shared/desktop-api.ts; not available when this daemon has no such tool. */
 export type SetupDesktop = { available: true; status: DesktopStatus } | { available: false; reason: string };
+export type UpdatePolicyChoice = 'automatic' | 'notify' | 'manual' | 'paused';
+export const UPDATE_POLICY_CHOICES: readonly UpdatePolicyChoice[] = ['automatic', 'notify', 'manual', 'paused'];
+export interface UpdateHistoryRow { version: string; at: string; outcome: string; detail: string | null }
+export interface UpdateStatusReport {
+  installedVersion: string | null;
+  channel: string;
+  platform: string;
+  policy: UpdatePolicyChoice;
+  lastCheckAt: string | null;
+  lastResult: string | null;
+  latestVersion: string | null;
+  releaseNotes: string | null;
+  lastInstall: string;
+  available: boolean;
+  history: UpdateHistoryRow[];
+}
+export interface UpdateApplyResult { started: boolean; available: boolean; version: string | null; reason: string | null }
 export interface TaskTrigger { kind: string; enabled: boolean; interval: string | null }
 export type ScheduledTask =
   | { found: true; name: string; state: string; enabled: boolean; runLevel: string; triggers: TaskTrigger[]; lastRunTime: string | null; lastTaskResult: number | null; nextRunTime: string | null; multipleInstances: string }
@@ -107,7 +124,11 @@ export type WorkbenchRequest =
   | { method: 'setup.desktop' }                                                                                 // desktop_status
   | { method: 'setup.task' }
   | { method: 'connector.identity' }                                                                            // cli.js remote-identity (local files only)
-  | { method: 'connector.approve'; code: string };                                                              // cli.js remote-approve <code>                                                                                   // Get-ScheduledTask, read-only
+  | { method: 'connector.approve'; code: string }                                                               // cli.js remote-approve <code>
+  | { method: 'update.status' }                                                                                 // cli.js update-status
+  | { method: 'update.check' }                                                                                  // cli.js update-check
+  | { method: 'update.policy'; policy: UpdatePolicyChoice }                                                     // cli.js update-policy <policy>
+  | { method: 'update.apply' };                                                                                 // cli.js update-apply
 
 export interface WorkbenchResults {
   'ws.sessions': SessionList; 'ws.session': SessionInfo; 'ws.open': SessionRecord; 'ws.close': SessionRecord; 'ws.list': DirListing; 'ws.read': FileText; 'ws.search': SearchResult;
@@ -116,9 +137,11 @@ export interface WorkbenchResults {
   'ws.runCancel': { cancelled: boolean }; 'ws.checkpoint': DaemonAnswer; 'ws.rollback': DaemonAnswer; 'ws.git': GitResult;
   'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': SetupDesktop; 'setup.task': ScheduledTask;
   'connector.approve': ConnectorApproval; 'connector.identity': ConnectorIdentity;
+  'update.status': UpdateStatusReport; 'update.check': UpdateStatusReport; 'update.policy': { policy: UpdatePolicyChoice }; 'update.apply': UpdateApplyResult;
 }
 export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
-  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'connector.approve', 'connector.identity'] as const satisfies readonly (keyof WorkbenchResults)[];
+  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'connector.approve', 'connector.identity',
+  'update.status', 'update.check', 'update.policy', 'update.apply'] as const satisfies readonly (keyof WorkbenchResults)[];
 
 // ---- parsing helpers ---------------------------------------------------------------------------------------------------
 
@@ -283,4 +306,46 @@ export function parseScheduledTask(output: string): ScheduledTask {
   const triggers = asList(first.triggers).flatMap((entry): TaskTrigger[] => (isObject(entry) ? [{ kind: str(entry.kind) ?? 'unknown', enabled: entry.enabled !== false, interval: strOrNull(entry.interval) }] : []));
   return { found: true, name: str(first.name) ?? '', state: str(first.state) ?? 'Unknown', enabled: first.enabled === true, runLevel: str(first.runLevel) ?? '', triggers,
     lastRunTime: psDate(first.lastRunTime), lastTaskResult: num(first.lastTaskResult), nextRunTime: psDate(first.nextRunTime), multipleInstances: str(first.multipleInstances) ?? '' };
+}
+
+const policyOf = (value: unknown): UpdatePolicyChoice => ((UPDATE_POLICY_CHOICES as readonly unknown[]).includes(value) ? value as UpdatePolicyChoice : 'notify');
+
+export function parseUpdateStatus(output: string): UpdateStatusReport {
+  let value: unknown;
+  try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('update-status'); }
+  if (!isObject(value)) return fail('update-status');
+  const installed = isObject(value.installed) ? value.installed : null;
+  const state = isObject(value.state) ? value.state : null;
+  const release = isObject(value.release) ? value.release : null;
+  const rawHistory = state && Array.isArray(state.history) ? state.history : [];
+  const history = rawHistory.flatMap((entry): UpdateHistoryRow[] => (isObject(entry) && typeof entry.version === 'string' && typeof entry.at === 'string'
+    ? [{ version: entry.version, at: entry.at, outcome: str(entry.outcome) ?? 'checked', detail: strOrNull(entry.detail) }] : []));
+  return {
+    installedVersion: strOrNull(installed?.version),
+    channel: str(installed?.channel) ?? str(release?.channel) ?? 'stable',
+    platform: str(value.platform) ?? 'win-x64',
+    policy: policyOf(state?.policy ?? value.policy),
+    lastCheckAt: strOrNull(state?.lastCheckAt),
+    lastResult: strOrNull(state?.lastResult) ?? strOrNull(value.reason),
+    latestVersion: strOrNull(release?.version) ?? strOrNull(state?.latestVersion),
+    releaseNotes: strOrNull(release?.releaseNotes) ?? strOrNull(state?.releaseNotes),
+    lastInstall: str(value.lastInstall) ?? 'none',
+    available: value.available === true,
+    history,
+  };
+}
+
+export function parseUpdatePolicy(output: string): { policy: UpdatePolicyChoice } {
+  let value: unknown;
+  try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('update-policy'); }
+  if (!isObject(value)) return fail('update-policy');
+  return { policy: policyOf(value.policy) };
+}
+
+export function parseUpdateApply(output: string): UpdateApplyResult {
+  let value: unknown;
+  try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('update-apply'); }
+  if (!isObject(value)) return fail('update-apply');
+  const release = isObject(value.release) ? value.release : null;
+  return { started: value.started === true, available: value.available === true, version: strOrNull(release?.version), reason: strOrNull(value.reason) };
 }

@@ -33,6 +33,8 @@ export const connectAr: Record<keyof typeof connectEn, string> = {
   'connect.pcKey': 'مفتاح الجهاز',
   'connect.pcKeyPending': 'لم يُنشأ بعد',
   'connect.pcKeyWindows': 'أُنشئ على هذا الحاسوب ويحميه Windows لحساب المستخدم الحالي. لا يغادر هذا الحاسوب.',
+  'connect.pcKeyMac': 'أُنشئ على جهاز Mac هذا ويحميه macOS Keychain لحساب المستخدم الحالي. لا يغادر الجهاز.',
+  'connect.portalLabel': 'بوابة التفعيل الرسمية',
   'connect.pcLink': 'الربط عن بُعد',
   'connect.pcLinkOn': 'مفعّل',
   'connect.pcLinkOff': 'متوقف',

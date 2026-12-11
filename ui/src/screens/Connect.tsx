@@ -58,7 +58,7 @@ export function Connect(): ReactNode {
             <dt>{t('connect.pcIdentity')}</dt>
             <dd>{identity.data.deviceId ? <bdi className="ltr mono">{identity.data.deviceId.slice(0, 8)}</bdi> : t('connect.pcIdentityPending')}</dd>
             <dt>{t('connect.pcKey')}</dt>
-            <dd>{identity.data.deviceId === null ? t('connect.pcKeyPending') : identity.data.protection === 'dpapi-current-user' ? t('connect.pcKeyWindows') : <bdi className="ltr mono">{identity.data.protection}</bdi>}</dd>
+            <dd>{identity.data.deviceId === null ? t('connect.pcKeyPending') : identity.data.protection === 'dpapi-current-user' ? t('connect.pcKeyWindows') : identity.data.protection === 'macos-keychain' ? t('connect.pcKeyMac') : <bdi className="ltr mono">{identity.data.protection}</bdi>}</dd>
             <dt>{t('connect.pcLink')}</dt>
             <dd>{linked ? t('connect.pcLinkOn') : t('connect.pcLinkOff')}</dd>
           </dl>
@@ -78,6 +78,7 @@ export function Connect(): ReactNode {
             <h2 id="connect-step1">{t('connect.step1')}</h2>
             <p className="muted">{t('connect.step1Hint')}</p>
             <CopyCommand command={`https://${relayHost}/mcp`} label={t('connect.linkLabel')} />
+            <p className="muted">{t('connect.portalLabel')}: <bdi className="ltr mono">https://{relayHost}/activate</bdi></p>
           </section>
           <section className="card stack" aria-labelledby="connect-step2">
             <h2 id="connect-step2">{t('connect.step2')}</h2>

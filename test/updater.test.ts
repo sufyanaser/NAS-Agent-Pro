@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  MAX_ATTEMPTS_PER_VERSION, UPDATE_PENDING_FILE, checkForUpdate, checkPublisher, compareVersions, decideUpdate, downloadInstaller, readInstalled, readUpdateState,
-  recordFailure, settlePending, startInstaller, tooManyFailures, verifyManifest,
+  MAX_ATTEMPTS_PER_VERSION, UPDATE_PENDING_FILE, artifactFor, checkForUpdate, checkPublisher, compareVersions, decideUpdate, downloadInstaller, readInstalled, readUpdateState,
+  recordFailure, setUpdatePolicy, settlePending, startInstaller, tooManyFailures, verifyManifest,
 } from '../src/updater.js';
 import { PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from '../src/update-keys.js';
 
@@ -170,15 +170,32 @@ test('Windows reads a real signature, and a validly signed file from another pub
 
 test('failed attempts are counted per version, so a release that will not install is not tried for ever', () => {
   const dir = folder();
-  assert.deepEqual(readUpdateState(dir), { failures: {} });
+  assert.deepEqual(readUpdateState(dir), { policy: 'notify', failures: {}, history: [] });
   assert.equal(tooManyFailures(readUpdateState(dir), '0.4.1'), false);
   for (let i = 0; i < MAX_ATTEMPTS_PER_VERSION; i += 1) recordFailure(dir, '0.4.1', 'installer exited with 1', new Date('2026-12-08T10:00:00.000Z'));
   const state = readUpdateState(dir);
   assert.equal(tooManyFailures(state, '0.4.1'), true);
   assert.equal(tooManyFailures(state, '0.4.2'), false, 'the next release gets its own attempts');
   assert.deepEqual(state.lastFailure, { version: '0.4.1', at: '2026-12-08T10:00:00.000Z', reason: 'installer exited with 1' });
+  assert.equal(setUpdatePolicy(dir, 'automatic').policy, 'automatic');
+  assert.equal(readUpdateState(dir).policy, 'automatic');
   writeFileSync(join(dir, 'update-state.json'), '{ broken');
-  assert.deepEqual(readUpdateState(dir), { failures: {} }, 'a damaged record reads as empty');
+  assert.deepEqual(readUpdateState(dir), { policy: 'notify', failures: {}, history: [] }, 'a damaged record reads as empty');
+});
+
+test('signed manifests can carry cross-platform Windows and macOS artifacts', () => {
+  const macBytes = Buffer.from('synthetic mac dmg');
+  const { bytes, signature } = manifestOf({
+    artifacts: {
+      'win-x64': { name: 'NAS-Agent-Pro-Setup-0.4.1-win-x64.exe', size: installerBytes.length, sha256: sha(installerBytes) },
+      'mac-arm64': { name: 'NAS-Agent-Pro-0.4.1-mac-arm64.dmg', size: macBytes.length, sha256: sha(macBytes) },
+    },
+    releaseNotes: 'Official 0.4.1 release',
+  });
+  const manifest = verifyManifest(bytes, signature, [signer.key]);
+  assert.equal(artifactFor(manifest, 'win-x64').name, 'NAS-Agent-Pro-Setup-0.4.1-win-x64.exe');
+  assert.equal(artifactFor(manifest, 'mac-arm64').name, 'NAS-Agent-Pro-0.4.1-mac-arm64.dmg');
+  assert.throws(() => artifactFor(manifest, 'mac-x64'), /No mac-x64 package/);
 });
 
 test('an installed copy reports its version and channel; one that names no channel is a developer build', () => {

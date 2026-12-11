@@ -31,6 +31,8 @@ export const connectEn = {
   'connect.pcKey': 'Device key',
   'connect.pcKeyPending': 'Not made yet',
   'connect.pcKeyWindows': 'Made on this PC and protected by Windows for your user account. It never leaves this PC.',
+  'connect.pcKeyMac': 'Made on this Mac and protected by macOS Keychain for your user account. It never leaves this Mac.',
+  'connect.portalLabel': 'Official activation portal',
   'connect.pcLink': 'Remote link',
   'connect.pcLinkOn': 'On',
   'connect.pcLinkOff': 'Off',

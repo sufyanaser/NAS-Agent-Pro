@@ -1,0 +1,78 @@
+# Official Release Build Matrix — attaches macOS ARM64 & Intel x64 DMGs to a published GitHub Release tag (v*).
+# Windows Stable installers are built & Authenticode-signed on the publisher's signing PC; this workflow builds the macOS DMGs
+# on GitHub's macos-14 runner (signed & notarized automatically when Apple Developer secrets are configured, ad-hoc otherwise).
+name: release-macos
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach macOS DMGs to (e.g. v0.4.1)'
+        required: true
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos:
+    name: macOS DMG (${{ matrix.arch }})
+    runs-on: macos-14
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch official brand assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/nasai-brand"
+          gh release download brand-assets -R "$GITHUB_REPOSITORY" -p nasai-brand.zip -D "$RUNNER_TEMP" --clobber
+          unzip -o "$RUNNER_TEMP/nasai-brand.zip" -d "$RUNNER_TEMP/nasai-brand"
+          echo "NASAI_ASSETS=$RUNNER_TEMP/nasai-brand" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies (locked)
+        run: |
+          npm ci
+          npm --prefix ui ci
+
+      - name: Build macOS DMG (${{ matrix.arch }})
+        run: node scripts/build-macos.mjs --arch ${{ matrix.arch }} --channel stable --out release
+
+      - name: Attach DMG to GitHub Release (if release exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TARGET_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TARGET_TAG" -R "$GITHUB_REPOSITORY" \
+              release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg \
+              release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg.sha256 \
+              --clobber
+          else
+            echo "Release $TARGET_TAG does not exist yet; keeping artifacts only."
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-mac-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg
+            release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg.sha256
+          retention-days: 30
+          if-no-files-found: error

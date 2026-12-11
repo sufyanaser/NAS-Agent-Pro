@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "name": "NAS Agent Pro",
+  "short_name": "2NAS",
+  "publisher": "NAS CodeWorks",
+  "version": "0.4.1",
+  "description": "Local execution platform for Windows and macOS connecting Claude, Claude Desktop, and Claude Code to authorized workspaces, Git, sessions, browser, and desktop applications.",
+  "website": "https://agent.nascw.net",
+  "privacy_policy": "https://agent.nascw.net/privacy",
+  "terms_of_service": "https://agent.nascw.net/terms",
+  "support": "https://agent.nascw.net/support",
+  "icon_png": "https://agent.nascw.net/icon.png",
+  "icon_svg": "https://agent.nascw.net/icon.svg",
+  "connectors": {
+    "claude_web_and_desktop_remote_mcp": {
+      "type": "remote-mcp",
+      "url": "https://agent.nascw.net/mcp",
+      "auth": "oauth2.1-pkce",
+      "authorization_server": "https://agent.nascw.net"
+    },
+    "claude_code_cli": {
+      "command": "claude mcp add --transport http nas-agent-pro https://agent.nascw.net/mcp"
+    }
+  }
+}

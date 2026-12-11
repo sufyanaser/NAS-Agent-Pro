@@ -2,7 +2,7 @@
 // wrapped by Windows DPAPI for the current Windows user, so a copy of the file is useless on another PC or under another account.
 // The device id is the first 32 hex characters of the SHA-256 of the first public key, so nobody can claim an id without holding its key.
 // Nothing here talks to the network: registering the device on a relay is a separate step that needs the owner's consent (src/enroll.ts).
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,6 +14,8 @@ export const PROTOCOL = 'nas-agent.v2';
 const DEVICE_ID = /^[a-f0-9]{32}$/;
 const PUBLIC_KEY = /^[A-Za-z0-9_-]{43}$/;
 const DPAPI_ENTROPY = 'NAS Agent Pro device key v1';
+const KEYCHAIN_SERVICE = 'net.nascw.nas-agent-pro.device-key';
+const KEYCHAIN_ACCOUNT = 'device-key-wrap-v1';
 
 /** Wraps and unwraps the private key. The default is DPAPI for the current Windows user; tests pass their own. */
 export interface KeyProtector { readonly name: string; protect(plain: Buffer): Buffer; unprotect(blob: Buffer): Buffer }
@@ -61,6 +63,57 @@ export const dpapiProtector = (): KeyProtector => ({
   protect: (plain) => runDpapi('protect', plain),
   unprotect: (blob) => runDpapi('unprotect', blob),
 });
+
+function readOrCreateMacKeychainKey(createIfMissing: boolean): Buffer {
+  if (process.platform !== 'darwin') throw new Error('macOS Keychain protection is available on macOS only.');
+  const find = spawnSync('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'], {
+    encoding: 'utf8', timeout: 15_000,
+  });
+  const found = (find.stdout ?? '').trim();
+  if (find.status === 0 && /^[a-f0-9]{64}$/i.test(found)) return Buffer.from(found, 'hex');
+  if (!createIfMissing) {
+    throw new Error(`macOS Keychain could not read the device wrapping key (exit ${String(find.status)}). Grant Keychain access or reset the device identity.`);
+  }
+  const key = randomBytes(32);
+  const add = spawnSync('/usr/bin/security', ['add-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w', key.toString('hex'), '-U'], {
+    encoding: 'utf8', timeout: 15_000,
+  });
+  if (add.status !== 0) {
+    key.fill(0);
+    throw new Error(`macOS Keychain could not store the device wrapping key (exit ${String(add.status)}).`);
+  }
+  return key;
+}
+
+/** Wraps the private key using AES-256-GCM with a 256-bit wrapping key stored in the user's macOS Keychain. */
+export const keychainProtector = (): KeyProtector => ({
+  name: 'macos-keychain',
+  protect(plain: Buffer): Buffer {
+    const wrapKey = readOrCreateMacKeychainKey(true);
+    try {
+      const iv = randomBytes(12);
+      const cipher = createCipheriv('aes-256-gcm', wrapKey, iv);
+      const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
+      return Buffer.concat([iv, cipher.getAuthTag(), enc]);
+    } finally { wrapKey.fill(0); }
+  },
+  unprotect(blob: Buffer): Buffer {
+    if (blob.length < 29) throw new Error('The Keychain-protected device key blob is truncated.');
+    const wrapKey = readOrCreateMacKeychainKey(false);
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', wrapKey, blob.subarray(0, 12));
+      decipher.setAuthTag(blob.subarray(12, 28));
+      return Buffer.concat([decipher.update(blob.subarray(28)), decipher.final()]);
+    } finally { wrapKey.fill(0); }
+  },
+});
+
+/** Selects the native OS credential protector: Windows DPAPI on win32, macOS Keychain on darwin. */
+export function platformProtector(): KeyProtector {
+  if (process.platform === 'win32') return dpapiProtector();
+  if (process.platform === 'darwin') return keychainProtector();
+  throw new Error(`No native credential store protector is configured for platform "${process.platform}".`);
+}
 
 function fromKey(file: IdentityFile, privateKey: KeyObject): DeviceIdentity {
   return {
@@ -144,7 +197,7 @@ export function describeIdentity(stateDir: string): { deviceId: string; publicKe
 }
 
 /** Opens the identity of this install. Never creates one. */
-export function loadIdentity(stateDir: string, protector: KeyProtector = dpapiProtector()): DeviceIdentity | undefined {
+export function loadIdentity(stateDir: string, protector: KeyProtector = platformProtector()): DeviceIdentity | undefined {
   return hasIdentity(stateDir) ? open(join(stateDir, DEVICE_IDENTITY_FILE), protector) : undefined;
 }
 
@@ -152,7 +205,7 @@ export function loadIdentity(stateDir: string, protector: KeyProtector = dpapiPr
  * The identity of this install, made once. An existing file is never replaced: if it cannot be opened the caller gets the error, because
  * a silently regenerated identity would orphan the device's registration and every connector linked to it.
  */
-export function loadOrCreateIdentity(stateDir: string, protector: KeyProtector = dpapiProtector()): DeviceIdentity {
+export function loadOrCreateIdentity(stateDir: string, protector: KeyProtector = platformProtector()): DeviceIdentity {
   const path = join(stateDir, DEVICE_IDENTITY_FILE);
   if (existsSync(path)) return open(path, protector);
   const { file, privateKey } = newKeyFile(protector);
@@ -163,7 +216,7 @@ export function loadOrCreateIdentity(stateDir: string, protector: KeyProtector =
 }
 
 /** Step one of a rotation: a new key for the same device id, kept beside the current one until the relay accepts it. */
-export function prepareRotation(stateDir: string, protector: KeyProtector = dpapiProtector()): { next: DeviceIdentity; proofText: (origin: string) => string } {
+export function prepareRotation(stateDir: string, protector: KeyProtector = platformProtector()): { next: DeviceIdentity; proofText: (origin: string) => string } {
   const current = parse(join(stateDir, DEVICE_IDENTITY_FILE));
   const { file, privateKey } = newKeyFile(protector, current.deviceId, current.createdAt);
   writeFileSync(join(stateDir, DEVICE_IDENTITY_NEXT_FILE), JSON.stringify(file, null, 2), { mode: 0o600 });
@@ -177,7 +230,7 @@ export function commitRotation(stateDir: string): void {
 
 export function discardRotation(stateDir: string): void { rmSync(join(stateDir, DEVICE_IDENTITY_NEXT_FILE), { force: true }); }
 
-export function loadPendingRotation(stateDir: string, protector: KeyProtector = dpapiProtector()): DeviceIdentity | undefined {
+export function loadPendingRotation(stateDir: string, protector: KeyProtector = platformProtector()): DeviceIdentity | undefined {
   const path = join(stateDir, DEVICE_IDENTITY_NEXT_FILE);
   return existsSync(path) ? open(path, protector) : undefined;
 }

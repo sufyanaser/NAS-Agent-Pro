@@ -2,6 +2,24 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-11 — Antigravity — v0.4.1 Production Consolidation, agent.nascw.net Portal, Cross-Platform & Centralized Updates
+
+- **Branch:** `develop` (consolidated via `--ff-only` from `release/0.4.0-public-edition` `c4b28e4`; prior uncommitted edits on `integrate/stage-d-fixes` preserved in `stash@{0}`).
+- **Changed area:**
+  - `relay/wrangler.jsonc`, `relay/src/portal.ts`, `relay/src/index.ts`, `relay/test/run-e2e.mjs`: Cloudflare Workers Custom Domain `agent.nascw.net`, dual-origin support with legacy `workers.dev`, bilingual official portal (`/`, `/activate`, `/connect`, `/devices`, `/permissions`, `/downloads`, `/privacy`, `/terms`, `/support`, icons), centralized signed update proxy (`/updates`, `/updates/channel-<name>/<file>`), expanded `ALLOWED_REDIRECT_HOSTS`, observability traces.
+  - `src/device-identity.ts`, `src/instance.ts`, `src/updater.ts`, `src/update-keys.ts`, `src/cli.ts`, `test/updater.test.ts`: macOS Keychain protector (`macos-keychain`), macOS instance dir, centralized `https://agent.nascw.net/updates` default, cross-platform artifacts (`win-x64`, `mac-arm64`, `mac-x64`), update policies (`automatic|notify|manual|paused`), `update-status`/`update-policy` CLI, fresh DPAPI-wrapped update signing key (`040ba426e6d7ea37`, public key pinned alongside `772a2216dedcd1ea`).
+  - `ui/src/setup/steps.ts`, `ui/src/screens/Connect.tsx`, `ui/src/screens/Settings.tsx`, `ui/shared/api-workbench.ts`, `ui/electron/setup-probes.ts`, `ui/electron/workbench-api.ts`, `ui/src/i18n/*`: removed developer CLI commands for installed copies in setup wizard, added Updates & Support UI in Settings, added macOS Keychain & portal links in Connect.
+  - `scripts/build-installer.mjs`, `scripts/build-macos.mjs`, `scripts/release-kit/sign-update.mjs`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`: default relay `https://agent.nascw.net`, `-win-x64.exe` installer naming, macOS ARM64 & Intel DMG packager, cross-platform GitHub Actions matrix.
+  - `integrations/chatgpt/*`, `integrations/claude/*`, `PUBLIC_INSTALLATION_GUIDE.md`, `README.md`, `CHANGELOG.md`, `package.json`, `ui/package.json` (`0.4.1`).
+- **Checks (actual):**
+  - `node scripts/secret-scan.mjs --self-test` & `node scripts/secret-scan.mjs`: **PASS** (15/15, full history clean)
+  - `node scripts/release-kit/content-gate.mjs --self-test`: **PASS** (14/14)
+  - `npm audit --omit=dev --audit-level=high` (root, `ui`, `relay`): **PASS** (0 vulnerabilities)
+  - `npm run lint`, `npm run typecheck`, `npm test`: **PASS** (316/316)
+  - `npm --prefix relay run typecheck`, `relay/test/run-e2e.mjs`: **PASS** (5/5 suites: 18, 50, 53, 8, 3)
+  - `npm --prefix ui run verify`: **PASS** (lint, typecheck, 543/543 vitest across 50 files, production build)
+- **Next:** Commit cleanly on `develop`, create/update `main`, build & sign Windows `0.4.1` Stable installer, deploy `relay/` to Cloudflare (`agent.nascw.net`), push to GitHub, run macOS Actions matrix, publish `v0.4.1` Stable Release + `channel-stable`, and remove leaked `v0.3.0` installer asset.
+
 ## 2026-12-01 — Claude Code — Daemon unification: one instance per user, identity, version footer, safe installer
 
 - **Branch:** `fix/daemon-unification` (worktree `.claude/worktrees/daemon-unification`, from `034ccff`, the newest line `claude/tool-setup-approval-03ee7f`).

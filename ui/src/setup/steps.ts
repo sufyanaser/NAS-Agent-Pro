@@ -103,14 +103,15 @@ function relayStep(data: WizardData): StepView {
   const remote = data.remote;
   if (remote?.status === 'ok') {
     facts.push({ label: 'wizard.fact.grants', value: raw(String(remote.value.grants)), tone: remote.value.grants > 0 ? 'ok' : 'warn' });
-    if (remote.value.grants === 0) fixes.push({ text: 'wizard.fix.approve', command: cli(flags, state, 'remote-approve <CODE>') });
+    if (remote.value.grants === 0) fixes.push(flags?.remote.enrolled ? { text: 'wizard.fix.connectScreen' } : { text: 'wizard.fix.approve', command: cli(flags, state, 'remote-approve <CODE>') });
   } else if (remote?.status === 'error') {
     facts.push({ label: 'wizard.fact.grants', value: key('wizard.failed'), tone: 'warn' });
     detail = remote.error;
-    fixes.push({ text: 'wizard.fix.remoteStatus', command: cli(flags, state, 'remote-status') });
+    fixes.push(flags?.remote.enrolled ? { text: 'wizard.fix.connectScreen' } : { text: 'wizard.fix.remoteStatus', command: cli(flags, state, 'remote-status') });
   } else if (remote === null && flags && !flags.cliBuilt) {
     facts.push({ label: 'wizard.fact.grants', value: key('wizard.cliMissing'), tone: 'warn' });
-    fixes.push({ text: 'wizard.fix.buildDaemon', command: 'npm run build' });
+    if (flags.remote.enrolled) fixes.push({ text: 'wizard.fix.connectScreen' });
+    else fixes.push({ text: 'wizard.fix.buildDaemon', command: 'npm run build' });
   }
   if (flags) facts.push({ label: 'wizard.fact.remoteSwitches', value: list(Object.entries(flags.remote.interactive).filter(([, on]) => on).map(([name]) => name)) });
   if (state.relay === 'disconnected') fixes.unshift({ text: 'wizard.fix.relayDown', command: RESTART });

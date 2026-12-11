@@ -77,8 +77,21 @@ if (!UPDATE_KEYS.some((key) => key.id === stored.id && key.publicKey === stored.
   fail(`The update key on this PC (id ${stored.id}) is not in UPDATE_KEYS (src/update-keys.ts, then npm run build). Copies built from this source would refuse the manifest.`);
 }
 const bytesOfInstaller = readFileSync(installer);
+const winArtifact = { name: basename(installer), size: statSync(installer).size, sha256: createHash('sha256').update(bytesOfInstaller).digest('hex') };
+const artifacts = { 'win-x64': winArtifact };
+const extraUploads = [];
+for (const [flagName, platformKey] of [['--mac-arm64', 'mac-arm64'], ['--mac-x64', 'mac-x64']]) {
+  const macPath = opt(flagName);
+  if (!macPath) continue;
+  const resolvedMac = resolve(macPath);
+  if (!existsSync(resolvedMac)) fail(`${flagName} file not found: ${resolvedMac}`);
+  const macBytes = readFileSync(resolvedMac);
+  artifacts[platformKey] = { name: basename(resolvedMac), size: statSync(resolvedMac).size, sha256: createHash('sha256').update(macBytes).digest('hex') };
+  extraUploads.push(resolvedMac);
+}
+const notes = opt('--notes');
 const manifest = { product: 'NAS Agent Pro', channel, version: named[1], commit: String(built.setup?.commit ?? 'unknown'), publishedAt: new Date().toISOString(), keyId: stored.id,
-  installer: { name: basename(installer), size: statSync(installer).size, sha256: createHash('sha256').update(bytesOfInstaller).digest('hex') } };
+  installer: winArtifact, artifacts, ...(notes ? { releaseNotes: notes } : {}) };
 const bytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 const pkcs8 = dpapiProtector().unprotect(Buffer.from(stored.protectedPrivateKey, 'base64'));
 const signature = sign(null, bytes, createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' })).toString('base64url');
@@ -94,6 +107,7 @@ mkdirSync(out, { recursive: true });
 writeFileSync(join(out, `update-${channel}.json`), bytes);
 writeFileSync(join(out, `update-${channel}.json.sig`), signature);
 copyFileSync(installer, join(out, basename(installer)));
+for (const extra of extraUploads) copyFileSync(extra, join(out, basename(extra)));
 console.log(JSON.stringify({ channel, version: verified.version, commit: verified.commit, keyId: stored.id, publisher: { status: publisher.status, pinned: publisher.ok },
-  installer: verified.installer, folder: out, upload: [`update-${channel}.json`, `update-${channel}.json.sig`, basename(installer)],
-  note: `Upload these three files to the rolling release "channel-${channel}". Nothing was uploaded by this script.` }, null, 2));
+  installer: verified.installer, artifacts: verified.artifacts, folder: out, upload: [`update-${channel}.json`, `update-${channel}.json.sig`, basename(installer), ...extraUploads.map((f) => basename(f))],
+  note: `Upload these files to the rolling release "channel-${channel}". Nothing was uploaded by this script.` }, null, 2));

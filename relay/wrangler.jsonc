@@ -4,6 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-10-01",
   "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "agent.nascw.net", "custom_domain": true }
+  ],
   "durable_objects": {
     "bindings": [{ "name": "TUNNEL", "class_name": "DeviceTunnel" }]
   },
@@ -12,7 +15,8 @@
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "55ea58f30d2b4252b9618bc3eba5d764" }],
   "vars": {
     // Hosts an OAuth client may redirect to. Loopback entries serve local test clients only.
-    "ALLOWED_REDIRECT_HOSTS": "chatgpt.com,claude.ai,localhost,127.0.0.1",
+    "ALLOWED_REDIRECT_HOSTS": "chatgpt.com,claude.ai,chat.openai.com,platform.openai.com,localhost,127.0.0.1",
+    "GITHUB_REPO": "sufyanaser/NAS-Agent-Pro",
     // Key-pair enrollment (nas-agent.v2) is open to any install and bounded by the limits below. "off" closes it for new devices only.
     "OPEN_ENROLLMENT": "on",
     "MAX_DEVICES": "5000",
@@ -27,5 +31,5 @@
   // stays with the operator and is in no installer or repository.
   // Secret ENROLL_KEY_SHA256 (legacy, installers up to 0.3.x): the key those installers carry is public. Delete this secret to close
   // the legacy /device/register path: npx wrangler secret delete ENROLL_KEY_SHA256
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "traces": { "enabled": true } }
 }

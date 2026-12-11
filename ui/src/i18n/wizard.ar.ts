@@ -113,6 +113,7 @@ export const wizardAr: Record<keyof typeof wizardEn, string> = {
   'wizard.fix.eventToken': 'رفضت الخدمة مفتاح الأحداث. أعد تشغيل الخدمة، ثم أعد فتح هذه النافذة:',
   'wizard.fix.approve': 'لا يوجد اتصال ChatGPT معتمد. أضف الموصِّل في ChatGPT، ثم اعتمد الرمز الظاهر في صفحة التفويض:',
   'wizard.fix.remoteStatus': 'افحص المرحّل بنفسك بسطر أوامر الخدمة:',
+  'wizard.fix.connectScreen': 'افتح شاشة الربط لتفعيل هذا الجهاز واعتماد اتصالات ChatGPT أو Claude.',
   'wizard.fix.relayDown': 'تتصل الخدمة بالمرحّل تلقائيًا. إن بقيت غير متصلة، فأعد تشغيلها:',
   'wizard.fix.switches': 'هذه المفاتيح موجودة في \u2068{path}\u2069 (computerUse و remote.interactive). أنت وحدك من يغيّرها، وتقرؤها الخدمة عند بدئها، لذا أعد تشغيلها بعد التغيير:',
   'wizard.fix.desktopResume': 'استأنف التحكم بسطح المكتب على هذا الحاسوب:',

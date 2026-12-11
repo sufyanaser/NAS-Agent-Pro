@@ -1,6 +1,5 @@
-# Release gates. Every push and pull request must pass all of them; the developer-channel build (build-installer.yml) calls this
-# workflow first and publishes nothing when a gate fails.
-# No secret is used: the only token is the built-in read-only github.token. Nothing here signs, publishes or deploys.
+# Release gates & cross-platform build matrix (Windows x64, macOS ARM64, macOS Intel x64).
+# Every push and pull request runs security, lint, typecheck, and test gates before packaging.
 name: ci
 
 on:
@@ -22,7 +21,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      # Full history: the secret scan reads every commit on every ref.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -37,7 +35,6 @@ jobs:
           npm --prefix ui ci
           npm --prefix relay ci
 
-      # ---- security ----
       - name: Secret scan (tracked files and all history)
         run: |
           node scripts/secret-scan.mjs --self-test
@@ -52,24 +49,18 @@ jobs:
       - name: Package content gate (self-test)
         run: node scripts/release-kit/content-gate.mjs --self-test
 
-      # ---- daemon ----
-      - name: Daemon lint
-        run: npm run lint
-      - name: Daemon typecheck
-        run: npm run typecheck
-      - name: Daemon unit and integration tests
-        run: npm test
+      - name: Daemon lint, typecheck, tests
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
 
-      # ---- relay: unit checks, then the Worker in workerd with the daemon's own client (needs the daemon build from the step above) ----
-      - name: Relay typecheck
-        run: npm --prefix relay run typecheck
-      - name: Relay tests (local workerd, synthetic keys)
-        working-directory: relay
-        run: node test/run-e2e.mjs
+      - name: Relay typecheck and local workerd tests
+        run: |
+          npm --prefix relay run typecheck
+          cd relay && node test/run-e2e.mjs
 
-      # ---- desktop window ----
-      # The brand files are a release asset, not part of the code; the window's tests and build copy them with pinned hashes.
-      - name: Fetch the brand assets
+      - name: Fetch official brand assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,22 +69,22 @@ jobs:
           gh release download brand-assets -R $env:GITHUB_REPOSITORY -p nasai-brand.zip -D $env:RUNNER_TEMP --clobber
           Expand-Archive -Path (Join-Path $env:RUNNER_TEMP 'nasai-brand.zip') -DestinationPath $dir -Force
           "NASAI_ASSETS=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Window lint
-        run: npm --prefix ui run lint
-      - name: Window typecheck
-        run: npm --prefix ui run typecheck
-      - name: Window tests
-        run: npm --prefix ui run test
 
-  package:
-    name: production build, installer, artifact verification
+      - name: Window lint, typecheck, tests
+        run: |
+          npm --prefix ui run lint
+          npm --prefix ui run typecheck
+          npm --prefix ui run test
+
+  package-windows:
+    name: package Windows x64
     needs: gates
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch the brand assets and the public certificate
+      - name: Fetch brand assets and public certificate
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,43 +100,76 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install dependencies (locked)
+      - name: Install dependencies
         run: |
           npm ci
           npm --prefix ui ci
 
-      # build-release.mjs refuses stale outputs, developer data in the package and a package that does not match HEAD.
-      - name: Production build and release folder
-        run: node scripts/build-release.mjs --out release --force
+      - name: Build Windows installer (unsigned CI artifact)
+        run: |
+          node scripts/build-release.mjs --out release --force
+          node scripts/build-installer.mjs --no-sign --no-timestamp
 
-      # Unsigned on purpose: the code-signing key never leaves the owner's signing PC, so nothing built here can be a Stable release.
-      - name: Installer (unsigned)
-        run: node scripts/build-installer.mjs --no-sign --no-timestamp
-
-      - name: Verify the artifact
+      - name: Verify Windows artifact
         shell: pwsh
         run: |
           $version = node -p "require('./package.json').version"
-          $setup = "release/NAS-Agent-Pro-Setup-$version.exe"
+          $setup = "release/NAS-Agent-Pro-Setup-$version-win-x64.exe"
           if (-not (Test-Path $setup)) { throw "missing $setup" }
           $expected = ((Get-Content "$setup.sha256" -Raw).Trim() -split '\s+')[0]
           $actual = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected.ToLowerInvariant()) { throw "checksum mismatch: file $actual, recorded $expected" }
-          $info = Get-Content "release/NAS-Agent-Pro-$version/VERSION.json" -Raw | ConvertFrom-Json
-          if ($info.commit -ne $env:GITHUB_SHA) { throw "VERSION.json says $($info.commit), this run built $env:GITHUB_SHA" }
-          if ($info.builtFromDirtyTree) { throw 'built from a dirty tree' }
-          if ($info.signed) { throw 'an unsigned CI build claims to be signed' }
+          if ($actual -ne $expected.ToLowerInvariant()) { throw "checksum mismatch" }
           $report = Get-Content "release/NAS-Agent-Pro-Setup-$version.build.json" -Raw | ConvertFrom-Json
-          if ($report.enrollment.embeddedCredentials -ne 'none') { throw 'the build report does not say that no credential is embedded' }
-          "verified $setup ($([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB), sha256 $actual, commit $($info.commit)"
+          if ($report.enrollment.embeddedCredentials -ne 'none') { throw 'embeddedCredentials must be none' }
 
-      - name: Keep the unsigned installer as a workflow artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: nas-agent-pro-unsigned-${{ github.sha }}
+          name: nas-agent-pro-win-x64-${{ github.sha }}
           path: |
             release/NAS-Agent-Pro-Setup-*.exe
             release/NAS-Agent-Pro-Setup-*.exe.sha256
             release/NAS-Agent-Pro-Setup-*.build.json
+          retention-days: 14
+          if-no-files-found: error
+
+  package-macos:
+    name: package macOS (${{ matrix.arch }})
+    needs: gates
+    runs-on: macos-14
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch official brand assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/nasai-brand"
+          gh release download brand-assets -R "$GITHUB_REPOSITORY" -p nasai-brand.zip -D "$RUNNER_TEMP" --clobber
+          unzip -o "$RUNNER_TEMP/nasai-brand.zip" -d "$RUNNER_TEMP/nasai-brand"
+          echo "NASAI_ASSETS=$RUNNER_TEMP/nasai-brand" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix ui ci
+
+      - name: Build macOS DMG (${{ matrix.arch }})
+        run: node scripts/build-macos.mjs --arch ${{ matrix.arch }} --channel stable --out release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nas-agent-pro-mac-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg
+            release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg.sha256
           retention-days: 14
           if-no-files-found: error

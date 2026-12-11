@@ -59,6 +59,10 @@ export function identitySpec(projectRoot: string, configPath: string, node = pro
   return { command: node, args: [cliPathOf(projectRoot), 'remote-identity', '--config', configPath], timeoutMs: 15_000 };
 }
 
+export function updateSpec(projectRoot: string, configPath: string, command: 'update-status' | 'update-check' | 'update-policy' | 'update-apply', extra: string[] = [], node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec {
+  return { command: node, args: [cliPathOf(projectRoot), command, ...extra, '--config', configPath], timeoutMs: command === 'update-apply' ? 120_000 : 30_000 };
+}
+
 /** Runs one fixed program and returns its standard output (bounded), or what it reported on failure. */
 export function runFixed(spec: ControlSpec, maxChars = 8_000): Promise<ApiReply<{ output: string }>> {
   return new Promise((resolve) => {
@@ -111,6 +115,10 @@ export interface SetupProbes {
   scheduledTask(): Promise<ApiReply<{ output: string }>>;
   approve(code: string): Promise<ApiReply<{ output: string }>>;
   identity(): Promise<ApiReply<{ output: string }>>;
+  updateStatus?(): Promise<ApiReply<{ output: string }>>;
+  updateCheck?(): Promise<ApiReply<{ output: string }>>;
+  updatePolicy?(policy: string): Promise<ApiReply<{ output: string }>>;
+  updateApply?(): Promise<ApiReply<{ output: string }>>;
 }
 
 export function createProbes(projectRoot: string, configPath: () => string): SetupProbes {
@@ -130,6 +138,26 @@ export function createProbes(projectRoot: string, configPath: () => string): Set
       const cli = cliPathOf(projectRoot);
       if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}.` });
       return runFixed(identitySpec(projectRoot, configPath()));
+    },
+    updateStatus: () => {
+      const cli = cliPathOf(projectRoot);
+      if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}.` });
+      return runFixed(updateSpec(projectRoot, configPath(), 'update-status'));
+    },
+    updateCheck: () => {
+      const cli = cliPathOf(projectRoot);
+      if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}.` });
+      return runFixed(updateSpec(projectRoot, configPath(), 'update-check'));
+    },
+    updatePolicy: (policy: string) => {
+      const cli = cliPathOf(projectRoot);
+      if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}.` });
+      return runFixed(updateSpec(projectRoot, configPath(), 'update-policy', [policy]));
+    },
+    updateApply: () => {
+      const cli = cliPathOf(projectRoot);
+      if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}.` });
+      return runFixed(updateSpec(projectRoot, configPath(), 'update-apply'));
     },
     scheduledTask: () => (process.platform === 'win32' ? runFixed(scheduledTaskSpec()) : Promise.resolve({ ok: false, error: 'The Windows task scheduler exists on Windows only.' })),
   };

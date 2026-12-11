@@ -1,5 +1,16 @@
 # NAS Agent Pro — current status
 
+## 2026-12-11 — v0.4.1 Production Distribution, agent.nascw.net Portal, Cross-Platform & Centralized Updates (Antigravity, branch `develop`)
+
+- **Source consolidation:** Canonical checkout (`G:\PROJECTS\NAS Agent Pro`) consolidated on `develop` (fast-forwarded from `release/0.4.0-public-edition` `c4b28e4`; prior uncommitted edits safely preserved in `stash@{0}`). Target production branch: `main`.
+- **Implemented for v0.4.1:**
+  - **Official domain & portal (`relay/wrangler.jsonc`, `relay/src/portal.ts`, `relay/src/index.ts`):** Bound Cloudflare Workers Custom Domain `https://agent.nascw.net` alongside dual-origin continuity for legacy `workers.dev`. Added bilingual (AR/EN) production portal: `/`, `/activate`, `/connect`, `/devices`, `/permissions`, `/downloads` (live GitHub Releases), `/privacy`, `/terms`, `/support`, `/favicon.ico`, `/icon.png`, `/icon.svg`, and Centralized Signed Update Service `/updates` + `/updates/channel-<name>/<file>`.
+  - **Cross-platform Windows & macOS (`src/device-identity.ts`, `src/instance.ts`, `scripts/build-macos.mjs`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Added native macOS Keychain protector (`macos-keychain`) alongside Windows DPAPI, macOS per-user instance path, native macOS DMG builder (`arm64` + `x64`), and GitHub Actions cross-platform build matrix.
+  - **Centralized updates & policies (`src/updater.ts`, `src/update-keys.ts`, `src/cli.ts`, `ui/src/screens/Settings.tsx`):** Default update base `https://agent.nascw.net/updates`, cross-platform manifest artifacts (`win-x64`, `mac-arm64`, `mac-x64`), update policies (`automatic`, `notify`, `manual`, `paused`), history tracking, fresh DPAPI-wrapped update signing key (`040ba426e6d7ea37`), and Settings → Updates & Support UI.
+  - **UI & documentation fixes:** Removed developer CLI commands from `ui/src/setup/steps.ts` for installed copies, added macOS Keychain & portal links in `ui/src/screens/Connect.tsx`, fixed SmartScreen wording in `PUBLIC_INSTALLATION_GUIDE.md`, and added official ChatGPT & Claude submission packages (`integrations/chatgpt/`, `integrations/claude/`).
+- **PASS (verified locally on 2026-12-11):** secret scan (15/15 + full history clean), content gate self-test (14/14), `npm audit --omit=dev --audit-level=high` (0 across root/ui/relay), daemon lint/typecheck/tests (316/316), relay typecheck + all 5 workerd E2E suites (18/50/53/8/3), UI lint/typecheck/tests (543/543 across 50 files) + production build.
+- **Next:** Build & sign Windows `0.4.1` Stable installer, deploy Cloudflare Worker (`agent.nascw.net`), push `develop` & `main` to GitHub, run macOS GitHub Actions matrix, publish `v0.4.1` Stable Release + `channel-stable`, and remove leaked `v0.3.0` installer asset.
+
 ## 2026-12-08 (5, current) — 0.4.0 Public Edition: built, signed and validated locally; NOT Public Ready (Claude Code session, branch `release/0.4.0-public-edition`)
 
 - **State.** Version 0.4.0. Installer `release\NAS-Agent-Pro-Setup-0.4.0.exe` built from `4242930` (210.0 MB, sha256 `2829ddb3a5b0ca851a80c2d2e65e7f604bc1f9fd346f60a4d5e42e7442888fcc`, channel stable, signed); update set in `release\channel-stable`. Local commits only: nothing pushed, published or deployed. The owner's summary is `FINAL_REPORT.md`.

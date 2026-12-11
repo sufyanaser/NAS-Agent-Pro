@@ -20,7 +20,7 @@ const run = (script, args = []) => new Promise((done) => {
 async function worker(port, vars) {
   const origin = `http://127.0.0.1:${port}`;
   const state = mkdtempSync(join(tmpdir(), 'nas-relay-e2e-'));
-  const child = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--port', String(port), '--persist-to', state,
+  const child = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--host', `127.0.0.1:${port}`, '--persist-to', state,
     ...Object.entries({ PUBLIC_ORIGIN: origin, ...vars }).flatMap(([key, value]) => ['--var', `${key}:${value}`])], { stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', (chunk) => { log += chunk; });

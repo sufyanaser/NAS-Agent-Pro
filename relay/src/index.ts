@@ -2,9 +2,11 @@ import OAuthProvider, { type AuthRequest, type OAuthHelpers } from '@cloudflare/
 import { DurableObject } from 'cloudflare:workers';
 import { DurableKv, OAuthStore, type StoreRequest, type StoreResponse } from './oauth-store';
 import { CLOCK_SKEW_MS, PROTOCOL_V2, PUBLIC_KEY, deviceIdOf, enrollText, networkOf, readAssertion, requestText, rotationText, verifySignature, withinClock } from './device-auth';
+import { handlePortal, type PortalEnv } from './portal';
 
-/** The deployed origin; OAuth metadata is derived from it. A local test run overrides it with the PUBLIC_ORIGIN variable. */
-const DEFAULT_ORIGIN = 'https://nas-agent-relay.sufianaser.workers.dev';
+/** The official production origin; OAuth metadata is derived from it. A local test run overrides it with PUBLIC_ORIGIN. */
+const DEFAULT_ORIGIN = 'https://agent.nascw.net';
+const KNOWN_ORIGINS = new Set(['https://agent.nascw.net', 'https://nas-agent-relay.sufianaser.workers.dev']);
 /** The owner's own device keeps its single-device behaviour: no device id on its URLs, the DEVICE_TOKEN_SHA256 secret. */
 const OWNER = 'owner';
 const DEVICE_ID = /^[a-f0-9]{32}$/;
@@ -24,7 +26,7 @@ const DEFAULT_ENROLL_PER_IP_DAY = 20;
 const DEFAULT_ENROLL_GLOBAL_HOUR = 300;
 const CHALLENGES_PER_IP_10MIN = 30;
 
-interface Env {
+interface Env extends PortalEnv {
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
   TUNNEL: DurableObjectNamespace<DeviceTunnel>;
@@ -49,7 +51,14 @@ const numberVar = (value: string | undefined, fallback: number): number => { con
 
 interface DeviceRecord { tokenSha256?: string; publicKey?: string }
 
-const originOf = (env: Env): string => (env.PUBLIC_ORIGIN ?? DEFAULT_ORIGIN).replace(/\/+$/, '');
+const originOf = (env: Env, request?: Request): string => {
+  if (env.PUBLIC_ORIGIN) return env.PUBLIC_ORIGIN.replace(/\/+$/, '');
+  if (request) {
+    const incoming = new URL(request.url).origin;
+    if (KNOWN_ORIGINS.has(incoming)) return incoming;
+  }
+  return DEFAULT_ORIGIN;
+};
 
 interface Pending { request: AuthRequest; code: string; clientName: string; redirectHost: string; status: 'pending' | 'approved'; deviceId?: string }
 
@@ -84,7 +93,7 @@ async function deviceOf(request: Request, env: Env): Promise<string | null> {
     if (!known?.publicKey) return null;
     const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
     const body = upgrade || request.method === 'GET' ? '' : await request.clone().text();
-    const text = requestText(originOf(env), request.method, new URL(request.url).pathname, assertion.deviceId, assertion.timestamp, assertion.nonce, await sha256Hex(body));
+    const text = requestText(originOf(env, request), request.method, new URL(request.url).pathname, assertion.deviceId, assertion.timestamp, assertion.nonce, await sha256Hex(body));
     if (!(await verifySignature(known.publicKey, text, assertion.signature))) return null;
     // Checked last, so only a correctly signed request can use up a nonce. A second use of the same one is a replay.
     const { fresh } = await (await tunnel(env, assertion.deviceId).fetch('https://tunnel/nonce', { method: 'POST', body: JSON.stringify({ nonce: assertion.nonce }) })).json<{ fresh: boolean }>();
@@ -171,7 +180,7 @@ function newCode(): string {
 
 function page(title: string, body: string, script = '', redirectOrigin = ''): Response {
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><link rel="icon" type="image/png" href="/favicon.png"><title>${escapeHtml(title)}</title>
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1118;color:#e8eef5;font:16px/1.7 system-ui,"Segoe UI",Tahoma,sans-serif;padding:24px}
@@ -184,7 +193,7 @@ code{display:block;background:#0b1118;border:1px solid #263447;border-radius:8px
 </style></head><body><main>${body}</main>${script}</body></html>`;
   return new Response(html, { headers: {
     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
-    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'${redirectOrigin ? ` ${redirectOrigin}` : ''}; base-uri 'none'; frame-ancestors 'none'`,
+    'content-security-policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'${redirectOrigin ? ` ${redirectOrigin}` : ''}; base-uri 'none'; frame-ancestors 'none'`,
   } });
 }
 
@@ -243,7 +252,7 @@ const DefaultHandler = {
       if (typeof publicKey !== 'string' || !PUBLIC_KEY.test(publicKey)) return json({ error: 'publicKey must be a raw Ed25519 public key in base64url' }, 400);
       const nonce = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
       await limiter(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'create', nonce, publicKey, ttlMs: CHALLENGE_TTL_MS }) });
-      return json({ nonce, expiresInSeconds: CHALLENGE_TTL_MS / 1000, origin: originOf(env) });
+      return json({ nonce, expiresInSeconds: CHALLENGE_TTL_MS / 1000, origin: originOf(env, request) });
     }
     if (url.pathname === '/device/enroll' && request.method === 'POST') {
       if (env.OPEN_ENROLLMENT === 'off') return json({ error: 'enrollment is closed on this relay' }, 403);
@@ -254,12 +263,13 @@ const DefaultHandler = {
       // The challenge is removed by this read: it can be answered once, whatever the outcome.
       const challenge = await (await limiter(env).fetch('https://tunnel/challenge', { method: 'POST', body: JSON.stringify({ op: 'consume', nonce }) })).json<{ publicKey: string } | null>();
       if (!challenge || challenge.publicKey !== publicKey) return json({ error: 'the challenge is unknown, expired or already used' }, 401);
-      if (!(await verifySignature(publicKey, enrollText(originOf(env), nonce, publicKey), String(body.signature ?? '')))) return json({ error: 'the signature does not match the public key' }, 401);
+      const activeOrigin = originOf(env, request);
+      if (!(await verifySignature(publicKey, enrollText(activeOrigin, nonce, publicKey), String(body.signature ?? '')))) return json({ error: 'the signature does not match the public key' }, 401);
       const deviceId = await deviceIdOf(publicKey);
       const already = await registryCall<DeviceRecord | null>(env, { op: 'get', id: deviceId });
       if (already) {
         // The same key enrolling again is a repeat of a finished enrollment, not a new device: it costs nothing and is not rate limited.
-        return already.publicKey === publicKey ? json({ registered: true, deviceId, connectorUrl: `${originOf(env)}/mcp` }) : json({ error: 'this device id belongs to another key' }, 409);
+        return already.publicKey === publicKey ? json({ registered: true, deviceId, connectorUrl: `${activeOrigin}/mcp` }) : json({ error: 'this device id belongs to another key' }, 409);
       }
       // The slot is taken before the device is stored: each call checks and counts in one step, so enrollments arriving together cannot
       // all pass on the same free slot. A slot taken by an attempt that then fails stays taken, which only makes abuse cost more.
@@ -272,7 +282,7 @@ const DefaultHandler = {
       if (result.status === 'conflict') return json({ error: 'this device id belongs to another key' }, 409);
       if (result.status === 'banned') return json({ error: 'this device was removed by the relay operator' }, 403);
       if (result.status === 'full') return json({ error: 'this relay has reached its device limit' }, 507);
-      return json({ registered: true, deviceId, connectorUrl: `${originOf(env)}/mcp` }, result.status === 'created' ? 201 : 200);
+      return json({ registered: true, deviceId, connectorUrl: `${activeOrigin}/mcp` }, result.status === 'created' ? 201 : 200);
     }
 
     // ---- legacy enrollment (installers 0.2.x to 0.3.x): a shared key. Closed unless the operator keeps ENROLL_KEY_SHA256 set. ----
@@ -291,7 +301,7 @@ const DefaultHandler = {
       const result = await registryCall<{ status: 'created' | 'exists' | 'conflict' | 'full' }>(env, { op: 'register', id: body.deviceId, tokenSha256: body.tokenSha256, max: maxDevices });
       if (result.status === 'conflict') return json({ error: 'this device id is already registered with a different token' }, 409);
       if (result.status === 'full') return json({ error: 'device limit reached' }, 507);
-      return json({ registered: true, connectorUrl: `${originOf(env)}/mcp` }, result.status === 'created' ? 201 : 200);
+      return json({ registered: true, connectorUrl: `${originOf(env, request)}/mcp` }, result.status === 'created' ? 201 : 200);
     }
 
     // ---- daemon side: authenticated with the device token ----
@@ -306,7 +316,8 @@ const DefaultHandler = {
         const state = await (await tunnel(env, deviceId).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
         const grants = await oauth.listUserGrants(deviceId);
         const alias = deviceId === OWNER ? (await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias : undefined;
-        return json({ deviceConnected: state.connected, grants: grants.items.length, origin: originOf(env), connectorUrl: `${originOf(env)}/mcp`, ...(alias === undefined ? {} : { alias }) });
+        const activeOrigin = originOf(env, request);
+        return json({ deviceConnected: state.connected, grants: grants.items.length, origin: activeOrigin, connectorUrl: `${activeOrigin}/mcp`, ...(alias === undefined ? {} : { alias }) });
       }
       // The owner alias: only the owner's own token may read or change it. A device token, or an OAuth access token, is refused.
       if (url.pathname === '/device/alias') {
@@ -339,7 +350,7 @@ const DefaultHandler = {
         if (!current?.publicKey) return json({ error: 'only a device enrolled with a key pair can rotate its key' }, 400);
         const { newPublicKey, proof } = await request.json<{ newPublicKey?: string; proof?: string }>().catch(() => ({}) as { newPublicKey?: string; proof?: string });
         if (typeof newPublicKey !== 'string' || !PUBLIC_KEY.test(newPublicKey) || newPublicKey === current.publicKey) return json({ error: 'newPublicKey must be a different raw Ed25519 public key in base64url' }, 400);
-        if (!(await verifySignature(newPublicKey, rotationText(originOf(env), deviceId, newPublicKey), String(proof ?? '')))) return json({ error: 'the proof does not match the new key' }, 401);
+        if (!(await verifySignature(newPublicKey, rotationText(originOf(env, request), deviceId, newPublicKey), String(proof ?? '')))) return json({ error: 'the proof does not match the new key' }, 401);
         await registryCall(env, { op: 'rotate', id: deviceId, publicKey: newPublicKey });
         // Connections opened with the old key end now; the device reconnects with the new one.
         await tunnel(env, deviceId).fetch('https://tunnel/disconnect', { method: 'POST' });
@@ -434,9 +445,8 @@ setTimeout(tick,2000);})();
         location: redirectTo, 'set-cookie': '__Host-nas_auth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
     }
 
-    if (url.pathname === '/' && request.method === 'GET') {
-      return page('NAS Agent Pro', '<h1>NAS Agent Pro</h1><p>واجهة تحكم خاصة. لا توجد خدمات عامة هنا.</p>');
-    }
+    const portalReply = await handlePortal(request, env, originOf(env, request));
+    if (portalReply) return portalReply;
     return json({ error: 'not found' }, 404);
   },
 };
@@ -762,19 +772,27 @@ export class DeviceTunnel extends DurableObject<Env> {
   }
 }
 
-let provider: OAuthProvider | undefined;
-const providerFor = (env: Env): OAuthProvider => (provider ??= new OAuthProvider({
-  apiRoute: '/mcp',
-  apiHandler: ApiHandler as never,
-  defaultHandler: DefaultHandler as never,
-  authorizeEndpoint: '/authorize',
-  tokenEndpoint: '/token',
-  clientRegistrationEndpoint: '/register',
-  scopesSupported: ['mcp:use'],
-  resourceMetadata: { resource: `${originOf(env)}/mcp`, authorization_servers: [originOf(env)] },
-}));
+const providers = new Map<string, OAuthProvider>();
+const providerFor = (env: Env, request: Request): OAuthProvider => {
+  const origin = originOf(env, request);
+  let found = providers.get(origin);
+  if (!found) {
+    found = new OAuthProvider({
+      apiRoute: '/mcp',
+      apiHandler: ApiHandler as never,
+      defaultHandler: DefaultHandler as never,
+      authorizeEndpoint: '/authorize',
+      tokenEndpoint: '/token',
+      clientRegistrationEndpoint: '/register',
+      scopesSupported: ['mcp:use'],
+      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+    });
+    providers.set(origin, found);
+  }
+  return found;
+};
 
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext): Promise<Response> =>
-    providerFor(env).fetch(request, { ...env, OAUTH_KV: durableKv(env) as unknown as KVNamespace }, ctx),
+    providerFor(env, request).fetch(request, { ...env, OAUTH_KV: durableKv(env) as unknown as KVNamespace }, ctx),
 };

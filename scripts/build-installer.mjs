@@ -5,7 +5,7 @@
 // Signing uses the certificate in Cert:\CurrentUser\My (subject CN=Sufyan Nasser Ali) through scripts/installer-kit/sign.ps1; no password or key file is read.
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -112,7 +112,7 @@ let commit = 'unknown';
 try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(); } catch { /* no git: the commit stays unknown */ }
 // The installer carries the relay's address and nothing else about it: no enrollment key, no token, no credential of any kind. Each
 // installed copy makes its own key pair on its own PC (src/device-identity.ts) and enrolls with it after its owner agrees.
-const relayUrl = (process.env.NAS_RELAY_URL ?? 'https://nas-agent-relay.sufianaser.workers.dev').replace(/\/+$/, '');
+const relayUrl = (process.env.NAS_RELAY_URL ?? 'https://agent.nascw.net').replace(/\/+$/, '');
 if (!/^https:\/\/[a-z0-9.-]+$/i.test(relayUrl)) throw new Error('NAS_RELAY_URL must be a bare https origin');
 report.enrollment = { relay: relayUrl, embeddedCredentials: 'none' };
 log(`relay ${relayUrl}; no credential is embedded`);
@@ -134,8 +134,12 @@ const setup = join(releaseDir, `NAS-Agent-Pro-Setup-${version}.exe`);
 csc(setup, [...common, join(kit, 'Setup.cs')], { resources: [[payload, 'payload.zip'], [uninstall, 'uninstall.exe'], [join(work, 'logo.png'), 'logo.png'], [CER, 'publisher.cer']] });
 log('6/6 signing Setup.exe');
 sign([setup]);
-writeFileSync(setup + '.sha256', `${sha256(setup)}  ${setup.split('\\').pop()}\n`);
+const setupHash = sha256(setup);
+writeFileSync(setup + '.sha256', `${setupHash}  ${setup.split('\\').pop()}\n`);
+const winNamed = join(releaseDir, `NAS-Agent-Pro-Setup-${version}-win-x64.exe`);
+copyFileSync(setup, winNamed);
+writeFileSync(winNamed + '.sha256', `${setupHash}  ${winNamed.split('\\').pop()}\n`);
 
-report.setup = { file: setup, size: mb(setup), sha256: sha256(setup), commit };
+report.setup = { file: setup, winFile: winNamed, size: mb(setup), sha256: setupHash, commit };
 writeFileSync(join(releaseDir, `NAS-Agent-Pro-Setup-${version}.build.json`), JSON.stringify(report, null, 2));
 log(`\nSetup: ${setup} (${mb(setup)})\nsha256: ${report.setup.sha256}`);

@@ -23,7 +23,7 @@ import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
 import { stampLogLine } from './log-format.js';
 import { parseAliasArgument } from './relay-alias.js';
-import { checkForUpdate, checkPublisher, downloadInstaller, readInstalled, readUpdateState, recordFailure, settlePending, startInstaller, tooManyFailures, writeUpdateState } from './updater.js';
+import { UPDATE_POLICIES, checkForUpdate, checkPublisher, currentPlatform, downloadInstaller, isUpdatePolicy, readInstalled, readUpdateState, recordFailure, setUpdatePolicy, settlePending, startInstaller, tooManyFailures, writeUpdateState } from './updater.js';
 import { acquireInstance, DaemonAlreadyRunning, instanceDir, newInstanceRecord, type InstanceHandle } from './instance.js';
 
 /** Exit code of a second daemon start that was refused because one already runs; the Scheduled Task and the launcher treat it as "nothing to do". */
@@ -109,14 +109,41 @@ function permissionsCommand(rest: string[], config: Config): void {
 async function updateCommand(command: string, rest: string[], config: Config): Promise<void> {
   // An installed copy keeps cli.js at <root>\app\resources\daemon\dist\src. Tests point at a folder of their own.
   const installRoot = process.env.NAS_AGENT_INSTALL_ROOT ?? resolve(import.meta.dirname, '..', '..', '..', '..', '..');
+  if (command === 'update-policy') {
+    const requested = rest[0];
+    if (!requested) { console.log(JSON.stringify({ policy: readUpdateState(config.stateDir).policy, allowed: UPDATE_POLICIES })); return; }
+    if (!isUpdatePolicy(requested)) throw new Error(`Usage: update-policy [${UPDATE_POLICIES.join('|')}]`);
+    const next = setUpdatePolicy(config.stateDir, requested);
+    console.log(JSON.stringify({ policy: next.policy }));
+    return;
+  }
+  if (command === 'update-status') {
+    const state = readUpdateState(config.stateDir);
+    let installed: { version: string; channel: string; commit: string; signed: boolean } | null = null;
+    try { installed = readInstalled(installRoot); } catch { installed = null; }
+    const lastInstall = installed ? settlePending(config.stateDir, installed.version) : 'none';
+    console.log(JSON.stringify({ installed, platform: currentPlatform(), lastInstall, state }));
+    return;
+  }
   const baseIndex = rest.indexOf('--base');
   const base = baseIndex >= 0 ? rest[baseIndex + 1] : undefined;
   const installed = readInstalled(installRoot);
   const settled = settlePending(config.stateDir, installed.version);
+  const prevState = readUpdateState(config.stateDir);
+  if (command === 'update-apply' && prevState.policy === 'paused' && !rest.includes('--force')) {
+    throw new Error('Updates are currently paused by policy. Change policy with "update-policy manual" or pass --force.');
+  }
   const check = await checkForUpdate(installed, base ? { base } : {});
-  writeUpdateState(config.stateDir, { ...readUpdateState(config.stateDir), lastCheckAt: new Date().toISOString(), lastResult: check.available ? `${check.manifest!.version} available` : (check.reason ?? 'none') });
-  const summary = { installed: { version: installed.version, channel: installed.channel }, lastInstall: settled, available: check.available,
-    ...(check.manifest ? { release: { version: check.manifest.version, channel: check.manifest.channel, publishedAt: check.manifest.publishedAt, signedBy: check.manifest.keyId } } : {}),
+  const nowIso = new Date().toISOString();
+  writeUpdateState(config.stateDir, {
+    ...prevState,
+    lastCheckAt: nowIso,
+    lastResult: check.available ? `${check.manifest!.version} available` : (check.reason ?? 'none'),
+    ...(check.manifest ? { latestVersion: check.manifest.version, ...(check.manifest.releaseNotes ? { releaseNotes: check.manifest.releaseNotes } : {}) } : {}),
+    history: [...prevState.history, { version: check.manifest?.version ?? installed.version, at: nowIso, outcome: 'checked' as const, detail: check.available ? 'update available' : (check.reason ?? 'up to date') }].slice(-20),
+  });
+  const summary = { installed: { version: installed.version, channel: installed.channel }, platform: currentPlatform(), policy: prevState.policy, lastInstall: settled, available: check.available,
+    ...(check.manifest ? { release: { version: check.manifest.version, channel: check.manifest.channel, publishedAt: check.manifest.publishedAt, signedBy: check.manifest.keyId, ...(check.manifest.releaseNotes ? { releaseNotes: check.manifest.releaseNotes } : {}) } } : {}),
     ...(check.reason ? { reason: check.reason } : {}) };
   if (command === 'update-check' || !check.available || !check.manifest) { console.log(JSON.stringify(summary)); return; }
   const manifest = check.manifest;
@@ -125,12 +152,19 @@ async function updateCommand(command: string, rest: string[], config: Config): P
     throw new Error(`Version ${manifest.version} failed to install before and is not tried again by itself. To try once more: update-apply --retry`);
   }
   const file = await downloadInstaller(manifest, join(config.stateDir, 'updates'), base ? { base } : {});
-  const publisher = checkPublisher(file);
-  if (!publisher.ok) {
-    rmSync(file, { force: true });
-    recordFailure(config.stateDir, manifest.version, publisher.reason ?? 'publisher check failed');
-    throw new Error(`The update was refused and deleted: ${publisher.reason ?? 'publisher check failed'}`);
+  if (process.platform === 'win32') {
+    const publisher = checkPublisher(file);
+    if (!publisher.ok) {
+      rmSync(file, { force: true });
+      recordFailure(config.stateDir, manifest.version, publisher.reason ?? 'publisher check failed');
+      throw new Error(`The update was refused and deleted: ${publisher.reason ?? 'publisher check failed'}`);
+    }
   }
+  const latestState = readUpdateState(config.stateDir);
+  writeUpdateState(config.stateDir, {
+    ...latestState,
+    history: [...latestState.history, { version: manifest.version, at: new Date().toISOString(), outcome: 'started' as const }].slice(-20),
+  });
   startInstaller(file, installRoot, config.stateDir, manifest.version);
   console.log(JSON.stringify({ ...summary, started: true, note: 'the installer is running; the program restarts when it finishes. Run update-check afterwards to confirm.' }));
 }
@@ -269,7 +303,7 @@ async function main(): Promise<void> {
   }
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
-  if (command === 'update-check' || command === 'update-apply') { await updateCommand(command, rest, config); return; }
+  if (command === 'update-check' || command === 'update-apply' || command === 'update-status' || command === 'update-policy') { await updateCommand(command, rest, config); return; }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
   if (command === 'permissions') { permissionsCommand(rest, config); return; }
   if (command === 'dev-mode') {

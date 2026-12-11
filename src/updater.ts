@@ -16,23 +16,44 @@ import { PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from './update-keys.js
 export const PRODUCT = 'NAS Agent Pro';
 export const UPDATE_CHANNELS = ['stable', 'beta', 'developer'] as const;
 export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
-/** Where the rolling release of each channel lives: <base>/channel-<name>/update-<name>.json, its .sig, and the installer. */
-export const DEFAULT_UPDATE_BASE = 'https://github.com/sufyanaser/NAS-Agent-Pro/releases/download';
+export const UPDATE_POLICIES = ['automatic', 'notify', 'manual', 'paused'] as const;
+export type UpdatePolicy = (typeof UPDATE_POLICIES)[number];
+export const UPDATE_PLATFORMS = ['win-x64', 'mac-arm64', 'mac-x64'] as const;
+export type UpdatePlatform = (typeof UPDATE_PLATFORMS)[number];
+/** Centralized official update service on agent.nascw.net (backed by signed GitHub Releases). */
+export const DEFAULT_UPDATE_BASE = 'https://agent.nascw.net/updates';
 export const UPDATE_STATE_FILE = 'update-state.json';
 const MAX_MANIFEST_BYTES = 16_384;
 const MAX_INSTALLER_BYTES = 1_500_000_000;
 const VERSION = /^(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/;
 const SHA256 = /^[a-f0-9]{64}$/;
-const INSTALLER_NAME = /^NAS-Agent-Pro-Setup-\d{1,5}\.\d{1,5}\.\d{1,5}\.exe$/;
+const INSTALLER_NAME = /^NAS-Agent-Pro-Setup-\d{1,5}\.\d{1,5}\.\d{1,5}(?:-win-x64)?\.exe$/;
+const MAC_ARTIFACT_NAME = /^NAS-Agent-Pro-\d{1,5}\.\d{1,5}\.\d{1,5}-mac-(?:arm64|x64)\.dmg$/;
 
+export interface UpdateArtifact { name: string; size: number; sha256: string }
 export interface UpdateManifest {
   product: string; channel: UpdateChannel; version: string; commit: string; publishedAt: string;
-  installer: { name: string; size: number; sha256: string };
+  installer: UpdateArtifact;
+  artifacts?: Partial<Record<UpdatePlatform, UpdateArtifact>>;
+  releaseNotes?: string;
   /** Which pinned key signed it. */
   keyId: string;
 }
 
 export const isChannel = (value: unknown): value is UpdateChannel => (UPDATE_CHANNELS as readonly unknown[]).includes(value);
+export const isUpdatePolicy = (value: unknown): value is UpdatePolicy => (UPDATE_POLICIES as readonly unknown[]).includes(value);
+
+export function currentPlatform(platform: NodeJS.Platform = process.platform, arch: string = process.arch): UpdatePlatform {
+  if (platform === 'darwin') return arch === 'arm64' ? 'mac-arm64' : 'mac-x64';
+  return 'win-x64';
+}
+
+export function artifactFor(manifest: UpdateManifest, platform: UpdatePlatform = currentPlatform()): UpdateArtifact {
+  const chosen = manifest.artifacts?.[platform];
+  if (chosen) return chosen;
+  if (platform === 'win-x64') return manifest.installer;
+  throw new Error(`No ${platform} package is published in release ${manifest.version}`);
+}
 
 /** Negative when a is older than b, zero when equal, positive when newer. Only plain x.y.z versions are releases. */
 export function compareVersions(a: string, b: string): number {
@@ -59,11 +80,30 @@ export function verifyManifest(bytes: Buffer, signature: string, keys: readonly 
   if (typeof raw.version !== 'string' || !VERSION.test(raw.version)) throw new Error('The update manifest has no release version');
   if (typeof raw.commit !== 'string' || !/^[a-f0-9]{7,40}$/.test(raw.commit)) throw new Error('The update manifest has no commit');
   if (typeof raw.publishedAt !== 'string' || Number.isNaN(Date.parse(raw.publishedAt))) throw new Error('The update manifest has no publication time');
-  if (typeof installer.name !== 'string' || !INSTALLER_NAME.test(installer.name) || installer.name !== `NAS-Agent-Pro-Setup-${raw.version}.exe`) throw new Error('The update manifest names an unexpected installer file');
+  const expectedWinNames = [`NAS-Agent-Pro-Setup-${raw.version}.exe`, `NAS-Agent-Pro-Setup-${raw.version}-win-x64.exe`];
+  if (typeof installer.name !== 'string' || !INSTALLER_NAME.test(installer.name) || !expectedWinNames.includes(installer.name)) throw new Error('The update manifest names an unexpected installer file');
   if (!Number.isInteger(installer.size) || installer.size! <= 0 || installer.size! > MAX_INSTALLER_BYTES) throw new Error('The update manifest states an impossible installer size');
   if (typeof installer.sha256 !== 'string' || !SHA256.test(installer.sha256)) throw new Error('The update manifest has no installer checksum');
+  let artifacts: Partial<Record<UpdatePlatform, UpdateArtifact>> | undefined;
+  if (raw.artifacts !== undefined) {
+    if (raw.artifacts === null || typeof raw.artifacts !== 'object' || Array.isArray(raw.artifacts)) throw new Error('The update manifest has invalid platform artifacts');
+    artifacts = {};
+    for (const platform of UPDATE_PLATFORMS) {
+      const entry = (raw.artifacts as Record<string, Partial<UpdateArtifact> | undefined>)[platform];
+      if (!entry) continue;
+      const validName = platform === 'win-x64'
+        ? (typeof entry.name === 'string' && INSTALLER_NAME.test(entry.name) && expectedWinNames.includes(entry.name))
+        : (typeof entry.name === 'string' && MAC_ARTIFACT_NAME.test(entry.name) && entry.name === `NAS-Agent-Pro-${raw.version}-${platform}.dmg`);
+      if (!validName) throw new Error(`The update manifest names an unexpected ${platform} artifact`);
+      if (!Number.isInteger(entry.size) || entry.size! <= 0 || entry.size! > MAX_INSTALLER_BYTES) throw new Error(`The update manifest states an impossible ${platform} artifact size`);
+      if (typeof entry.sha256 !== 'string' || !SHA256.test(entry.sha256)) throw new Error(`The update manifest has no ${platform} checksum`);
+      artifacts[platform] = { name: entry.name!, size: entry.size!, sha256: entry.sha256 };
+    }
+  }
+  const releaseNotes = typeof raw.releaseNotes === 'string' ? raw.releaseNotes.slice(0, 4_000) : undefined;
   return { product: raw.product, channel: raw.channel, version: raw.version, commit: raw.commit, publishedAt: raw.publishedAt, keyId: key.id,
-    installer: { name: installer.name, size: installer.size!, sha256: installer.sha256 } };
+    installer: { name: installer.name, size: installer.size!, sha256: installer.sha256 },
+    ...(artifacts ? { artifacts } : {}), ...(releaseNotes ? { releaseNotes } : {}) };
 }
 
 export interface Installed { version: string; channel: UpdateChannel }
@@ -110,12 +150,13 @@ export async function checkForUpdate(installed: Installed, options: { base?: str
 }
 
 /** Downloads the installer named in a verified manifest and keeps it only if its size and SHA-256 are the ones the manifest states. */
-export async function downloadInstaller(manifest: UpdateManifest, folder: string, options: { base?: string; fetchImpl?: typeof fetch } = {}): Promise<string> {
+export async function downloadInstaller(manifest: UpdateManifest, folder: string, options: { base?: string; fetchImpl?: typeof fetch; platform?: UpdatePlatform } = {}): Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const artifact = artifactFor(manifest, options.platform ?? currentPlatform());
   mkdirSync(folder, { recursive: true });
-  const target = join(folder, manifest.installer.name);
+  const target = join(folder, artifact.name);
   rmSync(target, { force: true });
-  const reply = await fetchImpl(channelUrl(options.base ?? DEFAULT_UPDATE_BASE, manifest.channel, manifest.installer.name), { redirect: 'follow', signal: AbortSignal.timeout(1_800_000) });
+  const reply = await fetchImpl(channelUrl(options.base ?? DEFAULT_UPDATE_BASE, manifest.channel, artifact.name), { redirect: 'follow', signal: AbortSignal.timeout(1_800_000) });
   if (!reply.ok || !reply.body) throw new Error(`The update server answered ${reply.status} for the installer`);
   const hash = createHash('sha256');
   let size = 0;
@@ -124,13 +165,13 @@ export async function downloadInstaller(manifest: UpdateManifest, folder: string
     for await (const chunk of reply.body as unknown as AsyncIterable<Uint8Array>) {
       size += chunk.length;
       // Stop as soon as the file is larger than the signed size: a wrong file is not written to the end.
-      if (size > manifest.installer.size) throw new Error('The downloaded installer is larger than the signed manifest states');
+      if (size > artifact.size) throw new Error('The downloaded installer is larger than the signed manifest states');
       hash.update(chunk);
       if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', resolve));
     }
     await new Promise<void>((resolve, reject) => { out.once('error', reject); out.end(resolve); });
-    if (size !== manifest.installer.size) throw new Error('The downloaded installer is smaller than the signed manifest states');
-    if (hash.digest('hex') !== manifest.installer.sha256) throw new Error('The downloaded installer does not match the checksum in the signed manifest');
+    if (size !== artifact.size) throw new Error('The downloaded installer is smaller than the signed manifest states');
+    if (hash.digest('hex') !== artifact.sha256) throw new Error('The downloaded installer does not match the checksum in the signed manifest');
     return target;
   } catch (error) {
     out.destroy();
@@ -171,25 +212,54 @@ export function checkPublisher(file: string, pinned: readonly string[] = PINNED_
 
 // ---- what happened to earlier attempts, so a release that fails to install is not tried for ever ----
 
-export interface UpdateState { lastCheckAt?: string; lastResult?: string; failures: Record<string, number>; lastFailure?: { version: string; at: string; reason: string } }
+export interface UpdateHistoryEntry { version: string; at: string; outcome: 'checked' | 'started' | 'installed' | 'failed'; detail?: string }
+export interface UpdateState {
+  policy: UpdatePolicy;
+  lastCheckAt?: string; lastResult?: string; latestVersion?: string; releaseNotes?: string;
+  failures: Record<string, number>;
+  lastFailure?: { version: string; at: string; reason: string };
+  history: UpdateHistoryEntry[];
+}
 export const MAX_ATTEMPTS_PER_VERSION = 2;
 
 export function readUpdateState(stateDir: string): UpdateState {
   try {
     const raw = JSON.parse(readFileSync(join(stateDir, UPDATE_STATE_FILE), 'utf8')) as Partial<UpdateState>;
     const failures = raw.failures !== null && typeof raw.failures === 'object' ? Object.fromEntries(Object.entries(raw.failures).filter(([, count]) => Number.isInteger(count))) : {};
-    return { ...(typeof raw.lastCheckAt === 'string' ? { lastCheckAt: raw.lastCheckAt } : {}), ...(typeof raw.lastResult === 'string' ? { lastResult: raw.lastResult } : {}), failures,
-      ...(raw.lastFailure && typeof raw.lastFailure.version === 'string' ? { lastFailure: raw.lastFailure } : {}) };
-  } catch { return { failures: {} }; }
+    const history = Array.isArray(raw.history) ? raw.history.filter((entry): entry is UpdateHistoryEntry =>
+      entry !== null && typeof entry === 'object' && typeof entry.version === 'string' && typeof entry.at === 'string' && typeof entry.outcome === 'string').slice(-20) : [];
+    return {
+      policy: isUpdatePolicy(raw.policy) ? raw.policy : 'notify',
+      ...(typeof raw.lastCheckAt === 'string' ? { lastCheckAt: raw.lastCheckAt } : {}),
+      ...(typeof raw.lastResult === 'string' ? { lastResult: raw.lastResult } : {}),
+      ...(typeof raw.latestVersion === 'string' ? { latestVersion: raw.latestVersion } : {}),
+      ...(typeof raw.releaseNotes === 'string' ? { releaseNotes: raw.releaseNotes } : {}),
+      failures,
+      ...(raw.lastFailure && typeof raw.lastFailure.version === 'string' ? { lastFailure: raw.lastFailure } : {}),
+      history,
+    };
+  } catch { return { policy: 'notify', failures: {}, history: [] }; }
 }
 
 export function writeUpdateState(stateDir: string, state: UpdateState): void {
   writeFileSync(join(stateDir, UPDATE_STATE_FILE), JSON.stringify(state, null, 2), { mode: 0o600 });
 }
 
+export function setUpdatePolicy(stateDir: string, policy: UpdatePolicy): UpdateState {
+  const next: UpdateState = { ...readUpdateState(stateDir), policy };
+  writeUpdateState(stateDir, next);
+  return next;
+}
+
 export function recordFailure(stateDir: string, version: string, reason: string, now: Date = new Date()): UpdateState {
   const state = readUpdateState(stateDir);
-  const next: UpdateState = { ...state, failures: { ...state.failures, [version]: (state.failures[version] ?? 0) + 1 }, lastFailure: { version, at: now.toISOString(), reason: reason.slice(0, 300) } };
+  const entry: UpdateHistoryEntry = { version, at: now.toISOString(), outcome: 'failed', detail: reason.slice(0, 200) };
+  const next: UpdateState = {
+    ...state,
+    failures: { ...state.failures, [version]: (state.failures[version] ?? 0) + 1 },
+    lastFailure: { version, at: now.toISOString(), reason: reason.slice(0, 300) },
+    history: [...state.history, entry].slice(-20),
+  };
   writeUpdateState(stateDir, next);
   return next;
 }

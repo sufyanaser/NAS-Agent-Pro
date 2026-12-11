@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { UPDATE_POLICY_CHOICES, type UpdatePolicyChoice, type UpdateStatusReport } from '../../shared/api-workbench';
 import {
   APPROVAL_LAYOUTS, APPROVAL_NOTICES, APPROVAL_PLACEMENTS, NOTIFY_TONES, REMINDER_CHOICES, notificationsOf,
   type ApprovalLayout, type ApprovalNotice, type ApprovalPlacement, type CompanionSettings, type LanguageChoice,
@@ -9,7 +10,85 @@ import { Segmented } from '../components/Segmented';
 import { pillOf } from '../components/StatusPill';
 import { SetupCard } from '../setup/Wizard';
 import { useApp } from '../state/app-state';
+import { useRemote } from '../state/remote';
 import { VoiceSettings } from '../voice/VoiceSettings';
+
+function UpdatesAndSupport(): ReactNode {
+  const { request, state, t } = useApp();
+  const status = useRemote<UpdateStatusReport>('settings.updates', () => request({ method: 'update.status' }), state.link === 'online', true);
+  const [busy, setBusy] = useState<'check' | 'apply' | 'policy' | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [latest, setLatest] = useState<UpdateStatusReport | null>(null);
+  const report = latest ?? status.data;
+  const currentVersion = report?.installedVersion ?? state.capabilities?.version ?? '-';
+  const policy: UpdatePolicyChoice = report?.policy ?? 'notify';
+
+  const checkNow = (): void => {
+    setBusy('check'); setMessage(null);
+    void request({ method: 'update.check' }).then((reply) => {
+      if (reply.ok) { setLatest(reply.value); setMessage(reply.value.lastResult ?? null); }
+      else setMessage(reply.error);
+    }).finally(() => setBusy(null));
+  };
+
+  const changePolicy = (next: UpdatePolicyChoice): void => {
+    setBusy('policy'); setMessage(null);
+    void request({ method: 'update.policy', policy: next }).then((reply) => {
+      if (reply.ok) { setLatest((prev) => (prev ? { ...prev, policy: reply.value.policy } : null)); status.reload(); }
+      else setMessage(reply.error);
+    }).finally(() => setBusy(null));
+  };
+
+  const applyNow = (): void => {
+    setBusy('apply'); setMessage(null);
+    void request({ method: 'update.apply' }).then((reply) => {
+      if (reply.ok) setMessage(reply.value.started ? `${reply.value.version ?? ''} — installing` : (reply.value.reason ?? 'No update started'));
+      else setMessage(reply.error);
+    }).finally(() => setBusy(null));
+  };
+
+  return (
+    <>
+      <section className="card" aria-labelledby="set-updates">
+        <h2 id="set-updates">{t('settings.updates')}</h2>
+        <p className="muted">{t('settings.updatesHint')}</p>
+        <dl className="kv">
+          <dt>{t('settings.updateCurrent')}</dt><dd><bdi className="ltr mono">{currentVersion}</bdi></dd>
+          <dt>{t('settings.updateLatest')}</dt><dd><bdi className="ltr mono">{report?.latestVersion ?? currentVersion}</bdi></dd>
+          <dt>{t('settings.updateChannel')}</dt><dd><bdi className="ltr mono">{report?.channel ?? 'stable'}</bdi></dd>
+          <dt>{t('settings.updateLastCheck')}</dt><dd><bdi className="ltr mono">{report?.lastCheckAt ?? '-'}</bdi></dd>
+          <dt id="set-update-policy">{t('settings.updatePolicy')}</dt>
+          <dd>
+            <Segmented<UpdatePolicyChoice> legend={t('settings.updatePolicy')} value={policy} onChange={changePolicy}
+              options={UPDATE_POLICY_CHOICES.map((choice) => ({ value: choice, label: t(`settings.updatePolicy.${choice}`) }))} />
+          </dd>
+        </dl>
+        {report?.releaseNotes ? <p className="muted"><strong>{t('settings.updateNotes')}:</strong> {report.releaseNotes}</p> : null}
+        <div className="row">
+          <button type="button" className="btn" disabled={busy !== null} onClick={checkNow}>{busy === 'check' ? t('settings.updateChecking') : t('settings.updateCheck')}</button>
+          {report?.available ? <button type="button" className="btn" disabled={busy !== null} onClick={applyNow}>{busy === 'apply' ? t('settings.updateInstalling') : t('settings.updateInstall')}</button> : null}
+        </div>
+        {message ? <p role="status" aria-live="polite" className="muted">{message}</p> : null}
+        {report && report.history.length > 0 ? (
+          <div className="stack">
+            <p className="muted"><strong>{t('settings.updateHistory')}</strong></p>
+            <ul>{report.history.slice(-5).reverse().map((row, idx) => <li key={`${row.at}-${idx}`}><bdi className="ltr mono">{row.at.slice(0, 19).replace('T', ' ')} · {row.version} · {row.outcome}{row.detail ? ` (${row.detail})` : ''}</bdi></li>)}</ul>
+          </div>
+        ) : null}
+      </section>
+      <section className="card" aria-labelledby="set-support">
+        <h2 id="set-support">{t('settings.support')}</h2>
+        <p className="muted">{t('settings.supportHint')}</p>
+        <dl className="kv">
+          <dt>Website</dt><dd><bdi className="ltr mono">https://agent.nascw.net</bdi></dd>
+          <dt>Downloads</dt><dd><bdi className="ltr mono">https://agent.nascw.net/downloads</bdi></dd>
+          <dt>Support</dt><dd><bdi className="ltr mono">https://agent.nascw.net/support</bdi></dd>
+          <dt>GitHub</dt><dd><bdi className="ltr mono">https://github.com/sufyanaser/NAS-Agent-Pro/issues</bdi></dd>
+        </dl>
+      </section>
+    </>
+  );
+}
 
 export function Settings(): ReactNode {
   const { settings, setSettings, state, t } = useApp();
@@ -108,6 +187,7 @@ export function Settings(): ReactNode {
         </div>
       </section>
       <SetupCard />
+      <UpdatesAndSupport />
       <VoiceSettings />
       <section className="card" aria-labelledby="set-connection">
         <h2 id="set-connection">{t('settings.connection')}</h2>

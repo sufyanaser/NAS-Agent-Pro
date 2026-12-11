@@ -110,6 +110,7 @@ export const wizardEn = {
   'wizard.fix.eventToken': 'The daemon refused the event key. Restart the daemon, then reopen this window:',
   'wizard.fix.approve': 'No ChatGPT connection is approved. Add the connector in ChatGPT, then approve the code shown on the authorization page:',
   'wizard.fix.remoteStatus': 'Check the relay yourself with the daemon\'s command line:',
+  'wizard.fix.connectScreen': 'Open the Connect screen to link this device and approve ChatGPT or Claude connections.',
   'wizard.fix.relayDown': 'The daemon connects to the relay by itself. If it stays disconnected, restart the daemon:',
   'wizard.fix.switches': 'These switches are in {path} (computerUse and remote.interactive). Only you change them; the daemon reads them when it starts, so restart it afterwards:',
   'wizard.fix.desktopResume': 'Resume desktop control on this PC:',

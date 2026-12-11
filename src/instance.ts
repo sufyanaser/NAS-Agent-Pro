@@ -40,6 +40,7 @@ export class DaemonAlreadyRunning extends Error {
 /** The fixed per-user location. NAS_AGENT_INSTANCE_DIR exists for tests and for a portable install. */
 export function instanceDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.NAS_AGENT_INSTANCE_DIR) return env.NAS_AGENT_INSTANCE_DIR;
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'NAS Agent Pro', 'instance');
   const base = env.LOCALAPPDATA ?? join(homedir(), '.local', 'share');
   return join(base, 'NAS Agent Pro', 'instance');
 }

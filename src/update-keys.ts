@@ -15,7 +15,9 @@ export interface UpdateKey {
 }
 
 export const UPDATE_KEYS: readonly UpdateKey[] = [
-  // Made on the owner's signing PC on 2026-12-08 (scripts/release-kit/sign-update.mjs --init-key).
+  // Made on the owner's signing PC on 2026-12-11 (scripts/release-kit/sign-update.mjs --init-key).
+  { id: '040ba426e6d7ea37', publicKey: 'o3vF5pKq3JX1KbD_tZuCLv_qgQJfrby79F6ReNa7Lb8' },
+  // Previous key from 2026-12-08 (retained for compatibility with local 0.4.0 builds).
   { id: '772a2216dedcd1ea', publicKey: '-QpTpzIGT4wGmjbXGOZGyUc4Rd93L88yWfXmQDrLfMw' },
 ];
 

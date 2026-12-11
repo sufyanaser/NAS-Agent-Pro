@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.4.0 — Public Edition (not released; built locally on 2026-12-08)
+## 0.4.1 — Production & Official Distribution (2026-12-11)
+
+- **Official production domain:** `https://agent.nascw.net` bound via Cloudflare Workers Custom Domain (`relay/wrangler.jsonc`), keeping the legacy `workers.dev` endpoint operational during transition.
+- **Official Activation & Account Portal (`relay/src/portal.ts`):** Bilingual (AR/EN) landing page (`/`), activation hub (`/activate`), ChatGPT & Claude connection guide (`/connect`), device status (`/devices`), permissions overview (`/permissions`), live GitHub-backed downloads (`/downloads`), privacy (`/privacy`), terms (`/terms`), support (`/support`), and official NASai icons (`/favicon.ico`, `/favicon.png`, `/icon.png`, `/icon.svg`).
+- **Centralized Signed Update Service (`https://agent.nascw.net/updates`):** Proxies signed manifests byte-for-byte from GitHub Releases channels (`stable`, `beta`, `developer`) and redirects installers; added update policies (`automatic`, `notify`, `manual`, `paused`), history tracking, cross-platform artifact support (`win-x64`, `mac-arm64`, `mac-x64`), and Settings → Updates & Support UI.
+- **Cross-platform Windows & macOS support:** Added macOS Keychain wrapping protector (`src/device-identity.ts`), macOS instance path (`src/instance.ts`), native macOS DMG packager (`scripts/build-macos.mjs`), and GitHub Actions cross-platform build matrix (`.github/workflows/ci.yml`, `.github/workflows/release.yml`).
+- **Setup Wizard & Guide fixes:** Removed developer commands from the wizard's relay step for installed copies (`ui/src/setup/steps.ts`) and corrected SmartScreen wording in `PUBLIC_INSTALLATION_GUIDE.md`.
+- **Official integration packages:** Added ChatGPT & Claude integration manifests and submission packages (`integrations/chatgpt/`, `integrations/claude/`).
+- **Update signing key:** Rotated/added fresh DPAPI-wrapped Ed25519 update key (`040ba426e6d7ea37`) in `src/update-keys.ts` (retaining `772a2216dedcd1ea` for compatibility).
+
+## 0.4.0 — Public Edition (built locally on 2026-12-08)
 
 The first version meant for PCs other than the publisher's. Nothing in it depends on the publisher's PC, accounts or keys.
 

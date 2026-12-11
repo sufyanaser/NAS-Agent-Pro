@@ -1,7 +1,8 @@
 import type { ApiReply } from '../shared/api.js';
 import {
-  type GitOperation, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseFileText, parseGit, parseListing, parseLocalCapabilities,
+  type GitOperation, type UpdatePolicyChoice, UPDATE_POLICY_CHOICES, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseFileText, parseGit, parseListing, parseLocalCapabilities,
   parseActivity, parseActivityRun, parseApproval, parseConnectorIdentity, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
+  parseUpdateApply, parseUpdatePolicy, parseUpdateStatus,
 } from '../shared/api-workbench.js';
 import { readDesktopStatus, readHubHealth, readHubServers } from './daemon-reads.js';
 import type { SetupProbes } from './setup-probes.js';
@@ -126,6 +127,10 @@ export function validateWorkbenchRequest(value: unknown): WorkbenchRequest | nul
       const code = typeof raw.code === 'string' ? raw.code.toUpperCase().replace(/-/g, '') : '';
       return /^[A-Z0-9]{8}$/.test(code) ? { method: 'connector.approve', code } : null;
     }
+    case 'update.status': return { method: 'update.status' };
+    case 'update.check': return { method: 'update.check' };
+    case 'update.policy': return (UPDATE_POLICY_CHOICES as readonly unknown[]).includes(raw.policy) ? { method: 'update.policy', policy: raw.policy as UpdatePolicyChoice } : null;
+    case 'update.apply': return { method: 'update.apply' };
     default: return null;
   }
 }
@@ -217,6 +222,30 @@ export async function handleWorkbenchApi(request: WorkbenchRequest, call: CallTo
         const reply = await probes.identity();
         if (!reply.ok) return reply;
         return { ok: true, value: parseConnectorIdentity(reply.value.output) };
+      }
+      case 'update.status': {
+        if (!probes?.updateStatus) throw new Error('Updates are not available in this window.');
+        const reply = await probes.updateStatus();
+        if (!reply.ok) return reply;
+        return { ok: true, value: parseUpdateStatus(reply.value.output) };
+      }
+      case 'update.check': {
+        if (!probes?.updateCheck) throw new Error('Updates are not available in this window.');
+        const reply = await probes.updateCheck();
+        if (!reply.ok) return reply;
+        return { ok: true, value: parseUpdateStatus(reply.value.output) };
+      }
+      case 'update.policy': {
+        if (!probes?.updatePolicy) throw new Error('Updates are not available in this window.');
+        const reply = await probes.updatePolicy(request.policy);
+        if (!reply.ok) return reply;
+        return { ok: true, value: parseUpdatePolicy(reply.value.output) };
+      }
+      case 'update.apply': {
+        if (!probes?.updateApply) throw new Error('Updates are not available in this window.');
+        const reply = await probes.updateApply();
+        if (!reply.ok) return reply;
+        return { ok: true, value: parseUpdateApply(reply.value.output) };
       }
       case 'setup.config': case 'setup.remote': case 'setup.task': {
         if (!probes) throw new Error('This check is not available in this window.');

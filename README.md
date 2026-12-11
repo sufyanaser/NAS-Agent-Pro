@@ -1,6 +1,18 @@
-# NAS Agent Pro
+# NAS Agent Pro (2NAS)
 
-Local Windows oriented Node.js/TypeScript execution platform for ChatGPT. The daemon stores jobs in SQLite and executes bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), `browser_task` (declared headless browser steps), `command_task` (one configured program), `code_task` (native coding harness), `git_task` (one fixed Git operation), `computer_task` (permitted desktop windows) and `bridge_task` (conversation bridge). On top of the queue, ChatGPT can work interactively: sessions with journaled file tools, patching, named commands, verification, checkpoints and rollback, Git, task memory, a guarded browser and a cross-chat bridge. It has no unrestricted shell and no elevated privilege. Project folder: `G:\PROJECTS\NAS Agent Pro` (the experiments live in `lab\`, the remote clients' workspace in `remote\`; both are ignored by Git).
+**Publisher:** NAS CodeWorks · **Official Portal:** https://agent.nascw.net · **Downloads:** https://agent.nascw.net/downloads · **MCP Endpoint:** https://agent.nascw.net/mcp · **Updates:** https://agent.nascw.net/updates
+
+Local Windows & macOS execution platform for **ChatGPT** and **Claude** via **MCP** and **OAuth 2.1**. Standalone installers bundle the runtime and desktop application with independent per-device Ed25519 identity (Windows DPAPI / macOS Keychain), zero embedded secrets, signed update channels, and a unified Permissions Center.
+
+- **Install & Activate:** see [PUBLIC_INSTALLATION_GUIDE.md](PUBLIC_INSTALLATION_GUIDE.md) or visit https://agent.nascw.net/activate
+- **Official Integrations:** [integrations/chatgpt/](integrations/chatgpt/SUBMISSION.md) · [integrations/claude/](integrations/claude/SUBMISSION.md)
+- **Releases:** https://github.com/sufyanaser/NAS-Agent-Pro/releases/latest
+
+---
+
+## Architecture & developer notes
+
+Local execution daemon (Node.js 24 / TypeScript) storing jobs in SQLite and executing bounded job kinds: `verify_file`, `copy_file`, `agent_task` (read-only local Codex/Claude), `browser_task` (declared headless browser steps), `command_task` (one configured program), `code_task` (native coding harness), `git_task` (one fixed Git operation), `computer_task` (permitted desktop windows) and `bridge_task` (conversation bridge). On top of the queue, ChatGPT and Claude can work interactively: sessions with journaled file tools, patching, named commands, verification, checkpoints and rollback, Git, task memory, a guarded browser and a cross-chat bridge. It has no unrestricted shell and no elevated privilege.
 
 See `docs/CHATGPT-CONNECTOR.md` (connecting ChatGPT: what it requires, the owner's steps, a first test conversation, troubleshooting), `docs/INTERACTIVE-TOOLS.md` (the tools, the path guard, the remote switches and one decision for the owner), `docs/BRIDGE.md` (the conversation bridge and the platforms' limits) and `docs/OAUTH-INVESTIGATION.md` (the intermittent OAuth failure, the reviewed and runtime-tested fix, and its deployment runbook). `node scripts/verify-chatgpt-readiness.mjs data\config.json` checks the live relay the way ChatGPT's client behaves.
 
