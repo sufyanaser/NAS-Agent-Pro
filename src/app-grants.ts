@@ -30,7 +30,10 @@ function persist(config: Config, app: string, origin: JobOrigin, tier: Requestab
     const computerUse = raw.computerUse as Record<string, unknown> | undefined;
     if (!computerUse || !Array.isArray(computerUse.allowedApps)) return false;
     const listed = computerUse.allowedApps as string[];
-    if (!listed.some((item) => typeof item === 'string' && item.toLowerCase() === app)) listed.push(app);
+    if (!listed.some((item) => typeof item === 'string' && item.toLowerCase() === app)) {
+      listed.push(app);
+      computerUse.apps = { ...(computerUse.apps as Record<string, string> | undefined), [app]: tier };
+    }
     if (origin === 'remote') {
       const remote = raw.remote as Record<string, unknown> | undefined;
       if (!remote) return false;
@@ -48,6 +51,7 @@ function persist(config: Config, app: string, origin: JobOrigin, tier: Requestab
 }
 
 export function requestApp(config: Config, db: DatabaseSync, origin: JobOrigin, name: string, tier: RequestableTier, approvalId?: string): AppGrant {
+  if (config.permissions?.lockdown) throw new Error('Permissions are in lockdown. Review the policy locally before requesting application access.');
   const settings = config.computerUse;
   if (!settings?.enabled) throw new Error('Desktop control is not enabled on this PC');
   if (origin === 'remote' && !config.remote?.interactive.computer) throw new Error('Desktop control is not enabled for this connection');
@@ -59,9 +63,16 @@ export function requestApp(config: Config, db: DatabaseSync, origin: JobOrigin, 
   const current = tierFor(config, origin, app);
   if (current !== undefined && rank(current) >= rank(tier)) return { app, tier: current, changed: false, persisted: true, note: 'The application is already permitted at this tier or above.' };
 
+  // An approved policy overrides config.json at every reload. Never mutate the base file or
+  // claim a durable grant that the effective owner-approved policy does not contain.
+  if (config.permissions?.source === 'approved') throw new Error('An approved permissions policy is in force. The owner must review and approve application-scope changes locally in Permissions & Access.');
+  if (tierFor(config, 'local', app) === 'observe' && tier === 'interact') throw new Error('The local application is limited to observation.');
   const used = takeApproval(db, origin, 'permit-app', `Permit ${app} for desktop control at tier "${tier}" for ${origin === 'remote' ? 'remote connections (ChatGPT)' : 'this PC'}`, { app, tier }, approvalId);
 
-  if (!settings.allowedApps.some((item) => item.toLowerCase() === app)) settings.allowedApps.push(app);
+  if (!settings.allowedApps.some((item) => item.toLowerCase() === app)) {
+    settings.allowedApps.push(app);
+    settings.apps = { ...settings.apps, [app]: tier };
+  }
   if (origin === 'remote' && config.remote) config.remote.interactive.desktop = { ...(config.remote.interactive.desktop ?? {}), [app]: tier };
   const persisted = persist(config, app, origin, tier);
   recordAudit(db, origin, 'desktop:permit-app', `${app} at ${tier}, approval ${used}${persisted ? '' : ' (not written to the configuration file)'}`);

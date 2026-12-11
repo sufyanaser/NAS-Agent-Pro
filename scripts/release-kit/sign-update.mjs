@@ -59,10 +59,12 @@ if (!existsSync(keyFile)) fail(`No update key at ${keyFile}. Run this script wit
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const installer = resolve(opt('--installer') ?? join(root, 'release', `NAS-Agent-Pro-Setup-${version}.exe`));
 if (!existsSync(installer)) fail(`Installer not found: ${installer}`);
-const named = /^NAS-Agent-Pro-Setup-(\d+\.\d+\.\d+)\.exe$/.exec(basename(installer));
-if (!named) fail('The installer must be named NAS-Agent-Pro-Setup-<x.y.z>.exe');
-const report = `${installer.slice(0, -4)}.build.json`;
-if (!existsSync(report)) fail(`The build report is missing: ${report}`);
+const named = /^NAS-Agent-Pro-Setup-(\d+\.\d+\.\d+)(?:-win-x64)?\.exe$/.exec(basename(installer));
+if (!named) fail('The installer must be named NAS-Agent-Pro-Setup-<x.y.z>.exe or NAS-Agent-Pro-Setup-<x.y.z>-win-x64.exe');
+const directReport = `${installer.slice(0, -4)}.build.json`;
+const canonicalReport = join(dirname(installer), `NAS-Agent-Pro-Setup-${named[1]}.build.json`);
+const report = existsSync(directReport) ? directReport : canonicalReport;
+if (!existsSync(report)) fail(`The build report is missing: ${directReport}${directReport !== canonicalReport ? ` (also checked ${canonicalReport})` : ''}`);
 const built = JSON.parse(readFileSync(report, 'utf8'));
 if (built.version !== named[1]) fail(`The build report is for ${built.version}, the installer is ${named[1]}`);
 if ((built.channel ?? 'developer') !== channel) fail(`This installer was built for the ${built.channel ?? 'developer'} channel, not ${channel}. Rebuild with --channel ${channel}.`);
@@ -85,6 +87,8 @@ for (const [flagName, platformKey] of [['--mac-arm64', 'mac-arm64'], ['--mac-x64
   if (!macPath) continue;
   const resolvedMac = resolve(macPath);
   if (!existsSync(resolvedMac)) fail(`${flagName} file not found: ${resolvedMac}`);
+  const expectedMac = `NAS-Agent-Pro-${named[1]}-${platformKey}.dmg`;
+  if (basename(resolvedMac) !== expectedMac) fail(`${flagName} file must be named ${expectedMac} (got ${basename(resolvedMac)})`);
   const macBytes = readFileSync(resolvedMac);
   artifacts[platformKey] = { name: basename(resolvedMac), size: statSync(resolvedMac).size, sha256: createHash('sha256').update(macBytes).digest('hex') };
   extraUploads.push(resolvedMac);

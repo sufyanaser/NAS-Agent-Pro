@@ -64,6 +64,33 @@ namespace NasKit
             return null;
         }
 
+        public static string ExistingThumbprint()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Ids.UninstallKey))
+                {
+                    if (k != null) { string v = k.GetValue("PublisherThumbprint") as string; if (!string.IsNullOrEmpty(v)) return v; }
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        public static bool HasCommandLineArg(string flag)
+        {
+            try
+            {
+                string[] argv = Environment.GetCommandLineArgs();
+                for (int i = 1; i < argv.Length; i++)
+                {
+                    if (string.Equals(argv[i], flag, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
         public static string JsonEsc(string s) { return s.Replace("\\", "\\\\").Replace("\"", "\\\""); }
 
         // Stops the daemon, the window and the launcher that belong to this install folder (matched by executable path or command line).
@@ -262,7 +289,7 @@ namespace NasKit
             StringBuilder b = new StringBuilder();
             b.AppendLine("{");
             b.AppendLine("  \"stateDir\": \"" + Sys.JsonEsc(state) + "\",");
-            b.AppendLine("  \"readRoots\": [\"" + Sys.JsonEsc(input) + "\"],");
+            b.AppendLine("  \"readRoots\": [\"" + Sys.JsonEsc(input) + "\", \"" + Sys.JsonEsc(output) + "\"],");
             b.AppendLine("  \"writeRoots\": [\"" + Sys.JsonEsc(output) + "\"],");
             b.AppendLine("  \"mcpHttpPort\": " + Ids.DefaultPort + ",");
             b.AppendLine("  \"pollMs\": 250,");
@@ -292,8 +319,9 @@ namespace NasKit
         }
 
         static readonly string[] Owned = new string[] { "app", "runtime" };
+        static readonly string[] OwnedFiles = new string[] { "VERSION.json", "NAS Agent Pro.exe", "Uninstall.exe", "SHA256SUMS.txt" };
 
-        // Fresh install, upgrade and reinstall are one path: the folders this installer owns are moved aside first and put back if anything fails,
+        // Fresh install, upgrade and reinstall are one path: the folders and top-level files this installer owns are moved aside first and put back if anything fails,
         // and the daemon's scheduled task is restored to what it was. data\ and logs\ are never touched.
         public static void Run(InstallOptions o, Action<double, int> progress)
         {
@@ -312,11 +340,12 @@ namespace NasKit
                 catch (Exception ex) { Sys.Log("could not keep the previous task definition: " + ex.Message); }
             }
             bool movedAside = false;
-            try { RunCore(o, progress, dir, aside, ref movedAside); }
+            bool extractingStarted = false;
+            try { RunCore(o, progress, dir, aside, ref movedAside, ref extractingStarted); }
             catch (Exception ex)
             {
                 Sys.Log("install failed, rolling back: " + ex);
-                try { Rollback(dir, aside, movedAside, taskBefore); } catch (Exception back) { Sys.Log("rollback failed: " + back); }
+                try { Rollback(dir, aside, movedAside, extractingStarted, taskBefore); } catch (Exception back) { Sys.Log("rollback failed: " + back); }
                 throw;
             }
             Sys.DeleteDirRetry(aside, true);
@@ -335,14 +364,41 @@ namespace NasKit
             throw last;
         }
 
-        static void Rollback(string dir, string aside, bool movedAside, string taskBefore)
+        static void MoveFileRetry(string from, string to)
+        {
+            Exception last = null;
+            for (int i = 0; i < 8; i++)
+            {
+                try
+                {
+                    if (File.Exists(to)) { File.SetAttributes(to, FileAttributes.Normal); File.Delete(to); }
+                    File.Move(from, to);
+                    return;
+                }
+                catch (IOException ex) { last = ex; Thread.Sleep(500); }
+                catch (UnauthorizedAccessException ex) { last = ex; Thread.Sleep(500); }
+            }
+            throw last;
+        }
+
+        static void Rollback(string dir, string aside, bool movedAside, bool extractingStarted, string taskBefore)
         {
             Sys.StopProcessesUnder(dir);
             foreach (string sub in Owned)
             {
-                Sys.DeleteDirRetry(Path.Combine(dir, sub), true); // whatever was half extracted
+                string target = Path.Combine(dir, sub);
                 string kept = Path.Combine(aside, sub);
-                if (movedAside && Directory.Exists(kept)) MoveRetry(kept, Path.Combine(dir, sub));
+                bool hasKept = movedAside && Directory.Exists(kept);
+                if (extractingStarted || hasKept) Sys.DeleteDirRetry(target, true); // whatever was half extracted
+                if (hasKept) MoveRetry(kept, target);
+            }
+            foreach (string file in OwnedFiles)
+            {
+                string target = Path.Combine(dir, file);
+                string kept = Path.Combine(aside, file);
+                bool hasKept = movedAside && File.Exists(kept);
+                if (extractingStarted || hasKept) Sys.DeleteFileRetry(target); // remove any new or partial top-level file
+                if (hasKept) MoveFileRetry(kept, target);
             }
             if (taskBefore != null) Sys.ImportTask(Ids.DaemonTask, taskBefore); else Sys.DeleteTask(Ids.DaemonTask);
             Sys.DeleteDirRetry(aside, true);
@@ -357,7 +413,7 @@ namespace NasKit
             Sys.Log("rolled back to the previous copy");
         }
 
-        static void RunCore(InstallOptions o, Action<double, int> progress, string dir, string aside, ref bool movedAside)
+        static void RunCore(InstallOptions o, Action<double, int> progress, string dir, string aside, ref bool movedAside, ref bool extractingStarted)
         {
             Sys.Log("install -> " + dir);
             progress(0.02, 0);
@@ -372,8 +428,14 @@ namespace NasKit
                 string current = Path.Combine(dir, sub);
                 if (Directory.Exists(current)) { MoveRetry(current, Path.Combine(aside, sub)); movedAside = true; }
             }
+            foreach (string file in OwnedFiles)
+            {
+                string current = Path.Combine(dir, file);
+                if (File.Exists(current)) { MoveFileRetry(current, Path.Combine(aside, file)); movedAside = true; }
+            }
 
             progress(0.08, 1);
+            extractingStarted = true;
             byte[] payload = Sys.Resource("payload.zip");
             if (payload == null) throw new InvalidOperationException("payload missing");
             using (MemoryStream ms = new MemoryStream(payload))
@@ -420,6 +482,8 @@ namespace NasKit
             if (o.Desktop) Sys.Link(Ids.DesktopLink, launcher, "", dir, launcher + ",0", "NAS Agent Pro");
 
             progress(0.94, 4);
+            bool silent = Sys.HasCommandLineArg("/S");
+            bool autostartExplicit = Sys.HasCommandLineArg("/autostart");
             string thumb = "";
             if (o.Trust)
             {
@@ -435,6 +499,12 @@ namespace NasKit
                     }
                 }
             }
+            if (string.IsNullOrEmpty(thumb))
+            {
+                // Preserve any previously recorded publisher certificate thumbprint when /trust is not passed on upgrade.
+                string existingThumb = Sys.ExistingThumbprint();
+                if (!string.IsNullOrEmpty(existingThumb)) thumb = existingThumb;
+            }
             // One supervisor for the single daemon. A task left by an older install or a development checkout (same name, other folder) is repointed here;
             // when there was none, it is created only if the owner chose start-at-logon.
             if (Sys.ExportTask(Ids.DaemonTask) != null || o.Autostart)
@@ -444,7 +514,13 @@ namespace NasKit
             using (RegistryKey run = Registry.CurrentUser.CreateSubKey(Ids.RunKey))
             {
                 if (o.Autostart) run.SetValue(Ids.RunName, "\"" + launcher + "\" /background");
-                else run.DeleteValue(Ids.RunName, false);
+                else if (!silent || autostartExplicit) run.DeleteValue(Ids.RunName, false);
+                else
+                {
+                    // Silent upgrade without /autostart: never delete an existing HKCU Run autostart entry; refresh its path if present.
+                    string existingRun = run.GetValue(Ids.RunName) as string;
+                    if (!string.IsNullOrEmpty(existingRun)) run.SetValue(Ids.RunName, "\"" + launcher + "\" /background");
+                }
             }
             long bytes = 0;
             foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) { try { bytes += new FileInfo(f).Length; } catch (Exception) { } }

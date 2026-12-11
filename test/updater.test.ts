@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   MAX_ATTEMPTS_PER_VERSION, UPDATE_PENDING_FILE, artifactFor, checkForUpdate, checkPublisher, compareVersions, decideUpdate, downloadInstaller, readInstalled, readUpdateState,
-  recordFailure, setUpdatePolicy, settlePending, startInstaller, tooManyFailures, verifyManifest,
+  recordFailure, resolveInstallRoot, setUpdatePolicy, settlePending, startInstaller, tooManyFailures, verifyMacDmgUpdate, verifyManifest,
 } from '../src/updater.js';
 import { PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from '../src/update-keys.js';
 
@@ -235,6 +235,61 @@ test('the installer is started silently over the install folder, with the folder
   }
   assert.equal(tooManyFailures(readUpdateState(state), '0.4.1'), true);
   assert.throws(() => startInstaller(join(dir, 'missing.exe'), dir, state, '0.4.1', () => undefined), /missing/);
+});
+
+test('resolveInstallRoot finds VERSION.json across macOS .app bundle levels and Windows install layout', () => {
+  // Layout A: <App>.app/Contents/Resources/daemon/dist/src -> VERSION.json at Contents/Resources (3 levels up)
+  const appA = folder();
+  const resA = join(appA, 'NAS Agent Pro.app', 'Contents', 'Resources');
+  const fromA = join(resA, 'daemon', 'dist', 'src');
+  mkdirSync(fromA, { recursive: true });
+  writeFileSync(join(resA, 'VERSION.json'), JSON.stringify({ version: '0.4.1', channel: 'stable', commit: 'abcdef1', signed: true }));
+  assert.equal(resolveInstallRoot(fromA, 'darwin'), resA);
+  assert.equal(readInstalled(resolveInstallRoot(fromA, 'darwin')).version, '0.4.1');
+
+  // Layout B: 4 levels up from daemon/dist/src
+  const appB = folder();
+  const resB = join(appB, 'Contents', 'Resources');
+  const fromB = join(resB, 'app', 'daemon', 'dist', 'src');
+  mkdirSync(fromB, { recursive: true });
+  writeFileSync(join(resB, 'VERSION.json'), JSON.stringify({ version: '0.4.2', channel: 'beta', commit: 'abcdef1', signed: true }));
+  assert.equal(resolveInstallRoot(fromB, 'darwin'), resB);
+  assert.equal(readInstalled(resolveInstallRoot(fromB, 'darwin')).channel, 'beta');
+
+  // Layout C: 5 levels up fallback
+  const appC = folder();
+  const fromC = join(appC, 'app', 'resources', 'daemon', 'dist', 'src');
+  mkdirSync(fromC, { recursive: true });
+  writeFileSync(join(appC, 'VERSION.json'), JSON.stringify({ version: '0.4.3', channel: 'stable', commit: 'abcdef1', signed: true }));
+  assert.equal(resolveInstallRoot(fromC, 'darwin'), appC);
+  assert.equal(resolveInstallRoot(fromC, 'win32'), appC);
+
+  // Explicit env override always wins
+  assert.equal(resolveInstallRoot(fromC, 'darwin', '/custom/root'), '/custom/root');
+});
+
+test('macOS DMG update verifies SHA-256 and returns structured downloaded result without spawning Windows Setup.exe', () => {
+  const dir = folder();
+  const state = folder();
+  const dmgPath = join(dir, 'NAS-Agent-Pro-0.4.1-mac-arm64.dmg');
+  const dmgBytes = Buffer.from('synthetic macOS DMG payload');
+  writeFileSync(dmgPath, dmgBytes);
+
+  const result = verifyMacDmgUpdate(dmgPath, sha(dmgBytes));
+  assert.deepEqual(result, {
+    status: 'downloaded',
+    installerPath: dmgPath,
+    message: 'Verified macOS DMG downloaded; open the DMG to replace NAS Agent Pro.app while preserving Keychain identity and settings.',
+  });
+
+  // startInstaller must never spawn a .dmg with Windows /S flags.
+  assert.throws(() => startInstaller(dmgPath, dir, state, '0.4.1', () => { throw new Error('must not execute'); }), /DMG/i);
+
+  // Tampered DMG fails SHA-256 verification and is deleted.
+  assert.throws(() => verifyMacDmgUpdate(dmgPath, '0'.repeat(64)), /SHA-256/);
+  assert.equal(existsSync(dmgPath), false, 'tampered DMG is removed');
+  assert.throws(() => verifyMacDmgUpdate(dmgPath, sha(dmgBytes)), /missing/);
+  assert.throws(() => verifyMacDmgUpdate(join(dir, 'Setup.exe'), sha(dmgBytes)), /\.dmg/);
 });
 
 test('a real program started from a folder with spaces receives the folder argument whole', { skip: process.platform !== 'win32' }, async () => {

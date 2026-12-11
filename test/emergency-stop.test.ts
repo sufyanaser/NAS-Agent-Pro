@@ -188,6 +188,48 @@ test('isEmergencyStopped and assertNotEmergencyStopped report both switches clea
   assert.doesNotThrow(() => assertNotEmergencyStopped(stateDir, () => halted));
 }));
 
+test('owner can inspect the emergency stop without a desktop host, without offering control or remote status', () => withRoot(async (root) => {
+  const { config } = makeConfig(root);
+  config.computerUse = { enabled: false, allowedApps: [] };
+  const ledger = new Ledger(config.stateDir);
+  const policy = new ExecutionPolicy(config);
+  const remote = remotePolicy(config);
+  const benches = createWorkbenches(config, policy, remote);
+  const localServer = createNasMcpServer(ledger, policy, { origin: 'local', config, workbench: benches.local });
+  const remoteServer = createNasMcpServer(ledger, remote, { origin: 'remote', config, workbench: benches.remote });
+  const localClient = new Client({ name: 'local-safety', version: '1.0.0' });
+  const remoteClient = new Client({ name: 'remote-safety', version: '1.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const [c, d] = InMemoryTransport.createLinkedPair();
+  try {
+    await localServer.connect(b); await localClient.connect(a);
+    await remoteServer.connect(d); await remoteClient.connect(c);
+    const localTools = (await localClient.listTools()).tools.map((tool) => tool.name);
+    const remoteTools = (await remoteClient.listTools()).tools.map((tool) => tool.name);
+    assert.ok(localTools.includes('desktop_status'));
+    assert.ok(!localTools.includes('desktop_input'));
+    assert.ok(!remoteTools.includes('desktop_status'));
+    const readStatus = async () => {
+      const reply = await localClient.callTool({ name: 'desktop_status', arguments: {} }) as { content: { type: string; text?: string }[]; isError?: boolean };
+      assert.notEqual(reply.isError, true);
+      return JSON.parse(reply.content[0]!.text!) as { controlAvailable: boolean; stop: { stopped: boolean }; pendingApprovals: unknown[] };
+    };
+    const initial = await readStatus();
+    assert.equal(initial.controlAvailable, false);
+    assert.equal(initial.stop.stopped, false);
+    assert.deepEqual(initial.pendingApprovals, []);
+    setStop(config.stateDir, 'PC', 'synthetic test');
+    assert.equal((await readStatus()).stop.stopped, true);
+    clearStop(config.stateDir);
+    assert.equal((await readStatus()).stop.stopped, false);
+  } finally {
+    await localClient.close();
+    await remoteClient.close();
+    await benches.close();
+    ledger.close();
+  }
+}));
+
 test('both daemon halt and desktop emergency stop block all mutating and active tools across local and remote while allowing safe inspection and recovery', () => withRoot(async (root) => {
   const { config, workspace } = makeConfig(root);
   const ledger = new Ledger(config.stateDir);

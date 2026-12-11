@@ -10,7 +10,7 @@ import { ExecutionPolicy } from './policy.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { TOOL_NAMES, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type ToolName } from './permissions.js';
+import { ROOT_SCOPES, TOOL_NAMES, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type RootScope, type ToolName } from './permissions.js';
 import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
 import { connectorUrl, deviceQuery, enrollWithKey, readLink, registerDevice, remoteMode, setLink, signedCall } from './enroll.js';
 import { commitRotation, describeIdentity, discardRotation, loadIdentity, loadOrCreateIdentity, loadPendingRotation, prepareRotation, resetIdentity, type DeviceIdentity } from './device-identity.js';
@@ -23,7 +23,7 @@ import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
 import { stampLogLine } from './log-format.js';
 import { parseAliasArgument } from './relay-alias.js';
-import { UPDATE_POLICIES, checkForUpdate, checkPublisher, currentPlatform, downloadInstaller, isUpdatePolicy, readInstalled, readUpdateState, recordFailure, setUpdatePolicy, settlePending, startInstaller, tooManyFailures, writeUpdateState } from './updater.js';
+import { UPDATE_POLICIES, artifactFor, checkForUpdate, checkPublisher, currentPlatform, downloadInstaller, isUpdatePolicy, readInstalled, readUpdateState, recordFailure, resolveInstallRoot, setUpdatePolicy, settlePending, startInstaller, tooManyFailures, verifyMacDmgUpdate, writeUpdateState } from './updater.js';
 import { acquireInstance, DaemonAlreadyRunning, instanceDir, newInstanceRecord, type InstanceHandle } from './instance.js';
 
 /** Exit code of a second daemon start that was refused because one already runs; the Scheduled Task and the launcher treat it as "nothing to do". */
@@ -49,7 +49,7 @@ function desktopCommand(command: string, rest: string[], config: Config): void {
   } finally { db.close(); }
 }
 
-const PERMISSIONS_USAGE = 'permissions status | import <config.json> | tool <sessions|memory|git|browser|computer|bridge|shell> on|off | root read|write add|remove <folder> | ack-broad <folder> | approve <digest> | discard | revoke';
+const PERMISSIONS_USAGE = 'permissions status | import <config.json> | tool <sessions|memory|git|browser|computer|bridge|shell> on|off | root add|remove read|write <folder> [--scope both|local|remote] | ack-broad <folder> | approve <digest> [--via cli|ui] | discard | revoke';
 
 /**
  * The owner's permission management, on the PC only (src/permissions.ts): edits build a proposal, `approve` makes it the approved policy.
@@ -64,7 +64,8 @@ function permissionsCommand(rest: string[], config: Config): void {
   /** The proposal being edited, or the permissions in force when there is none yet. */
   const working = (): PermissionPolicy => readProposal(config.stateDir)?.policy ?? extractPolicy(applyApproved(base, configPath).raw);
   const stage = (policy: PermissionPolicy, source: string): void => { stageProposal(config.stateDir, policy, source); status(); };
-  const [action = 'status', a, b, c] = rest;
+  const [action = 'status', ...actionArgs] = rest;
+  const [a, b] = actionArgs;
   switch (action) {
     case 'status': status(); break;
     case 'import': {
@@ -74,14 +75,43 @@ function permissionsCommand(rest: string[], config: Config): void {
       stage(extractPolicy(earlier), `import:${basename(a)}`);
       break;
     }
+    case 'app': {
+      if (!a || (b !== 'observe' && b !== 'interact' && b !== 'remove')) throw new Error('Usage: permissions app <name.exe> observe|interact|remove');
+      stage(editPolicy(working(), { op: 'app', name: a, tier: b }), 'cli');
+      break;
+    }
     case 'tool': {
       if (!(TOOL_NAMES as readonly string[]).includes(a ?? '') || (b !== 'on' && b !== 'off')) throw new Error(`Usage: permissions tool <${TOOL_NAMES.join('|')}> on|off`);
       stage(editPolicy(working(), { op: 'tool', name: a as ToolName, on: b === 'on' }), 'cli');
       break;
     }
     case 'root': {
-      if ((a !== 'read' && a !== 'write') || (b !== 'add' && b !== 'remove') || !c) throw new Error('Usage: permissions root read|write add|remove <folder>');
-      stage(editPolicy(working(), { op: 'root', kind: a, add: b === 'add', folder: c }), 'cli');
+      const positional: string[] = [];
+      let scope: RootScope = 'both';
+      for (let i = 0; i < actionArgs.length; i += 1) {
+        const arg = actionArgs[i]!;
+        if (arg === '--scope') {
+          const val = actionArgs[i + 1];
+          if (!val || !(ROOT_SCOPES as readonly string[]).includes(val)) throw new Error('Usage: permissions root add|remove read|write <folder> [--scope both|local|remote]');
+          scope = val as RootScope;
+          i += 1;
+        } else if (arg.startsWith('--')) {
+          throw new Error(`Unknown flag ${arg}; usage: permissions root add|remove read|write <folder> [--scope both|local|remote]`);
+        } else {
+          positional.push(arg);
+        }
+      }
+      const [p0, p1, p2, extra] = positional;
+      let kind: 'read' | 'write';
+      let add: boolean;
+      if ((p0 === 'add' || p0 === 'remove') && (p1 === 'read' || p1 === 'write') && p2 && !extra) {
+        add = p0 === 'add'; kind = p1;
+      } else if ((p0 === 'read' || p0 === 'write') && (p1 === 'add' || p1 === 'remove') && p2 && !extra) {
+        kind = p0; add = p1 === 'add';
+      } else {
+        throw new Error('Usage: permissions root add|remove read|write <folder> [--scope both|local|remote]');
+      }
+      stage(editPolicy(working(), { op: 'root', kind, add, folder: p2, scope }), 'cli');
       break;
     }
     case 'ack-broad': {
@@ -90,13 +120,29 @@ function permissionsCommand(rest: string[], config: Config): void {
       break;
     }
     case 'approve': {
-      if (!a) throw new Error('permissions approve needs the digest shown by `permissions status`');
-      const record = approveProposal(ctx, base, a, 'cli');
-      console.log(JSON.stringify({ approved: true, digest: record.digest, approvedAt: record.approvedAt, note: 'Restart the daemon to apply; GET /health then reports this digest.' }));
+      const positional: string[] = [];
+      let via: 'cli' | 'ui' = 'cli';
+      for (let i = 0; i < actionArgs.length; i += 1) {
+        const arg = actionArgs[i]!;
+        if (arg === '--via') {
+          const val = actionArgs[i + 1];
+          if (val !== 'cli' && val !== 'ui') throw new Error('Usage: permissions approve <digest> [--via cli|ui]');
+          via = val;
+          i += 1;
+        } else if (arg.startsWith('--')) {
+          throw new Error(`Unknown flag ${arg}; usage: permissions approve <digest> [--via cli|ui]`);
+        } else {
+          positional.push(arg);
+        }
+      }
+      const [digest, extra] = positional;
+      if (!digest || extra) throw new Error('permissions approve needs the digest shown by `permissions status`');
+      const record = approveProposal(ctx, base, digest, via);
+      console.log(JSON.stringify({ approved: true, digest: record.digest, approvedAt: record.approvedAt, approvedVia: record.approvedVia, note: 'The running daemon hot-reloads approved permissions automatically; GET /health reports this digest.' }));
       break;
     }
     case 'discard': discardProposal(config.stateDir); status(); break;
-    case 'revoke': revokeApproved(config.stateDir); console.log(JSON.stringify({ revoked: true, note: 'config.json applies again after the next daemon start.' })); break;
+    case 'revoke': revokeApproved(config.stateDir); console.log(JSON.stringify({ revoked: true, note: 'The running daemon hot-reloads config.json automatically.' })); break;
     default: throw new Error(`Usage: ${PERMISSIONS_USAGE}`);
   }
 }
@@ -107,8 +153,8 @@ function permissionsCommand(rest: string[], config: Config): void {
  * Nothing here runs by itself, and a copy never changes channel.
  */
 async function updateCommand(command: string, rest: string[], config: Config): Promise<void> {
-  // An installed copy keeps cli.js at <root>\app\resources\daemon\dist\src. Tests point at a folder of their own.
-  const installRoot = process.env.NAS_AGENT_INSTALL_ROOT ?? resolve(import.meta.dirname, '..', '..', '..', '..', '..');
+  // An installed copy keeps cli.js at <root>\app\resources\daemon\dist\src (Windows) or Contents/Resources/daemon/dist/src (macOS). Tests point at a folder of their own.
+  const installRoot = resolveInstallRoot(import.meta.dirname, process.platform, process.env.NAS_AGENT_INSTALL_ROOT);
   if (command === 'update-policy') {
     const requested = rest[0];
     if (!requested) { console.log(JSON.stringify({ policy: readUpdateState(config.stateDir).policy, allowed: UPDATE_POLICIES })); return; }
@@ -152,6 +198,17 @@ async function updateCommand(command: string, rest: string[], config: Config): P
     throw new Error(`Version ${manifest.version} failed to install before and is not tried again by itself. To try once more: update-apply --retry`);
   }
   const file = await downloadInstaller(manifest, join(config.stateDir, 'updates'), base ? { base } : {});
+  if (process.platform === 'darwin') {
+    const artifact = artifactFor(manifest, currentPlatform());
+    const macResult = verifyMacDmgUpdate(file, artifact.sha256);
+    const latestState = readUpdateState(config.stateDir);
+    writeUpdateState(config.stateDir, {
+      ...latestState,
+      history: [...latestState.history, { version: manifest.version, at: new Date().toISOString(), outcome: 'started' as const, detail: 'verified macOS DMG downloaded' }].slice(-20),
+    });
+    console.log(JSON.stringify({ ...summary, ...macResult }));
+    return;
+  }
   if (process.platform === 'win32') {
     const publisher = checkPublisher(file);
     if (!publisher.ok) {

@@ -1,0 +1,20 @@
+{
+  "schema_version": "v1",
+  "name_for_human": "NAS Agent Pro",
+  "name_for_model": "nas_agent_pro",
+  "description_for_human": "Connect ChatGPT to authorized folders, Git repositories, verified commands, browser, and desktop tools on your Windows or macOS machine.",
+  "description_for_model": "NAS Agent Pro (2NAS) is a local execution companion daemon reached via an OAuth 2.1 + PKCE Streamable HTTP MCP relay at https://agent.nascw.net/mcp. Call get_capabilities first to inspect authorized workspace roots and enabled tool groups. Respect local Path Guard blocks, checkpoint rollback workflows, and owner approval gates.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "NAS Agent Pro",
+        "developerName": "NAS CodeWorks",
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.png",
+        "websiteURL": "https://agent.nascw.net",
+        "privacyPolicyURL": "https://agent.nascw.net/privacy",
+        "termsOfServiceURL": "https://agent.nascw.net/terms"
+      }
+    }
+  }
+}

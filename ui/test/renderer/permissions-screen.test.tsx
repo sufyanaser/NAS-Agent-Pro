@@ -20,11 +20,11 @@ const proposal = (over: Record<string, unknown> = {}) => ({
   digest: DIGEST, createdAt: '2026-12-01T10:00:00.000Z', source: 'cli', summary: summary({ tools: { ...summary().tools, git: true } }), diff: ['tool git: off → on'], errors: [], broad: [], acknowledged: [], ...over,
 });
 
-const diagnostics = (permissions?: { source: 'config' | 'policy'; digest?: string; error?: string }): DaemonDiagnostics => ({
+const diagnostics = (permissions?: { source: 'config' | 'approved'; digest?: string; error?: string }): DaemonDiagnostics => ({
   app: { version: '0.3.3', commit: 'abc1234' }, source: 'instance', issues: [], configPath: 'C:\\install\\data\\config.json', stateDir: 'C:\\install\\data\\state',
   daemon: { instanceId: 'inst-0123456789', pid: 1, port: 4405, version: '0.3.3', commit: 'abc1234', startedAt: '2026-12-01T10:00:00.000Z', uptimeSec: 60, eventVersion: 1, protocolVersion: 1, ...(permissions ? { permissions } : {}) },
 });
-const state = (permissions?: { source: 'config' | 'policy'; digest?: string; error?: string }): DaemonState => ({
+const state = (permissions?: { source: 'config' | 'approved'; digest?: string; error?: string }): DaemonState => ({
   link: 'online', halted: false, relay: 'connected', eventVersion: 1, port: 4405, configPath: 'C:\\install\\data\\config.json', lastEventAt: '2026-12-01T10:00:00.000Z',
   counts: { succeeded: 0, failed: 0, cancelled: 0 }, diagnostics: diagnostics(permissions),
 });
@@ -75,6 +75,11 @@ describe('Permissions & Access screen', () => {
     expect(screen.getByText('G:\\PROJECTS\\NAS Agent Pro\\data')).toBeInTheDocument();
   });
 
+  it('explains the prerequisite when a remote desktop switch does not configure the local scope', async () => {
+    await mount(() => out(status({ effective: summary({ desktopLocalConfigured: false, tools: { ...summary().tools, computer: true } }) })));
+    expect(await screen.findByText(/desktop switch controls remote policy only/)).toBeInTheDocument();
+  });
+
   it('is separate from Developer Mode and says so', async () => {
     await mount(() => out(status()));
     expect(await screen.findByText(/separate from Developer Mode/)).toBeInTheDocument();
@@ -94,19 +99,31 @@ describe('Permissions & Access screen', () => {
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Add a write folder…' }));
     await flush();
-    expect(calls.filter((call) => typeof call === 'object' && call.method !== 'permissions-status')).toEqual([{ method: 'permissions-root-add', kind: 'read' }, { method: 'permissions-root-add', kind: 'write' }]);
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(calls.filter((call) => typeof call === 'object' && call.method !== 'permissions-status')).toEqual([{ method: 'permissions-root-add', kind: 'read', scope: 'both' }, { method: 'permissions-root-add', kind: 'write', scope: 'both' }]);
+    expect(screen.getAllByRole('textbox')).toEqual([screen.getByRole('textbox', { name: 'Desktop applications' })]);
+  });
+
+  it('only proposes an executable tier and never sends an approval', async () => {
+    const calls = await mount(() => out(status()));
+    const field = await screen.findByRole('textbox', { name: 'Desktop applications' });
+    fireEvent.change(field, { target: { value: '../bad.exe' } });
+    expect(screen.getByRole('button', { name: 'Interact' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'notes.exe' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Observe' }));
+    await flush();
+    expect(calls).toContainEqual({ method: 'permissions-app', name: 'notes.exe', tier: 'observe' });
+    expect(calls).not.toContainEqual(expect.objectContaining({ method: 'permissions-approve' }));
   });
 
   it('removing a folder sends the folder the policy lists', async () => {
     const calls = await mount(() => out(status()));
-    fireEvent.click(await screen.findByRole('button', { name: `Remove: ${READ}`, hidden: false }));
+    fireEvent.click((await screen.findAllByRole('button', { name: new RegExp('^Remove \\(.*\\): ' + READ.replace(/[\\\\.]/g, '\\\\$&') + '$') }))[0]!);
     await flush();
-    expect(calls).toContainEqual(expect.objectContaining({ method: 'permissions-root-remove', folder: READ }));
+    expect(calls).toContainEqual(expect.objectContaining({ method: 'permissions-root-remove', folder: READ, scope: expect.stringMatching(/^(local|remote)$/) }));
   });
 
   it('a proposal can be approved only from here: the button sends its digest, the confirmation is native', async () => {
-    const calls = await mount((request) => out(methodOf(request) === 'permissions-approve' ? status({ source: 'policy', digest: DIGEST, approvedAt: '2026-12-01T11:00:00.000Z' }) : status({ proposal: proposal() })));
+    const calls = await mount((request) => out(methodOf(request) === 'permissions-approve' ? status({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-01T11:00:00.000Z' }) : status({ proposal: proposal() })));
     fireEvent.click(await screen.findByRole('button', { name: 'Review and approve…' }));
     await flush();
     expect(calls).toContainEqual({ method: 'permissions-approve', digest: DIGEST });
@@ -136,7 +153,7 @@ describe('Permissions & Access screen', () => {
   });
 
   it('shows the approved policy’s id and offers to revoke it', async () => {
-    const calls = await mount(() => out(status({ source: 'policy', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z' })), state({ source: 'policy', digest: DIGEST }));
+    const calls = await mount(() => out(status({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z' })), state({ source: 'approved', digest: DIGEST }));
     expect(await screen.findByText('Approved policy')).toBeInTheDocument();
     expect(screen.getByText(DIGEST.slice(0, 12))).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Revoke the approved policy…' }));
@@ -145,12 +162,12 @@ describe('Permissions & Access screen', () => {
   });
 
   it('says a restart is pending when the running daemon uses other permissions than the approved ones', async () => {
-    await mount(() => out(status({ source: 'policy', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z' })), state({ source: 'policy', digest: RUNNING }));
+    await mount(() => out(status({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z' })), state({ source: 'approved', digest: RUNNING }));
     expect(await screen.findByText(/apply after the daemon restarts/)).toBeInTheDocument();
   });
 
   it('does not say a restart is pending when the daemon already runs the approved policy', async () => {
-    await mount(() => out(status({ source: 'policy', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z' })), state({ source: 'policy', digest: DIGEST }));
+    await mount(() => out(status({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z' })), state({ source: 'approved', digest: DIGEST }));
     await screen.findByText('Approved policy');
     expect(screen.queryByText(/apply after the daemon restarts/)).toBeNull();
   });

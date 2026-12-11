@@ -10,4 +10,6 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['**/*.mjs'], languageOptions: { globals: nodeGlobals } },
+  // portal-qa.mjs passes functions to Playwright's page.evaluate(), which run in the browser.
+  { files: ['relay/test/portal-qa.mjs'], languageOptions: { globals: { ...nodeGlobals, document: 'readonly', window: 'readonly', getComputedStyle: 'readonly', navigator: 'readonly', performance: 'readonly' } } },
 );

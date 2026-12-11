@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { PermissionsInfo } from '../shared/contracts.js';
 
 // The window finds THE daemon the way the daemon announces itself (src/instance.ts in the daemon package): one fixed record per user.
 // The window never writes it. It is only read, and what it says is checked against the daemon's own GET /health before it is believed.
@@ -16,18 +17,21 @@ export interface Health {
   instanceId: string; pid: number; port: number; version: string; commit: string; protocolVersion: number; eventVersion: number;
   startedAt: string; uptimeSec: number;
   developerMode?: { available: boolean; active: boolean; expiresAt?: string };
-  permissions?: { source: 'config' | 'policy'; digest?: string; error?: string };
+  permissions?: PermissionsInfo;
 }
 
-/** Which permissions the daemon runs with: only the source, the digest of the approved policy and the reason it was not applied (never a folder or a tool list). */
+/** Which permissions the daemon runs with: only the source, the digest of the approved policy, lockdown state and any reason it was not applied (never a folder or a tool list). */
 function parsePermissions(value: unknown): Health['permissions'] {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  if (raw.source !== 'config' && raw.source !== 'policy') return undefined;
+  const source = raw.source === 'policy' ? 'approved' : raw.source;
+  if (source !== 'config' && source !== 'approved' && source !== 'lockdown') return undefined;
   return {
-    source: raw.source,
+    source,
     ...(typeof raw.digest === 'string' && /^[a-f0-9]{64}$/.test(raw.digest) ? { digest: raw.digest } : {}),
+    ...(typeof raw.approvedAt === 'string' && raw.approvedAt.length > 0 && raw.approvedAt.length < 100 ? { approvedAt: raw.approvedAt } : {}),
     ...(typeof raw.error === 'string' && raw.error.length > 0 ? { error: raw.error.slice(0, 300) } : {}),
+    ...(typeof raw.lockdown === 'boolean' ? { lockdown: raw.lockdown } : {}),
   };
 }
 
@@ -39,8 +43,9 @@ function parseDeveloperMode(value: unknown): Health['developerMode'] {
   return { available: raw.available, active: raw.active, ...(typeof raw.expiresAt === 'string' && raw.expiresAt.length < 100 ? { expiresAt: raw.expiresAt } : {}) };
 }
 
-export function instanceDir(env: NodeJS.ProcessEnv = process.env): string {
+export function instanceDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.NAS_AGENT_INSTANCE_DIR) return env.NAS_AGENT_INSTANCE_DIR;
+  if (platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'NAS Agent Pro', 'instance');
   return join(env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), 'NAS Agent Pro', 'instance');
 }
 

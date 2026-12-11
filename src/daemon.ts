@@ -1,7 +1,10 @@
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
 import type { Config, Job } from './types.js';
+import { loadConfig } from './config.js';
+import { PERMISSIONS_FILE } from './permissions.js';
 import { Ledger } from './ledger.js';
 import { ExecutionPolicy, remotePolicy } from './policy.js';
 import { execute, type JobServices } from './operations.js';
@@ -14,6 +17,7 @@ import { AgentEvents, sessionFeed } from './events.js';
 import { ActivityLog } from './activity-log.js';
 import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
 import { createWorkbenches, type Workbenches } from './workbench.js';
+import { SessionService } from './sessions.js';
 import { readStop } from './desktop-guard.js';
 import type { InstanceHandle } from './instance.js';
 
@@ -49,9 +53,9 @@ export class Daemon {
   /** Opens (or makes, on the first start) this install's key pair. A key that cannot be opened never stops the daemon; the link stays off. */
   private openIdentity(): void {
     this.identity = undefined;
-    try { this.identity = loadOrCreateIdentity(this.config.stateDir, this.options.keyProtector); }
+    try { this.identity = loadOrCreateIdentity(this.runtimeConfig.stateDir, this.options.keyProtector); }
     catch (error) { this.options.log?.(`device identity unavailable, the remote link stays off: ${error instanceof Error ? error.message : String(error)}`); }
-    this.identityStamp = identityStamp(this.config.stateDir);
+    this.identityStamp = identityStamp(this.runtimeConfig.stateDir);
   }
 
   private dropRemote(): void {
@@ -65,15 +69,86 @@ export class Daemon {
   private startRemote(identity: DeviceIdentity, remote: ExecutionPolicy): void {
     const connect = (): void => {
       this.enrollment = undefined;
-      if (this.stopping || this.identity !== identity || !readLink(this.config.stateDir).enabled) return;
+      if (this.stopping || this.identity !== identity || !readLink(this.runtimeConfig.stateDir).enabled) return;
       this.lastProbe = Date.now();
-      this.relay = startRelayClient(this.config, this.ledger, remote, this.options.log,
-        (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote, { identity });
+      this.relay = startRelayClient(this.runtimeConfig, this.ledger, remote, this.options.log,
+        (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote,
+        { identity, getConfig: () => this.runtimeConfig });
     };
     // A rotated key cannot enroll again (the device id comes from the first key) and does not need to: the relay already holds it.
     if (identity.rotated) { this.options.log?.('remote link: on, connecting with the rotated key'); connect(); return; }
     this.options.log?.('remote link: on, enrolling this device on the relay');
-    this.enrollment = enrollUntilAccepted(this.config, identity, (message) => this.options.log?.(message), connect);
+    this.enrollment = enrollUntilAccepted(this.runtimeConfig, identity, (message) => this.options.log?.(message), connect);
+  }
+
+  /** Fingerprint of config.json and permissions.json used to trigger live policy hot-reload without restarting the daemon. */
+  private permissionsFingerprint(): string {
+    const configPath = this.runtimeConfig.configPath;
+    if (!configPath) return 'none';
+    const permPath = join(this.runtimeConfig.stateDir, PERMISSIONS_FILE);
+    const statOf = (path: string, hashSmall: boolean): string => {
+      try {
+        const st = statSync(path);
+        const hash = hashSmall && st.size <= 65_536 ? `:${createHash('sha256').update(readFileSync(path)).digest('hex')}` : '';
+        return `${st.size}:${st.mtimeMs}:${st.ctimeMs}${hash}`;
+      } catch { return 'missing'; }
+    };
+    return `${statOf(configPath, false)}|${statOf(permPath, true)}`;
+  }
+
+  /**
+   * Checks whether permissions.json or config.json changed on disk; if so, reloads via loadConfig(), atomically updates
+   * local and remote ExecutionPolicy instances, refreshes live workbench capabilities, and emits a permissions.changed SSE event.
+   */
+  syncPermissions(): boolean {
+    const configPath = this.runtimeConfig.configPath;
+    if (!configPath) return false;
+    const fingerprint = this.permissionsFingerprint();
+    if (fingerprint === this.lastPermissionsFingerprint) return false;
+    let next: Config;
+    try { next = loadConfig(configPath); }
+    catch (error) {
+      this.options.log?.(`permissions reload skipped (config unreadable): ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+    if (this.benches.invalidateDesktopPolicy(next)) {
+      this.options.log?.('Desktop policy changed; existing desktop facades are blocked until local daemon restart.');
+    }
+    this.policy.applyConfig(next, 'local');
+    if (this.remote) {
+      if (next.remote) this.remote.applyConfig(next, 'remote');
+      else this.remote.applyConfig({ ...next, permissions: { source: 'lockdown', lockdown: true, error: 'Remote configuration was removed' } }, 'remote');
+    }
+    this.runtimeConfig = next;
+    this.lastPermissionsFingerprint = fingerprint;
+    const locked = next.permissions?.lockdown === true;
+    this.benches.local.config = next;
+    this.benches.local.git = !locked && Boolean(next.gitExecutable);
+    this.benches.local.sessions?.updateConfig(next);
+    if (this.benches.remote) {
+      this.benches.remote.config = next;
+      const switches = next.remote?.interactive;
+      this.benches.remote.git = !locked && Boolean(next.gitExecutable) && switches?.git === true;
+      if (!locked && switches?.sessions === true && !this.benches.remote.sessions && this.remote) {
+        const nonShell = Object.entries(next.commands ?? {}).filter(([, spec]) => !spec.shell).map(([name]) => name);
+        this.benches.remote.sessions = new SessionService({
+          db: this.benches.db, readActivity: this.benches.readActivity, stateDir: next.stateDir, policy: this.remote, config: next, origin: 'remote',
+          commands: switches.commands.filter((name) => nonShell.includes(name)), shell: next.shell?.enabled === true && switches.shell === true,
+        });
+      }
+      this.benches.remote.sessions?.updateConfig(next);
+    }
+    const info = next.permissions ?? { source: 'config' as const };
+    this.options.log?.(`permissions hot-reloaded (${info.source}${info.digest ? ` ${info.digest.slice(0, 12)}` : ''}${info.error ? `: ${info.error}` : ''})`);
+    this.events.emit({
+      type: 'permissions.changed',
+      at: new Date().toISOString(),
+      source: info.source,
+      ...(info.digest ? { digest: info.digest } : {}),
+      ...(info.error ? { error: info.error } : {}),
+      ...(info.lockdown ? { lockdown: true } : {}),
+    });
+    return true;
   }
 
   /**
@@ -86,7 +161,7 @@ export class Daemon {
     const now = Date.now();
     if (now - this.lastLinkCheck < (this.options.remoteTiming?.checkMs ?? LINK_CHECK_MS)) return;
     this.lastLinkCheck = now;
-    if (identityStamp(this.config.stateDir) !== this.identityStamp) {
+    if (identityStamp(this.runtimeConfig.stateDir) !== this.identityStamp) {
       this.options.log?.('device identity changed on disk (rotation or reset), reloading it');
       this.dropRemote();
       this.openIdentity();
@@ -94,7 +169,7 @@ export class Daemon {
     }
     const identity = this.identity;
     if (!identity) return;
-    const wanted = readLink(this.config.stateDir).enabled;
+    const wanted = readLink(this.runtimeConfig.stateDir).enabled;
     if (!wanted) {
       if (this.relay || this.enrollment) { this.options.log?.('remote link: off, disconnecting from the relay'); this.dropRemote(); }
       return;
@@ -104,12 +179,12 @@ export class Daemon {
     // The tunnel has been closed for a while: find out whether the relay is unreachable or no longer knows this device.
     this.lastProbe = now;
     this.probing = true;
-    void probeDevice(this.config, identity).then((probe) => {
+    void probeDevice(this.runtimeConfig, identity).then((probe) => {
       this.probing = false;
       if (probe.state !== 'unknown' || this.identity !== identity || !this.relay) return;
       this.dropRemote();
       if (/clock_skew/.test(probe.detail ?? '')) {
-        this.options.log?.("relay refused this PC's requests because its clock differs from the relay's by more than two minutes; set the Windows clock, the daemon tries again in ten minutes");
+        this.options.log?.("relay refused this PC's requests because its clock differs from the relay's by more than two minutes; set the system clock, the daemon tries again in ten minutes");
         this.blockedUntil = Date.now() + 600_000;
       } else if (identity.rotated) {
         this.options.log?.(`relay no longer knows this device (${probe.detail ?? ''}). ${RESET_HINT}`);
@@ -121,7 +196,8 @@ export class Daemon {
   private readonly ledger: Ledger;
   private readonly policy: ExecutionPolicy;
   private readonly remote?: ExecutionPolicy;
-  private readonly config: Config;
+  private runtimeConfig: Config;
+  private lastPermissionsFingerprint: string;
   private readonly executor: Executor;
   private readonly options: DaemonOptions;
   private stopping = false;
@@ -149,16 +225,21 @@ export class Daemon {
   readonly events = new AgentEvents();
 
   constructor(config: Config, options: DaemonOptions = {}) {
-    this.config = config;
+    this.runtimeConfig = config;
     this.options = options;
     this.executor = options.execute ?? execute;
     this.ledger = new Ledger(config.stateDir, { maxAttempts: config.maxAttempts });
-    this.policy = new ExecutionPolicy(config);
+    this.policy = new ExecutionPolicy(config, 'local');
     this.remote = config.remote ? remotePolicy(config) : undefined;
+    this.lastPermissionsFingerprint = this.permissionsFingerprint();
     // Every hosted MCP tool call passes the same path policy as a job does.
     this.hub = new McpHub(config.mcpServers, { policy: this.policy });
     this.benches = createWorkbenches(config, this.policy, this.remote, undefined, this.hub, { isHalted: () => this.ledger.halted() });
   }
+
+  getConfig(): Config { return this.runtimeConfig; }
+  getPolicy(): ExecutionPolicy { return this.policy; }
+  getRemotePolicy(): ExecutionPolicy | undefined { return this.remote; }
 
   /** Graceful stop: the running job is aborted and returned to the queue, then the loop exits. */
   stop(): void { this.stopping = true; this.active?.abort(); }
@@ -171,17 +252,20 @@ export class Daemon {
     let completedResult: string | undefined;
     const checkStop = (): void => {
       if (this.ledger.get(job.id)?.cancelRequested) { interruption = 'cancel'; controller.abort(); }
-      else if (readStop(this.config.stateDir).stopped) { interruption = 'desktop-stop'; controller.abort(); }
+      else if (readStop(this.runtimeConfig.stateDir).stopped) { interruption = 'desktop-stop'; controller.abort(); }
       else if (this.ledger.halted()) { interruption ??= 'halt'; controller.abort(); }
     };
-    const watch = setInterval(checkStop, Math.min(this.config.pollMs, 250));
+    const watch = setInterval(checkStop, Math.min(this.runtimeConfig.pollMs, 250));
     try {
       checkStop();
       controller.signal.throwIfAborted();
       const policy = job.origin === 'remote' ? this.remote : this.policy;
       if (!policy) throw new Error('Remote control is not configured');
       this.events.emit({ type: 'task.started', at: new Date().toISOString(), id: job.id, kind: job.kind, origin: job.origin ?? 'local', attempt: job.attempts });
-      const result = await this.executor(job, policy, controller.signal, this.config,
+      if (job.kind === 'computer_task' && this.benches.local.desktopPolicyCurrent?.() === false) {
+        throw new Error('Desktop policy changed; restart the daemon locally before desktop operations.');
+      }
+      const result = await this.executor(job, policy, controller.signal, this.runtimeConfig,
         { bridge: (job.origin === 'remote' ? this.benches.remote : this.benches.local)?.bridge, computer: this.benches.computerDriver });
       completedResult = result;
       checkStop();
@@ -213,27 +297,28 @@ export class Daemon {
     const onSignal = (): void => this.stop();
     const handleSignals = this.options.handleSignals ?? true;
     try {
-      this.releaseLock = acquireLock(this.config.stateDir);
+      this.releaseLock = acquireLock(this.runtimeConfig.stateDir);
       this.ledger.recover();
       // No command survives a restart: runs still marked as running belong to the previous process.
       for (const bench of [this.benches.local, this.benches.remote]) bench?.sessions?.recoverRuns();
       // The activity log follows the same two feeds as the desktop UI (the daemon's events and the session runs); it never affects a run.
       if (this.options.activityLogDir) { this.activity = new ActivityLog(this.options.activityLogDir, this.options.log); this.activity.attach(this.events, sessionFeed); }
       this.benches.monitor?.start(); // read-only following of watched conversations
-      if (this.config.mcpHttpPort) this.http = await startLocalMcpHttp(this.config, this.ledger, this.policy, this.hub, this.events, this.benches.local,
-        { onerror: (error) => this.options.log?.(`mcp-http error: ${error.message}`), identity: this.options.instance ? () => this.options.instance?.record : undefined });
+      if (this.runtimeConfig.mcpHttpPort) this.http = await startLocalMcpHttp(this.runtimeConfig, this.ledger, this.policy, this.hub, this.events, this.benches.local,
+        { onerror: (error) => this.options.log?.(`mcp-http error: ${error.message}`), identity: this.options.instance ? () => this.options.instance?.record : undefined, getConfig: () => this.runtimeConfig });
       const address = this.http?.address();
       if (address && typeof address === 'object') this.options.instance?.setPort(address.port);
       // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
-      if (this.config.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.config.guardProxyPort);
+      if (this.runtimeConfig.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.runtimeConfig.guardProxyPort);
       if (this.remote && this.options.relay !== false) {
-        if (remoteMode(this.config.stateDir) === 'legacy') {
+        if (remoteMode(this.runtimeConfig.stateDir) === 'legacy') {
           // A device token from an earlier version, or the owner's own relay configuration: it connects as it always did.
-          if (this.config.remote?.enrollKey && ensureEnrollment(this.config)) {
-            this.enrollment = registerUntilAccepted(this.config, (message) => this.options.log?.(message));
+          if (this.runtimeConfig.remote?.enrollKey && ensureEnrollment(this.runtimeConfig)) {
+            this.enrollment = registerUntilAccepted(this.runtimeConfig, (message) => this.options.log?.(message));
           }
-          this.relay = startRelayClient(this.config, this.ledger, this.remote, this.options.log,
-            (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote);
+          this.relay = startRelayClient(this.runtimeConfig, this.ledger, this.remote, this.options.log,
+            (connected) => this.events.emit({ type: 'relay.changed', at: new Date().toISOString(), connected }), this.benches.remote,
+            { getConfig: () => this.runtimeConfig });
         } else {
           // Every other install has its own key pair, made here on the first start. Making it uses no network; the relay hears of this
           // PC only when the owner turns the remote link on (syncRemoteLink below). A key that cannot be opened never stops the daemon.
@@ -244,6 +329,7 @@ export class Daemon {
       if (handleSignals) for (const signal of SIGNALS) process.once(signal, onSignal);
       this.events.emit({ type: 'daemon.started', at: new Date().toISOString(), pid: process.pid });
       while (!this.stopping) {
+        this.syncPermissions();
         this.syncRemoteLink();
         const halted = this.ledger.halted();
         if (halted !== this.lastHalted) {
@@ -257,9 +343,9 @@ export class Daemon {
           this.lastHalted = halted;
         }
         let job: Job | null = null;
-        try { if (!readStop(this.config.stateDir).stopped) job = this.ledger.claim(); }
+        try { if (!readStop(this.runtimeConfig.stateDir).stopped) job = this.ledger.claim(); }
         catch (error) { this.options.log?.(`claim failed: ${error instanceof Error ? error.message : String(error)}`); }
-        if (!job) { await new Promise((resolve) => setTimeout(resolve, this.config.pollMs)); continue; }
+        if (!job) { await new Promise((resolve) => setTimeout(resolve, this.runtimeConfig.pollMs)); continue; }
         try { await this.runJob(job); }
         catch (error) {
           // A ledger write failed; the job stays running in the ledger and startup recovery will release it.

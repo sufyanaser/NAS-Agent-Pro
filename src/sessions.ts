@@ -14,6 +14,7 @@ import { developerModeCovers } from './developer-mode.js';
 import { ApprovalRequired, assertNotStopped, awaitDecision, listApprovals, takeApproval, type Approval } from './desktop-guard.js';
 import { EVENT_TEXT_CHARS, publish, type RunContext, type RunVia } from './events.js';
 import { fetchMedia, type MediaRequest } from './media.js';
+import type { SessionReadActivity } from './session-read-activity.js';
 
 /**
  * Interactive sessions: ChatGPT drives the execution harness one step at a time instead of submitting a whole job.
@@ -66,22 +67,45 @@ export interface SessionOptions {
   commands: string[];
   /** PowerShell through `shell` is offered to this connection. */
   shell?: boolean;
+  /** Optional workbench-owned coalescing of non-critical read activity. */
+  readActivity?: SessionReadActivity;
 }
 
 export class SessionService {
   private readonly db: DatabaseSync;
   private readonly stateDir: string;
   private readonly policy: ExecutionPolicy;
-  private readonly config: Config;
+  private config: Config;
   readonly origin: JobOrigin;
-  private readonly commands: string[];
-  private readonly shellOn: boolean;
+  private commands: string[];
+  private shellOn: boolean;
+  private sessionsEnabled: boolean;
+  private readonly readActivity?: SessionReadActivity;
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
   constructor(options: SessionOptions) {
     this.db = options.db; this.stateDir = options.stateDir; this.policy = options.policy; this.config = options.config;
-    this.origin = options.origin; this.commands = options.commands; this.shellOn = options.shell === true;
+    this.origin = options.origin; this.commands = [...options.commands]; this.shellOn = options.shell === true;
+    this.sessionsEnabled = options.config.permissions?.lockdown !== true;
+    this.readActivity = options.readActivity;
+  }
+
+  /** Updates live session capabilities (commands, shell, and enabled state) when permissions hot-reload. */
+  updateConfig(config: Config): void {
+    this.config = config;
+    const locked = config.permissions?.lockdown === true;
+    const nonShell = Object.entries(config.commands ?? {}).filter(([, spec]) => !spec.shell).map(([name]) => name);
+    if (this.origin === 'local') {
+      this.sessionsEnabled = !locked;
+      this.commands = locked ? [] : nonShell;
+      this.shellOn = !locked && config.shell?.enabled === true;
+    } else {
+      const switches = config.remote?.interactive;
+      this.sessionsEnabled = !locked && switches?.sessions === true;
+      this.commands = locked ? [] : (switches?.commands ?? []).filter((name) => nonShell.includes(name));
+      this.shellOn = !locked && config.shell?.enabled === true && switches?.shell === true;
+    }
   }
 
   /** Called once by the daemon at start: no command survives a restart, so runs still marked running were interrupted. */
@@ -95,10 +119,12 @@ export class SessionService {
 
   private mapSession(row: Row): SessionRecord {
     return { id: row.id as string, origin: row.origin as JobOrigin, workspace: row.workspace as string, label: (row.label as string | null) ?? null,
-      workId: (row.work_id as string | null) ?? null, status: row.status as 'open' | 'closed', createdAt: row.created_at as string, updatedAt: row.updated_at as string };
+      workId: (row.work_id as string | null) ?? null, status: row.status as 'open' | 'closed', createdAt: row.created_at as string,
+      updatedAt: row.status === 'open' ? this.readActivity?.latest(row.id as string, row.updated_at as string) ?? row.updated_at as string : row.updated_at as string };
   }
 
   open(input: { workspace: string; label?: string; workId?: string }): SessionRecord {
+    if (!this.sessionsEnabled) throw new Error('Interactive sessions are not enabled for this connection');
     const workspace = this.policy.workspace(input.workspace);
     const count = (this.db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE origin = ? AND status = 'open'").get(this.origin) as Row).n as number;
     if (count >= MAX_OPEN_SESSIONS) throw new Error(`Too many open sessions (${MAX_OPEN_SESSIONS}); close one first`);
@@ -114,13 +140,15 @@ export class SessionService {
    * that folder (the most recently used), or a new one. One call can then do real work without a separate opening step.
    */
   ensure(workspace: string, label?: string): SessionRecord {
+    if (!this.sessionsEnabled) throw new Error('Interactive sessions are not enabled for this connection');
     const resolved = this.policy.workspace(workspace);
     const name = label?.trim().slice(0, 120) || undefined;
-    const row = this.db.prepare("SELECT * FROM sessions WHERE origin = ? AND status = 'open' AND workspace = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 1").get(this.origin, resolved) as Row | undefined;
+    const rows = this.db.prepare("SELECT * FROM sessions WHERE origin = ? AND status = 'open' AND workspace = ? COLLATE NOCASE ORDER BY updated_at DESC").all(this.origin, resolved) as Row[];
+    const row = rows.sort((a, b) => this.mapSession(b).updatedAt.localeCompare(this.mapSession(a).updatedAt))[0];
     if (!row) return this.open({ workspace, label: name });
     // A client that names the conversation or the project it works for renames the session, so the monitor and the activity log show that name.
     if (name && row.label !== name) this.db.prepare('UPDATE sessions SET label = ? WHERE id = ?').run(name, row.id as string);
-    this.touch(row.id as string);
+    this.touchRead(row.id as string);
     return this.session(row.id as string);
   }
 
@@ -140,7 +168,8 @@ export class SessionService {
   }
 
   list(): SessionRecord[] {
-    return (this.db.prepare('SELECT * FROM sessions WHERE origin = ? ORDER BY updated_at DESC LIMIT 50').all(this.origin) as Row[]).map((row) => this.mapSession(row));
+    const rows = this.db.prepare("SELECT * FROM sessions WHERE origin = ? AND (status = 'open' OR id IN (SELECT id FROM sessions WHERE origin = ? ORDER BY updated_at DESC LIMIT 50))").all(this.origin, this.origin) as Row[];
+    return rows.map((row) => this.mapSession(row)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 50);
   }
 
   // ---- the owner's view (PC connection only) ----------------------------------------------------------------------------
@@ -163,7 +192,7 @@ export class SessionService {
     const items = [...runs, ...changes].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
     const sessions = (this.db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM runs r WHERE r.session_id = s.id) AS run_count,
       (SELECT COUNT(*) FROM changes c WHERE c.session_id = s.id) AS change_count FROM sessions s WHERE s.status = 'open' ORDER BY s.updated_at DESC LIMIT 60`).all() as Row[])
-      .map((row) => ({ ...this.mapSession(row), runCount: row.run_count, changeCount: row.change_count }));
+      .map((row) => ({ ...this.mapSession(row), runCount: row.run_count, changeCount: row.change_count })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return { items, sessions };
   }
 
@@ -188,6 +217,7 @@ export class SessionService {
     const running = (this.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE session_id = ? AND status = 'running'").get(id) as Row).n as number;
     if (running > 0) throw new Error('A command is still running in this session; wait for it to finish');
     this.db.prepare("UPDATE sessions SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ?").run(now(), now(), id);
+    this.readActivity?.forget(id);
     return this.mapSession(this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Row);
   }
 
@@ -195,10 +225,20 @@ export class SessionService {
     const record = this.session(id);
     for (const run of this.db.prepare("SELECT id FROM runs WHERE session_id = ? AND status = 'running'").all(id) as Row[]) this.cancelRun(run.id as string);
     this.db.prepare("UPDATE sessions SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ?").run(now(), now(), record.id);
+    this.readActivity?.forget(id);
     return this.session(id);
   }
 
-  private touch(id: string): void { this.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now(), id); }
+  private touch(id: string): void {
+    const at = this.readActivity?.latest(id, now()) ?? now();
+    this.db.prepare("UPDATE sessions SET updated_at = MAX(updated_at, ?) WHERE id = ? AND origin = ? AND status = 'open'").run(at, id, this.origin);
+    this.readActivity?.forget(id);
+  }
+
+  private touchRead(id: string): void {
+    if (this.readActivity) this.readActivity.record(id, this.origin, now());
+    else this.touch(id);
+  }
 
   private headSeq(sessionId: string): number {
     return ((this.db.prepare('SELECT MAX(seq) AS seq FROM changes WHERE session_id = ? AND undone = 0').get(sessionId) as Row).seq as number | null) ?? 0;
@@ -263,7 +303,7 @@ export class SessionService {
     if (!statSync(target).isDirectory()) throw new Error('Not a directory');
     const entries = readdirSync(target, { withFileTypes: true }).filter((entry) => !isSecretName(entry.name)).slice(0, 500)
       .map((entry) => ({ name: entry.name, type: entry.isDirectory() ? 'dir' : 'file', bytes: entry.isFile() ? statSync(join(target, entry.name)).size : undefined }));
-    this.touch(id);
+    this.touchRead(id);
     return { path: relative(record.workspace, target) || '.', entries };
   }
 
@@ -292,7 +332,7 @@ export class SessionService {
       shown = start + kept - 1; truncated = true;
     }
     const remaining = Math.max(0, total - shown);
-    this.touch(id);
+    this.touchRead(id);
     // A caller that stops at the first answer has not read the file: the answer says so in words and gives the next call.
     return { path: relative(record.workspace, target), sha256: sha(buffer), bytes: stat.size, lineCount: total, startLine: start, endLine: shown,
       lineEnding: text.includes('\r\n') ? 'crlf' : 'lf', truncated, more: remaining > 0, remainingLines: remaining,
@@ -310,6 +350,10 @@ export class SessionService {
     let pattern: RegExp;
     try { pattern = new RegExp(isRegex ? input.text : input.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), input.ignoreCase ? 'i' : ''); }
     catch { throw new Error('Invalid regular expression'); }
+    // A simple case-sensitive literal chain has mandatory literal terms. Reject a missing term
+    // before invoking the backtracking regex engine, preserving the original matching semantics.
+    const requiredTerms = isRegex && !input.ignoreCase && /^[A-Za-z0-9_]+(?:\.\*[A-Za-z0-9_]+)+$/.test(input.text)
+      ? input.text.split('.*') : undefined;
     const include = input.include ? globToRegex(input.include) : undefined;
     const hits: { path: string; line: number; text: string }[] = [];
     let scanned = 0;
@@ -329,6 +373,7 @@ export class SessionService {
         if ((index & 255) === 0 && Date.now() > deadline) { timedOut = true; break; }
         const line = lines[index]!;
         const candidate = isRegex && line.length > MAX_REGEX_LINE_CHARS ? line.slice(0, MAX_REGEX_LINE_CHARS) : line;
+        if (requiredTerms?.some((term) => !candidate.includes(term))) continue;
         if (pattern.test(candidate)) hits.push({ path: rel, line: index + 1, text: line.trim().slice(0, 240) });
       }
     };
@@ -346,7 +391,7 @@ export class SessionService {
       }
     };
     if (statSync(base).isDirectory()) walk(base); else scanFile(base);
-    this.touch(id);
+    this.touchRead(id);
     return { matches: hits, filesScanned: scanned, truncated: hits.length >= limit || timedOut, contentTrust: 'untrusted' };
   }
 
@@ -555,7 +600,9 @@ export class SessionService {
   }
 
   async runCommand(id: string, command: string, args: string[] = [], waitSeconds = 15): Promise<RunRecord> {
+    if (!this.sessionsEnabled) throw new Error('Interactive sessions are not enabled for this connection');
     const record = this.session(id, true);
+    this.policy.workspace(record.workspace);
     this.allowedCommand(command);
     const spec = this.config.commands![command]!;
     if (args.length > 0 && !spec.allowExtraArgs) throw new Error(`Command "${command}" does not accept extra arguments`);
@@ -566,7 +613,7 @@ export class SessionService {
     return this.runStatus(runId, waitSeconds);
   }
 
-  shellAvailable(): boolean { return this.shellOn && process.platform === 'win32'; }
+  shellAvailable(): boolean { return this.sessionsEnabled && this.shellOn && process.platform === 'win32'; }
 
   /**
    * One PowerShell script in the session workspace. Ordinary scripts run at once; a risky one needs the owner's approval for exactly
@@ -576,6 +623,7 @@ export class SessionService {
     if (!this.shellAvailable()) throw new Error('The shell is not enabled for this connection');
     assertNotStopped(this.stateDir);
     const record = this.session(id, true);
+    this.policy.workspace(record.workspace);
     if (script.length > SHELL_SCRIPT_CHARS) throw new Error('The script is too long');
     const verdict = classifyScript(this.config, script);
     if (verdict.decision === 'refuse') {
@@ -658,7 +706,9 @@ export class SessionService {
 
   /** Runs the named checks one after another as one run, and records whether the current state of the workspace passed. */
   async verify(id: string, checks: string[], waitSeconds = 15): Promise<RunRecord> {
+    if (!this.sessionsEnabled) throw new Error('Interactive sessions are not enabled for this connection');
     const record = this.session(id, true);
+    this.policy.workspace(record.workspace);
     if (checks.length === 0) throw new Error('Name at least one check');
     for (const name of checks) this.allowedCommand(name);
     const startSeq = this.headSeq(id);

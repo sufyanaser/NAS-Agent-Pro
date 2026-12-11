@@ -234,6 +234,10 @@ export class DaemonLink extends EventEmitter {
     this.update(patch);
     this.emit('event', entry);
     if (event.type.startsWith('task.')) this.scheduleRefresh();
+    if (event.type === 'permissions.changed') {
+      void this.pollHealth();
+      void this.refreshCapabilities();
+    }
   }
 
   /** Counts and capability flags come from the daemon itself, not from arithmetic on events. */

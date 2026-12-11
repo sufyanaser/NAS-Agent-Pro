@@ -12,6 +12,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { FORBIDDEN_NAME, buildContext, findDeveloperData, needlesFor, scanText } from './release-kit/content-gate.mjs';
 
 const PACKAGER = '@electron/packager@19.0.5';
+const CANONICAL_ICO_SHA256 = '618d0c4db6642ada9099e630d991e4501509ec9a3799f67a13c6c19c2b9ce44a';
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
 const option = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 && args[i + 1] ? args[i + 1] : fallback; };
@@ -81,6 +82,20 @@ function gateSources() {
 }
 
 // Before packaging: nothing that belongs to the build PC or its owner may travel in the daemon folder (scripts/release-kit/content-gate.mjs).
+function gateIcon() {
+  const icoPath = join(ui, 'build', 'nas-agent-pro.ico');
+  if (!existsSync(icoPath)) fail('canonical Windows icon is missing', [icoPath]);
+  const actual = createHash('sha256').update(readFileSync(icoPath)).digest('hex');
+  if (actual !== CANONICAL_ICO_SHA256) {
+    fail('canonical Windows icon hash mismatch (refusing to package a tampered or default icon)', [
+      `file:     ${icoPath}`,
+      `expected: ${CANONICAL_ICO_SHA256}`,
+      `actual:   ${actual}`,
+    ]);
+  }
+  console.log(`icon gate: ui/build/nas-agent-pro.ico matches canonical SHA-256 (${actual.slice(0, 12)}...)`);
+}
+
 function gateNoDeveloperData(dir) {
   const problems = findDeveloperData(dir, buildContext(root));
   if (problems.length) fail('developer data in the package; the installer is not built', problems);
@@ -183,6 +198,7 @@ if (!flag('skip-build')) {
 // Build gate (before anything is packaged or signed): every output must come from the current clean HEAD. --skip-build reuses
 // existing outputs, so it is only accepted when these stamps and files prove they match HEAD.
 gateSources();
+gateIcon();
 
 // 1. daemon: compiled code, manifests, helper scripts, docs, production dependencies only
 const daemon = join(work, 'daemon');

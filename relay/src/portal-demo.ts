@@ -1,7 +1,7 @@
 // Interactive client-side behavior for the NAS Agent Pro flagship site:
 // - Illustrative Hero Execution Demo (fixed sandbox fixtures ONLY; zero real API/device actions)
 // - GSAP timeline motion (strictly gated on !prefers-reduced-motion)
-// - Accessible Tabs (Integrations & OS Downloads), Copy buttons, Mobile menu drawer
+// - Accessible Tabs (Integrations & OS Downloads), Copy buttons, Mobile menu drawer, Device status lookup
 
 export const PORTAL_CLIENT_JS = `
 (function(){
@@ -85,6 +85,7 @@ export const PORTAL_CLIENT_JS = `
       var approvalState = 'pending';
       var clientBtns = Array.prototype.slice.call(stage.querySelectorAll('[data-client]'));
       var scTabs = Array.prototype.slice.call(stage.querySelectorAll('[data-scenario]'));
+      var consolePanel = stage.querySelector('#demo-console-panel');
       var promptClientEl = stage.querySelector('#demo-prompt-client');
       var promptTextEl = stage.querySelector('#demo-prompt-text');
       var traceEl = stage.querySelector('#demo-traces');
@@ -111,6 +112,7 @@ export const PORTAL_CLIENT_JS = `
           t.setAttribute('aria-selected', i === activeScenario ? 'true' : 'false');
           t.tabIndex = i === activeScenario ? 0 : -1;
         });
+        if (consolePanel) consolePanel.setAttribute('aria-labelledby', 'demo-tab-' + activeScenario);
         if (promptClientEl) promptClientEl.textContent = clientLabel + ' → 2NAS';
         if (promptTextEl) promptTextEl.textContent = sc.prompt;
         if (hubStateEl) hubStateEl.textContent = sc.hubState;
@@ -187,6 +189,8 @@ export const PORTAL_CLIENT_JS = `
           var next = null;
           if (e.key === 'ArrowRight') next = (idx + dir + scTabs.length) % scTabs.length;
           else if (e.key === 'ArrowLeft') next = (idx - dir + scTabs.length) % scTabs.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = scTabs.length - 1;
           if (next !== null) { e.preventDefault(); activeScenario = next; approvalState = 'pending'; render(); scTabs[next].focus(); }
         });
       });
@@ -195,6 +199,32 @@ export const PORTAL_CLIENT_JS = `
       if (timeoutBtn) timeoutBtn.addEventListener('click', function(){ approvalState = 'timeout'; render(); });
       render();
     }
+  }
+
+  // ---- Device status lookup (/devices, CSP-compliant external script) ----
+  var devForm = document.getElementById('dev-form');
+  if (devForm) {
+    devForm.addEventListener('submit', function(e){
+      e.preventDefault();
+      var input = document.getElementById('dev-id');
+      var out = document.getElementById('dev-out');
+      if (!input || !out) return;
+      var id = input.value.trim().toLowerCase();
+      var msgOnline = devForm.getAttribute('data-online') || 'Device is currently connected to the relay.';
+      var msgOffline = devForm.getAttribute('data-offline') || 'Device is currently offline.';
+      var msgError = devForm.getAttribute('data-error') || 'Status check failed.';
+      out.textContent = '...';
+      fetch('/health?d=' + encodeURIComponent(id))
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          out.textContent = d.deviceConnected ? msgOnline : msgOffline;
+          out.style.color = d.deviceConnected ? 'var(--ok)' : 'var(--warn)';
+        })
+        .catch(function(){
+          out.textContent = msgError;
+          out.style.color = 'var(--danger)';
+        });
+    });
   }
 
   // ---- Subtle initial entrance timeline with GSAP (no scroll hijacking) ----

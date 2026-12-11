@@ -115,6 +115,9 @@ export const en = {
   'event.halt.off': 'Halt switch turned off',
   'event.relay.up': 'Relay tunnel connected',
   'event.relay.down': 'Relay tunnel disconnected',
+  'event.permissions.approved': 'Approved permissions loaded live',
+  'event.permissions.config': 'Permissions reverted to config.json',
+  'event.permissions.lockdown': 'Permissions entered lockdown',
   'origin.local': 'this PC',
   'origin.remote': 'remote',
 

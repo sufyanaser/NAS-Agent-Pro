@@ -66,3 +66,11 @@ Built on 2026-11-24 (see `docs/INTERACTIVE-TOOLS.md`, `docs/BRIDGE.md`): session
 ## UI work
 
 For any UI creation, review, change, or fix, read the NAS UI/UX Guardian skill. Its currently verified location is `G:\SKILLS\skills\nas-ui-ux-guardian\SKILL.md`; the previous `C:\Users\sufya\.agents\skills\nas-ui-ux-guardian\SKILL.md` path was absent on 2026-11-24. Follow its responsive, accessibility, RTL/LTR, design system, and quality instructions. Preserve branding and business logic, make the smallest safe correction, and report PASS, FAIL, or NOT VERIFIED. For UI, copy, people, mobile layout, or code comments, also read `C:\Users\sufya\.agents\skills\antislop\SKILL.md` and follow its mode selection instructions.
+
+## Mandatory Versioning & Release Policy
+
+[`RELEASE_POLICY.md`](RELEASE_POLICY.md) is the binding single source of truth for versioning, release creation, build traceability, signing, update channels, and distribution governance. All agents and contributors must follow it alongside [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md):
+
+- Every approved fix, feature, or functional change shipped to users requires a new monotonically higher SemVer version; never reuse a published version number, replace published release assets under the same version, or ship untraceable/untested `stable` builds.
+- Root `package.json` is the single source of version truth. Run `node scripts/check-version-sync.mjs` (and `--require-build-info`, `--stage <dir>`, or `--tag v<version>` during release builds/CI) to verify parity across `package.json`, `ui/package.json`, `integrations/` manifests, `CHANGELOG.md`, `dist/build-info.json`, staged `VERSION.json`, and release tags.
+- Explicit owner authorization is required before pushing, tagging, publishing GitHub releases, updating `channel-*` signed update manifests, or deploying `relay/`. Follow the PowerShell reporting standard (`$env:TEMP`, `=== End Report ===`, `Set-Clipboard`, zero secrets) in `RELEASE_POLICY.md`.

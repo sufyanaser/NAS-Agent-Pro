@@ -98,6 +98,17 @@ describe('Computer control screen', () => {
     expect(f.controls).toEqual([]);
   });
 
+  it('distinguishes a clear emergency stop from unavailable desktop control', async () => {
+    const f = fake((request, stopped) => request.method === 'desktop.status'
+      ? ok({ ...statusOf(stopped), controlAvailable: false, host: { ...statusOf(stopped).host, running: false }, tiers: [] }) : desktop(request, stopped));
+    await open(f, '#/computer');
+    expect(await screen.findByText('Stop clear — control unavailable')).toBeInTheDocument();
+    expect(screen.getByText(/Desktop control is unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText('Desktop control allowed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Emergency stop' })).toBeEnabled();
+    expect(f.controls).toEqual([]);
+  });
+
   it('the emergency stop is one click and one confirmation, keeps everything on "keep", then runs the CLI stop with the reason', async () => {
     const f = fake(desktop);
     await open(f, '#/computer');

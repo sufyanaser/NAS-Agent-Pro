@@ -87,7 +87,7 @@ describe('permissionsSpec: the daemon command line for the permission words only
 describe('parsePermissionsStatus', () => {
   it('reads the daemon CLI answer into what the page shows', () => {
     const view = parsePermissionsStatus(status({ source: 'policy', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z', proposal: proposal() }));
-    expect(view).toMatchObject({ source: 'policy', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z', error: null, runningDigest: null });
+    expect(view).toMatchObject({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-01T09:00:00.000Z', error: null, runningDigest: null });
     expect(view.effective.tools.git).toBe(true);
     expect(view.effective.readRoots).toEqual(['G:\\PROJECTS\\NAS Agent Pro']);
     expect(view.proposal).toMatchObject({ digest: DIGEST, diff: ['tool git: off → on'], errors: [], broad: [], acknowledged: [] });
@@ -158,24 +158,36 @@ describe('managePermissions: the owner flow in the main process', () => {
   it('adding a folder comes from the native folder dialog, never from the page', async () => {
     const f = fake({});
     await managePermissions({ method: 'permissions-root-add', kind: 'read' }, f.deps);
-    expect(f.runs[0]).toEqual(['permissions', 'root', 'read', 'add', 'G:\\work\\site']);
+    expect(f.runs[0]).toEqual(['permissions', 'root', 'add', 'read', 'G:\\work\\site', '--scope', 'both']);
     expect(f.asks).toEqual([]);
     const closed = fake({}, { pickFolder: async () => undefined });
     expect(await managePermissions({ method: 'permissions-root-add', kind: 'write' }, closed.deps)).toEqual({ ok: true, value: { output: '', canceled: true } });
     expect(closed.runs).toEqual([]);
   });
 
+  it('preserves the selected local or remote scope without applying a policy', async () => {
+    const f = fake({});
+    await managePermissions({ method: 'permissions-root-add', kind: 'read', scope: 'local' }, f.deps);
+    await managePermissions({ method: 'permissions-root-remove', kind: 'write', scope: 'remote', folder: 'G:\\work\\site' }, f.deps);
+    expect(f.runs).toEqual([
+      ['permissions', 'root', 'add', 'read', 'G:\\work\\site', '--scope', 'local'],
+      ['permissions', 'root', 'remove', 'write', 'G:\\work\\site', '--scope', 'remote'],
+    ]);
+    expect(f.asks).toEqual([]);
+    expect(f.refreshed).toBe(0);
+  });
+
   it('a broad folder needs the owner to acknowledge it by name; saying no removes it again', async () => {
     const broad = status({ proposal: proposal({ broad: ['G:\\'], acknowledged: [] }) });
-    const no = fake({ 'permissions root read add': broad }, { pickFolder: async () => 'G:\\' }, false);
+    const no = fake({ 'permissions root add read': broad }, { pickFolder: async () => 'G:\\' }, false);
     const reply = await managePermissions({ method: 'permissions-root-add', kind: 'read' }, no.deps);
     expect(no.asks).toEqual([{ kind: 'broad', folder: 'G:\\' }]);
-    expect(no.runs.map((run) => run.slice(0, 5).join(' '))).toEqual(['permissions root read add G:\\', 'permissions root read remove G:\\']);
+    expect(no.runs.map((run) => run.join(' '))).toEqual(['permissions root add read G:\\ --scope both', 'permissions root remove read G:\\ --scope both']);
     expect(reply).toMatchObject({ ok: true, value: { canceled: true } });
 
-    const yes = fake({ 'permissions root read add': broad, 'permissions ack-broad': status({ proposal: proposal({ broad: ['G:\\'], acknowledged: ['G:\\'] }) }) }, { pickFolder: async () => 'G:\\' });
+    const yes = fake({ 'permissions root add read': broad, 'permissions ack-broad': status({ proposal: proposal({ broad: ['G:\\'], acknowledged: ['G:\\'] }) }) }, { pickFolder: async () => 'G:\\' });
     const accepted = await managePermissions({ method: 'permissions-root-add', kind: 'read' }, yes.deps);
-    expect(yes.runs.map((run) => run.join(' '))).toEqual(['permissions root read add G:\\', 'permissions ack-broad G:\\']);
+    expect(yes.runs.map((run) => run.join(' '))).toEqual(['permissions root add read G:\\ --scope both', 'permissions ack-broad G:\\']);
     expect(accepted).toMatchObject({ ok: true });
     expect(parsePermissionsStatus((accepted as { value: { output: string } }).value.output).proposal?.acknowledged).toEqual(['G:\\']);
   });
@@ -183,14 +195,14 @@ describe('managePermissions: the owner flow in the main process', () => {
   it('removing a folder passes only the validated folder', async () => {
     const f = fake({});
     await managePermissions({ method: 'permissions-root-remove', kind: 'read', folder: 'G:\\work\\site' }, f.deps);
-    expect(f.runs).toEqual([['permissions', 'root', 'read', 'remove', 'G:\\work\\site']]);
+    expect(f.runs).toEqual([['permissions', 'root', 'remove', 'read', 'G:\\work\\site', '--scope', 'both']]);
   });
 
   it('approval shows the owner the difference and the digest in a native confirmation, and approves exactly that digest', async () => {
     const f = fake({ 'permissions status': status({ proposal: proposal() }) });
     const reply = await managePermissions({ method: 'permissions-approve', digest: DIGEST }, f.deps);
     expect(f.asks).toEqual([{ kind: 'approve', digest: DIGEST, lines: ['tool git: off → on'] }]);
-    expect(f.runs.map((run) => run.join(' '))).toEqual(['permissions status', `permissions approve ${DIGEST}`, 'permissions status']);
+    expect(f.runs.map((run) => run.join(' '))).toEqual(['permissions status', `permissions approve ${DIGEST} --via ui`, 'permissions status']);
     expect(f.refreshed).toBe(1);
     expect(reply.ok).toBe(true);
   });

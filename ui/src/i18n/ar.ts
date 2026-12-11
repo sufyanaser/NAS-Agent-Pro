@@ -116,6 +116,9 @@ export const ar: Record<MessageKey, string> = {
   'event.halt.off': 'أُطفئ مفتاح الإيقاف',
   'event.relay.up': 'اتصل نفق المرحِّل',
   'event.relay.down': 'انقطع نفق المرحِّل',
+  'event.permissions.approved': 'حُمّلت الصلاحيات المعتمدة مباشرة',
+  'event.permissions.config': 'عادت الصلاحيات إلى config.json',
+  'event.permissions.lockdown': 'دخلت الصلاحيات في وضع القفل',
   'origin.local': 'هذا الحاسوب',
   'origin.remote': 'عن بُعد',
 

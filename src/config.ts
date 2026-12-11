@@ -26,11 +26,11 @@ export function loadConfig(path: string): Config {
   const base: unknown = JSON.parse(readFileSync(configPath, 'utf8'));
   if (!base || typeof base !== 'object') throw new Error('Invalid configuration');
   const applied = applyApproved(base, configPath);
-  return { ...parseConfig(applied.raw, configPath), permissions: applied.info };
+  return { ...parseConfig(applied.raw, configPath, { allowEmptyRoots: applied.info.lockdown === true }), permissions: applied.info };
 }
 
 /** Validates a raw configuration object. Exported so the permission policy is checked by the very parser that will load it. */
-export function parseConfig(raw: unknown, configPath: string): Config {
+export function parseConfig(raw: unknown, configPath: string, options: { allowEmptyRoots?: boolean } = {}): Config {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid configuration');
   const value = raw as Record<string, unknown>;
   const roots = (key: string): string[] => {
@@ -50,7 +50,7 @@ export function parseConfig(raw: unknown, configPath: string): Config {
   const stateDir = resolve(value.stateDir);
   const readRoots = roots('readRoots');
   const writeRoots = roots('writeRoots');
-  if (readRoots.length === 0) throw new Error('At least one read root is required');
+  if (readRoots.length === 0 && !options.allowEmptyRoots) throw new Error('At least one read root is required');
   const rawServers = value.mcpServers ?? [];
   if (!Array.isArray(rawServers)) throw new Error('mcpServers must be an array');
   const mcpServers: McpServerConfig[] = rawServers.map((entry: unknown) => {

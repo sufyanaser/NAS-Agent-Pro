@@ -47,7 +47,7 @@ export function stopFile(stateDir: string): string { return join(stateDir, 'desk
 export function readStop(stateDir: string): StopState {
   const file = stopFile(stateDir);
   if (!existsSync(file)) return { stopped: false };
-  try { return { stopped: true, ...(JSON.parse(readFileSync(file, 'utf8')) as Omit<StopState, 'stopped'>) }; } catch { return { stopped: true }; }
+  try { return { ...(JSON.parse(readFileSync(file, 'utf8')) as Omit<StopState, 'stopped'>), stopped: true }; } catch { return { stopped: true }; }
 }
 
 /** Throws while the emergency stop is on. */
@@ -116,7 +116,10 @@ const toApproval = (row: Record<string, unknown>): Approval => {
 
 export function listApprovals(db: DatabaseSync, onlyPending = false): Approval[] {
   ensureApprovalTable(db);
-  const rows = db.prepare('SELECT * FROM desktop_approvals ORDER BY created_at DESC LIMIT 50').all() as Record<string, unknown>[];
+  // Filter before limiting: recent decided requests must never hide older live approvals.
+  const rows = (onlyPending
+    ? db.prepare("SELECT * FROM desktop_approvals WHERE status = 'pending' AND created_at >= ? ORDER BY created_at ASC, id ASC LIMIT 50").all(new Date(Date.now() - APPROVAL_TTL_MS).toISOString())
+    : db.prepare('SELECT * FROM desktop_approvals ORDER BY created_at DESC LIMIT 50').all()) as Record<string, unknown>[];
   return rows.map(toApproval).filter((item) => !onlyPending || item.status === 'pending');
 }
 
@@ -127,7 +130,9 @@ export function decideApproval(db: DatabaseSync, id: string, approve: boolean): 
   if (!row) throw new Error('No such approval request');
   const current = toApproval(row);
   if (current.status !== 'pending') throw new Error(`The request is already ${current.status}`);
-  db.prepare('UPDATE desktop_approvals SET status = ?, decided_at = ? WHERE id = ?').run(approve ? 'approved' : 'denied', new Date().toISOString(), id);
+  const now = Date.now();
+  const changed = db.prepare("UPDATE desktop_approvals SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending' AND created_at >= ?").run(approve ? 'approved' : 'denied', new Date(now).toISOString(), id, new Date(now - APPROVAL_TTL_MS).toISOString());
+  if (Number(changed.changes) !== 1) throw new Error('The request was already decided or expired');
   recordAudit(db, 'local', 'desktop:approval', `${approve ? 'approved' : 'denied'} by the owner on the PC: ${id} (${current.action} ${current.detail})`);
   return toApproval(db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(id) as Record<string, unknown>);
 }

@@ -1,3 +1,7 @@
+# NAS Agent Pro 0.4.2 — 2026-12-12 candidate on develop
+
+C1 PARTIAL develop only. C2–C5 PASS locally (engine 327, UI 562, relay 134, portal 47). C6 BLOCKED pending authorized push after staging. C7–C9 NOT VERIFIED at source commit. C10–C13 BLOCKED pending a clean Windows guest. C14 recorded to date. Live control test deferred because it halts the queue. No publication.
+
 # NAS Agent Pro 0.4.0 — Release Validation
 
 Run on 2026-12-08 on the build PC (Windows 11 Pro, Node v24.22.3), by a Claude Code session, on branch `release/0.4.0-public-edition`. Nothing was pushed, published or deployed.

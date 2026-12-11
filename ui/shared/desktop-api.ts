@@ -184,6 +184,9 @@ export interface Approval { id: string; origin: string; action: string; detail: 
 export interface HostAction { action: string; count: number; errors: number; lastMs: number | null; p50Ms: number | null; p95Ms: number | null; maxMs: number | null }
 export interface HostState { running: boolean; pid: number | null; elevated: boolean | null; starts: number; restarts: number; lastStartupMs: number | null; lastError: string | null; actions: HostAction[] }
 export interface DesktopStatus {
+  /** False when the owner can inspect safety state but no desktop host is available. */
+  controlAvailable?: boolean;
+  restartRequired?: boolean;
   host: HostState; imageBudget: number | null;
   /** null: this daemon does not report the stop (no desktop configuration). */
   stop: StopState | null;
@@ -222,6 +225,8 @@ export function parseDesktopStatus(value: unknown): DesktopStatus {
     host: { running: host.running === true, pid: num(host.pid), elevated: isBool(host.elevated) ? host.elevated : null, starts: num(host.starts) ?? 0, restarts: num(host.restarts) ?? 0,
       lastStartupMs: num(host.lastStartupMs), lastError: strOrNull(host.lastError), actions: actions.sort((a, b) => a.action.localeCompare(b.action)) },
     imageBudget: num(raw.imageBudget),
+    ...(isBool(raw.controlAvailable) ? { controlAvailable: raw.controlAvailable } : {}),
+    ...(isBool(raw.restartRequired) ? { restartRequired: raw.restartRequired } : {}),
     stop: parseStop(raw.stop),
     tiers: isObject(raw.tiers) ? Object.entries(raw.tiers).map(([app, level]) => ({ app, tier: tier(level) })) : [],
     pendingApprovals: 'pendingApprovals' in raw ? objects(raw.pendingApprovals).map(parseApproval).filter((item): item is Approval => item !== null) : null,

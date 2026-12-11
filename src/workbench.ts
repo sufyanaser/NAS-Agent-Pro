@@ -4,6 +4,7 @@ import type { ExecutionPolicy } from './policy.js';
 import type { McpHub } from './mcp-hub.js';
 import { openStore } from './store.js';
 import { SessionService } from './sessions.js';
+import { SessionReadActivity } from './session-read-activity.js';
 import { MemoryService } from './memory.js';
 import { BrowserFacade, ComputerFacade, VisionFacade } from './interactive.js';
 import { BridgeService } from './bridge.js';
@@ -35,6 +36,8 @@ export interface Workbench {
   git: boolean;
   browser?: BrowserFacade;
   computer?: ComputerFacade;
+  /** False after a desktop permission change until the owner restarts this daemon. */
+  desktopPolicyCurrent?: () => boolean;
   bridge?: BridgeService;
   /** Screen Vision (Windows): fitted, tiled pictures for the browser and desktop tools. Present when either of them is. */
   vision?: VisionFacade;
@@ -63,12 +66,14 @@ export interface WorkbenchOptions {
 
 export interface Workbenches {
   db: DatabaseSync;
+  readActivity: SessionReadActivity;
   local: Workbench;
   remote?: Workbench;
   /** Live bridge monitoring; the daemon starts it, other processes only read what it recorded. */
   monitor?: BridgeMonitor;
   /** The computer-use driver on the shared desktop host, for computer_task jobs (absent without a host: not Windows, or desktop control off). */
   computerDriver?: ComputerDriver;
+  invalidateDesktopPolicy(next: Config): boolean;
   close(): Promise<void>;
 }
 
@@ -76,10 +81,22 @@ const nonShell = (config: Config): string[] => Object.entries(config.commands ??
 
 /** The names of the optional features a workbench offers, for capability discovery. */
 export function featureNames(bench: Workbench | undefined): string[] {
-  return bench ? [bench.browser && 'browser', bench.computer && 'computer', bench.bridge && 'bridge'].filter((name): name is string => Boolean(name)) : [];
+  return bench ? [bench.browser && 'browser', bench.computer && bench.desktopPolicyCurrent?.() !== false && 'computer', bench.bridge && 'bridge'].filter((name): name is string => Boolean(name)) : [];
 }
 
 export function createWorkbenches(config: Config, local: ExecutionPolicy, remote?: ExecutionPolicy, db: DatabaseSync = openStore(config.stateDir), hub?: McpHub, options?: WorkbenchOptions): Workbenches {
+  const readActivity = new SessionReadActivity(db);
+  // Facades are constructed with one policy snapshot. Never execute against an obsolete scope.
+  const desktopSignature = (value: Config): string => JSON.stringify({
+    local: value.computerUse ?? null,
+    remote: value.remote?.interactive.computer === true,
+    tiers: value.remote?.interactive.desktop ?? null,
+    source: value.permissions?.source ?? 'config',
+    locked: value.permissions?.lockdown === true,
+    stateDir: value.stateDir,
+  });
+  let desktopRestartRequired = false;
+  const desktopPolicyCurrent = (): boolean => !desktopRestartRequired;
   const gitReady = Boolean(config.gitExecutable);
   const isHalted = options?.isHalted;
   // One browser and one desktop exist, so one facade each serves both connections; its lease keeps the two apart.
@@ -87,7 +104,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const wantsComputer = config.computerUse?.enabled === true && config.computerUse.allowedApps.length > 0;
   // One long-running desktop host serves both connections; it is started on first use, not here.
   const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? createDesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
-  const vision = host ? new VisionFacade(new Vision(host), host, db, config, isHalted) : undefined;
+  const vision = host ? new VisionFacade(new Vision(host), host, db, config, isHalted, desktopPolicyCurrent) : undefined;
   const activeBenches: { local?: Workbench; remote?: Workbench } = {};
   const cancelActiveWork = (): void => {
     browser?.cancelActive();
@@ -109,12 +126,12 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   // The computer_* steps run on the same host as the desktop tools; the old per-call driver remains only where no host exists.
   const computerDriver = host && wantsComputer ? hostDriver(host, config) : undefined;
   const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined,
-    host ? new InputControl(host, config) : undefined, host, { isHalted, onEmergencyStop: cancelActiveWork }) : undefined;
+    host ? new InputControl(host, config) : undefined, host, { isHalted, onEmergencyStop: cancelActiveWork, isPolicyCurrent: desktopPolicyCurrent }) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const monitor = bridgeOn ? new BridgeMonitor(db) : undefined;
   const localBench: Workbench = {
-    origin: 'local', config, policy: local, git: gitReady, browser, computer, vision,
-    sessions: new SessionService({ db, stateDir: config.stateDir, policy: local, config, origin: 'local', commands: nonShell(config), shell: config.shell?.enabled === true }),
+    origin: 'local', config, policy: local, git: gitReady, browser, computer, vision, desktopPolicyCurrent,
+    sessions: new SessionService({ db, readActivity, stateDir: config.stateDir, policy: local, config, origin: 'local', commands: nonShell(config), shell: config.shell?.enabled === true }),
     memory: new MemoryService(db, 'local'),
     bridge: bridgeOn ? new BridgeService({ db, config, policy: local, origin: 'local', monitor }) : undefined,
     integrations: new Integrations({ config, db, hub }),
@@ -125,11 +142,11 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   if (config.remote && remote) {
     const switches = config.remote.interactive;
     remoteBench = {
-      origin: 'remote', config, policy: remote, git: switches.git && gitReady,
+      origin: 'remote', config, policy: remote, git: switches.git && gitReady, desktopPolicyCurrent,
       browser: switches.browser ? browser : undefined,
       computer: switches.computer ? computer : undefined,
       vision: (switches.browser && browser) || (switches.computer && computer) ? vision : undefined,
-      sessions: switches.sessions ? new SessionService({ db, stateDir: config.stateDir, policy: remote, config, origin: 'remote',
+      sessions: switches.sessions ? new SessionService({ db, readActivity, stateDir: config.stateDir, policy: remote, config, origin: 'remote',
         commands: switches.commands.filter((name) => nonShell(config).includes(name)), shell: config.shell?.enabled === true && switches.shell === true }) : undefined,
       memory: switches.memory ? new MemoryService(db, 'remote') : undefined,
       bridge: bridgeOn && switches.bridge ? new BridgeService({ db, config, policy: remote, origin: 'remote', monitor }) : undefined,
@@ -139,7 +156,15 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   attachOrchestrator(localBench, db, isHalted);
   if (remoteBench) attachOrchestrator(remoteBench, db, isHalted);
   return {
-    db, local: localBench, remote: remoteBench, monitor, computerDriver,
+    db, readActivity, local: localBench, remote: remoteBench, monitor, computerDriver,
+    invalidateDesktopPolicy: (next) => {
+      if (desktopRestartRequired || (!config.computerUse?.enabled && !next.computerUse?.enabled) || desktopSignature(config) === desktopSignature(next)) return false;
+      desktopRestartRequired = true;
+      computer?.cancelActive();
+      localBench.orchestrator?.cancelActive(); remoteBench?.orchestrator?.cancelActive();
+      if (host?.telemetry().running) host.stop();
+      return true;
+    },
     close: async () => {
       // Desktop plans still running become interrupted; they can be continued after the restart.
       localBench.orchestrator?.close(); remoteBench?.orchestrator?.close();
@@ -149,8 +174,11 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       monitor?.stop();
       clearInterval(stopWatch);
       host?.stop(true);
-      await Promise.all([localBench.sessions?.idle(), remoteBench?.sessions?.idle()]);
-      db.close();
+      try {
+        await Promise.all([localBench.sessions?.idle(), remoteBench?.sessions?.idle()]);
+      } finally {
+        try { readActivity.close(); } finally { db.close(); }
+      }
     },
   };
 }

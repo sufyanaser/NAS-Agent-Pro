@@ -2,6 +2,12 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-12 — Codex on develop — 0.4.2 local release candidate
+
+Integrated the pending recovery, portal and release changes. Moved runner.temp out of job env in CI and release workflows (actionlint reproduced the invalid context on 4587887 and passes locally). Added local app proposals, removal and tier limits under digest approval. Newly granted apps no longer inherit manage. Isolated Windows PowerShell signature checks from PowerShell 7 modules. No live policy changes.
+
+PASS locked installs and production audits (all three), lint, typecheck, engine 327/327, UI verify 562/562, relay typecheck and E2E 134/134, portal 47/47, version/build-info, content self-test, secret scan and diff check. Initial signature module and UI textbox failures fixed and rerun. Source commit includes this entry. NOT VERIFIED visual RTL, installed approvals and live remote verification (verify-remote calls halt). Next build signed candidate and verify in isolation. Hypervisor present, Hyper-V and Sandbox disabled. No push or deployment.
+
 ## 2026-12-11 (2) — Antigravity — Flagship Product Website Redesign Preview (Not Deployed)
 
 - **Branch:** `develop` (local commit only; NOT pushed and NOT deployed to Cloudflare production pending separate owner approval).

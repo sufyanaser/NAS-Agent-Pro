@@ -10,6 +10,7 @@ export type AgentEvent =
   | { type: 'task.requeued'; at: string; id: string; kind: JobKind; status: JobStatus; reason: string }
   | { type: 'halt.changed'; at: string; halted: boolean }
   | { type: 'relay.changed'; at: string; connected: boolean }
+  | { type: 'permissions.changed'; at: string; source: 'config' | 'approved' | 'lockdown'; digest?: string; error?: string; lockdown?: boolean }
   // Session runs (run_command, verify, shell_run) and requests that wait for the owner: what a live monitor shows. Added 2026-11-26.
   // project / label / work (added 2026-11-27) say what the run belongs to: the folder's name, the session label (a client may put the conversation's name there) and the work item's title; via says whether it needed the owner.
   | { type: 'run.started'; at: string; id: string; sessionId: string; origin: JobOrigin; command: string; workspace: string; detail: string } & RunContext & { via?: RunVia }

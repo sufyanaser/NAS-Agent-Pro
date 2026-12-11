@@ -136,16 +136,30 @@ const limitCall = async (env: Env, key: string, limit: number, windowMs: number,
 
 const tooMany = (message: string, seconds: number): Response => json({ error: message }, 429, { 'retry-after': String(seconds) });
 
+/** Lists every OAuth grant for a user/device across all pagination pages. */
+async function listAllUserGrants(oauth: OAuthHelpers, userId: string): Promise<{ id: string }[]> {
+  const all: { id: string }[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await oauth.listUserGrants(userId, cursor ? { cursor } : undefined);
+    all.push(...page.items);
+    const nextCursor = page.cursor;
+    if (!nextCursor || nextCursor === cursor) break;
+    cursor = nextCursor;
+  } while (cursor);
+  return all;
+}
+
 /** Ends a device: its grants, its tokens issued so far, its registration, and any alias that pointed at it. */
 async function removeDevice(env: Env, deviceId: string): Promise<{ removed: boolean; revoked: number }> {
-  const grants = await env.OAUTH_PROVIDER.listUserGrants(deviceId);
-  for (const grant of grants.items) await env.OAUTH_PROVIDER.revokeGrant(grant.id, deviceId);
+  const grants = await listAllUserGrants(env.OAUTH_PROVIDER, deviceId);
+  for (const grant of grants) await env.OAUTH_PROVIDER.revokeGrant(grant.id, deviceId);
   await tunnel(env, deviceId).fetch('https://tunnel/revoke', { method: 'POST' });
   await tunnel(env, deviceId).fetch('https://tunnel/disconnect', { method: 'POST' });
   const { removed } = await registryCall<{ removed: boolean }>(env, { op: 'remove', id: deviceId });
   // An alias must never point at a device that no longer exists.
   if ((await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias === deviceId) await registryCall(env, { op: 'alias-set', target: null });
-  return { removed, revoked: grants.items.length };
+  return { removed, revoked: grants.length };
 }
 
 /** The hub (the Durable Object named `owner`) keeps the OAuth store, pending approvals and the device registry; every device has a tunnel object of its own. */
@@ -180,17 +194,22 @@ function newCode(): string {
 
 function page(title: string, body: string, script = '', redirectOrigin = ''): Response {
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><link rel="icon" type="image/png" href="/favicon.png"><title>${escapeHtml(title)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/favicon.png"><link rel="icon" type="image/png" sizes="256x256" href="/icon.png">
+<title>${escapeHtml(title)}</title>
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1118;color:#e8eef5;font:16px/1.7 system-ui,"Segoe UI",Tahoma,sans-serif;padding:24px}
 main{width:100%;max-width:520px;background:#121b26;border:1px solid #263447;border-radius:14px;padding:28px}
+.brand-head{display:flex;align-items:center;gap:10px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid #263447}
+.brand-head img{width:32px;height:32px;border-radius:8px;background:#0b1118;border:1px solid #263447;padding:2px;flex:none;object-fit:contain}
+.brand-head strong{font-size:.98rem;color:#f1f5f9}
 h1{font-size:1.3rem;margin:0 0 12px}p{margin:0 0 12px;color:#c3cfdc}
 code,.ltr{direction:ltr;unicode-bidi:isolate;font-family:ui-monospace,Consolas,monospace}
 code{display:block;background:#0b1118;border:1px solid #263447;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere;text-align:left;color:#e8eef5}
 .code{font-size:2rem;letter-spacing:.14em;text-align:center;font-weight:700;padding:14px;margin:8px 0 16px}
 .muted{font-size:.9rem;color:#9fb0c3}.status{margin-top:16px;padding:10px 12px;border-radius:8px;background:#0b1118;border:1px solid #263447}
-</style></head><body><main>${body}</main>${script}</body></html>`;
+</style></head><body><main><div class="brand-head"><img src="/icon.png" alt="NAS Agent Pro" width="32" height="32"><strong>NAS Agent Pro (2NAS)</strong></div>${body}</main>${script}</body></html>`;
   return new Response(html, { headers: {
     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
     'content-security-policy': `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'${redirectOrigin ? ` ${redirectOrigin}` : ''}; base-uri 'none'; frame-ancestors 'none'`,
@@ -314,10 +333,10 @@ const DefaultHandler = {
       if (url.pathname === '/device' && request.headers.get('upgrade')?.toLowerCase() === 'websocket') return tunnel(env, deviceId).fetch(request);
       if (url.pathname === '/device/status' && request.method === 'GET') {
         const state = await (await tunnel(env, deviceId).fetch('https://tunnel/connected')).json<{ connected: boolean }>();
-        const grants = await oauth.listUserGrants(deviceId);
+        const grants = await listAllUserGrants(oauth, deviceId);
         const alias = deviceId === OWNER ? (await registryCall<{ alias: string | null }>(env, { op: 'alias-get' })).alias : undefined;
         const activeOrigin = originOf(env, request);
-        return json({ deviceConnected: state.connected, grants: grants.items.length, origin: activeOrigin, connectorUrl: `${activeOrigin}/mcp`, ...(alias === undefined ? {} : { alias }) });
+        return json({ deviceConnected: state.connected, grants: grants.length, origin: activeOrigin, connectorUrl: `${activeOrigin}/mcp`, ...(alias === undefined ? {} : { alias }) });
       }
       // The owner alias: only the owner's own token may read or change it. A device token, or an OAuth access token, is refused.
       if (url.pathname === '/device/alias') {
@@ -360,9 +379,9 @@ const DefaultHandler = {
         // The cutoff lives in the device's Durable Object, which is strongly consistent: every token issued before it stops working
         // at once. Deleting the KV grant records is cleanup; KV listing can lag behind a grant created seconds ago.
         const cutoff = await (await tunnel(env, deviceId).fetch('https://tunnel/revoke', { method: 'POST' })).json<{ revokedBefore: number }>();
-        const grants = await oauth.listUserGrants(deviceId);
-        for (const grant of grants.items) await oauth.revokeGrant(grant.id, deviceId);
-        return json({ revoked: grants.items.length, revokedBefore: new Date(cutoff.revokedBefore).toISOString() });
+        const grants = await listAllUserGrants(oauth, deviceId);
+        for (const grant of grants) await oauth.revokeGrant(grant.id, deviceId);
+        return json({ revoked: grants.length, revokedBefore: new Date(cutoff.revokedBefore).toISOString() });
       }
       return json({ error: 'not found' }, 404);
     }
@@ -445,10 +464,6 @@ setTimeout(tick,2000);})();
         location: redirectTo, 'set-cookie': '__Host-nas_auth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' } });
     }
 
-    if (url.pathname === '/.well-known/oauth-protected-resource' && request.method === 'GET') {
-      const origin = originOf(env, request);
-      return json({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ['mcp:use'], bearer_methods_supported: ['header'] });
-    }
     const portalReply = await handlePortal(request, env, originOf(env, request));
     if (portalReply) return portalReply;
     return json({ error: 'not found' }, 404);
@@ -482,6 +497,7 @@ const ApiHandler = {
       'x-mcp-protocol-version': request.headers.get('mcp-protocol-version') ?? '',
       'x-grant-issued': String(ctx.props?.issuedAt ?? 0),
     };
+    if (route === 'alias') headers['x-nas-owner-alias'] = '1';
     const contentType = request.headers.get('content-type');
     if (contentType !== null) headers['x-mcp-content-type'] = contentType;
     const mcpMethod = request.headers.get('mcp-method');
@@ -652,6 +668,7 @@ export class DeviceTunnel extends DurableObject<Env> {
       };
       if (body.op === 'create' && body.id && body.code && body.record) {
         await this.ctx.storage.put({ [`p:${body.id}`]: { record: body.record, expires: Date.now() + PENDING_TTL_SECONDS * 1000 }, [`c:${body.code}`]: body.id });
+        await this.sweepLater();
         return json(true);
       }
       if (body.op === 'get') return json((await load(body.id))?.record ?? null);
@@ -691,9 +708,13 @@ export class DeviceTunnel extends DurableObject<Env> {
     }
     if (url.pathname === '/rpc' && request.method === 'POST') {
       // A grant without an issue time, or one issued at or before the last revocation, is dead.
+      // For an owner-aliased call, ApiHandler already verified the owner's revocation cutoff before forwarding to the target device.
       const issued = Number(request.headers.get('x-grant-issued') ?? 0);
-      const revokedBefore = (await this.ctx.storage.get<number>('revokedBefore')) ?? 0;
-      if (!issued || issued <= revokedBefore) return json({ error: 'invalid_token', error_description: 'This authorization was revoked' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
+      if (!issued) return json({ error: 'invalid_token', error_description: 'This authorization was revoked' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
+      if (request.headers.get('x-nas-owner-alias') !== '1') {
+        const revokedBefore = (await this.ctx.storage.get<number>('revokedBefore')) ?? 0;
+        if (issued <= revokedBefore) return json({ error: 'invalid_token', error_description: 'This authorization was revoked' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
+      }
       const socket = this.activeSocket();
       if (!socket) return json({ error: 'The NAS Agent PC is offline or its daemon is not running.' }, 503, { 'retry-after': '30' });
       const id = crypto.randomUUID();
@@ -751,8 +772,33 @@ export class DeviceTunnel extends DurableObject<Env> {
       const entries = await this.ctx.storage.list<number | { until: number }>({ prefix, limit: 1000 });
       const expired = [...entries].filter(([, value]) => (typeof value === 'number' ? value : value.until) < now).map(([key]) => key);
       left += entries.size - expired.length;
+      if (entries.size === 1000) left += 1;
       for (let index = 0; index < expired.length; index += 128) await this.ctx.storage.delete(expired.slice(index, index + 128));
     }
+    const pendingEntries = await this.ctx.storage.list<{ record?: Pending; expires?: number }>({ prefix: 'p:', limit: 1000 });
+    const expiredPending: string[] = [];
+    const livePendingIds = new Set<string>();
+    for (const [key, value] of pendingEntries) {
+      if (!value || typeof value.expires !== 'number' || value.expires < now) {
+        expiredPending.push(key);
+        const codeKey = value?.record?.code ? `c:${value.record.code.replace('-', '')}` : '';
+        if (codeKey) expiredPending.push(codeKey);
+      } else {
+        livePendingIds.add(key.slice(2));
+      }
+    }
+    left += livePendingIds.size;
+    if (pendingEntries.size === 1000) left += 1;
+    for (let index = 0; index < expiredPending.length; index += 128) await this.ctx.storage.delete(expiredPending.slice(index, index + 128));
+    const codeEntries = await this.ctx.storage.list<string>({ prefix: 'c:', limit: 1000 });
+    const orphanCodes: string[] = [];
+    for (const [key, id] of codeEntries) {
+      if (typeof id !== 'string' || (!livePendingIds.has(id) && (pendingEntries.size < 1000 || !(await this.ctx.storage.get(`p:${id}`))))) {
+        orphanCodes.push(key);
+      }
+    }
+    if (codeEntries.size === 1000) left += 1;
+    for (let index = 0; index < orphanCodes.length; index += 128) await this.ctx.storage.delete(orphanCodes.slice(index, index + 128));
     if (left > 0) await this.ctx.storage.setAlarm(now + HOUR_MS);
   }
 
@@ -789,7 +835,8 @@ const providerFor = (env: Env, request: Request): OAuthProvider => {
       tokenEndpoint: '/token',
       clientRegistrationEndpoint: '/register',
       scopesSupported: ['mcp:use'],
-      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+      requiredScopes: ['mcp:use'],
+      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin], resource_name: 'NAS Agent Pro (2NAS)' },
     });
     providers.set(origin, found);
   }

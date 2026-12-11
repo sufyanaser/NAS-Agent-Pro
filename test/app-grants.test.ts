@@ -7,6 +7,7 @@ import { requestApp } from '../src/app-grants.js';
 import { loadConfig } from '../src/config.js';
 import { ApprovalRequired, decideApproval, setStop, tierFor } from '../src/desktop-guard.js';
 import { openStore } from '../src/store.js';
+import { approveProposal, editPolicy, extractPolicy, stageProposal } from '../src/permissions.js';
 
 function fixture(): { root: string; file: string; cleanup: () => void } {
   const root = mkdtempSync(join(tmpdir(), 'nas-grant-test-'));
@@ -43,12 +44,33 @@ test('a connection can ask for an application; it is permitted only after the ow
     assert.equal(tierFor(config, 'remote', 'notepad.exe'), 'interact', 'other applications are unchanged');
 
     const reloaded = loadConfig(fx.file);
+    assert.equal(tierFor(reloaded, 'local', 'illustrator.exe'), 'interact', 'a new grant never inherits manage');
     assert.equal(tierFor(reloaded, 'remote', 'illustrator.exe'), 'interact', 'and it survives a restart');
     assert.deepEqual((JSON.parse(readFileSync(fx.file, 'utf8')) as { keepMe: unknown }).keepMe, { untouched: true }, 'the rest of the file is kept');
     assert.ok(readFileSync(`${fx.file}.before-app-grant`, 'utf8').includes('notepad.exe') && !readFileSync(`${fx.file}.before-app-grant`, 'utf8').includes('illustrator.exe'));
 
     assert.equal(requestApp(config, db, 'remote', 'illustrator.exe', 'observe').changed, false, 'already permitted: no new request');
     assert.equal(requestApp(config, db, 'remote', 'illustrator.exe', 'interact', id).changed, false, 'repeating the call changes nothing');
+  } finally { db.close(); fx.cleanup(); }
+});
+
+test('an approved policy cannot be silently widened through the base-config app-grant path', () => {
+  const fx = fixture();
+  const initial = loadConfig(fx.file);
+  const db = openStore(initial.stateDir);
+  try {
+    const before = readFileSync(fx.file, 'utf8');
+    const raw: unknown = JSON.parse(before);
+    const policy = editPolicy(extractPolicy(raw), { op: 'ack-broad', folder: fx.root });
+    const proposal = stageProposal(initial.stateDir, policy, 'test');
+    approveProposal({ stateDir: initial.stateDir, configPath: fx.file }, raw, proposal.digest, 'ui');
+    const config = loadConfig(fx.file);
+    assert.equal(config.permissions?.source, 'approved');
+    assert.equal(tierFor(config, 'remote', 'notepad.exe'), 'interact');
+    assert.throws(() => requestApp(config, db, 'remote', 'illustrator.exe', 'interact'), /approve application-scope changes locally/);
+    assert.equal(tierFor(config, 'remote', 'illustrator.exe'), undefined);
+    assert.equal(tierFor(loadConfig(fx.file), 'remote', 'illustrator.exe'), undefined);
+    assert.equal(readFileSync(fx.file, 'utf8'), before);
   } finally { db.close(); fx.cleanup(); }
 });
 

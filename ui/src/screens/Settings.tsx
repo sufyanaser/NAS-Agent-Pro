@@ -55,7 +55,7 @@ function UpdatesAndSupport(): ReactNode {
         <dl className="kv">
           <dt>{t('settings.updateCurrent')}</dt><dd><bdi className="ltr mono">{currentVersion}</bdi></dd>
           <dt>{t('settings.updateLatest')}</dt><dd><bdi className="ltr mono">{report?.latestVersion ?? currentVersion}</bdi></dd>
-          <dt>{t('settings.updateChannel')}</dt><dd><bdi className="ltr mono">{report?.channel ?? 'stable'}</bdi></dd>
+          <dt>{t('settings.updateChannel')}</dt><dd><bdi className="ltr mono">{report?.channel ?? 'developer'}</bdi></dd>
           <dt>{t('settings.updateLastCheck')}</dt><dd><bdi className="ltr mono">{report?.lastCheckAt ?? '-'}</bdi></dd>
           <dt id="set-update-policy">{t('settings.updatePolicy')}</dt>
           <dd>

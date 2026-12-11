@@ -1,7 +1,7 @@
 // Official NAS Agent Pro (2NAS) flagship product website, activation portal, downloads, and centralized signed update service.
 // Served on https://agent.nascw.net (Cloudflare Workers Custom Domain) by the production relay Worker.
 // All protocol routes (/mcp, /authorize, /token, /register, /device/*, /admin/*, /health, /.well-known/*) remain untouched in index.ts.
-import { GSAP_MIN_JS, ICON_256_PNG, ICON_48_PNG, ICON_ICO, OG_IMAGE_PNG, PROOF_AR_JPG, PROOF_EN_JPG } from './portal-assets';
+import { GSAP_MIN_JS, getIcon256Png, getIcon48Png, getIconIco, getOgImagePng, getProofArJpg, getProofEnJpg } from './portal-assets';
 import { PORTAL_CLIENT_JS } from './portal-demo';
 import { PORTAL_CSS } from './portal-styles';
 
@@ -64,8 +64,8 @@ const langOf = (url: URL, request: Request): Lang => {
   return al.startsWith('ar') ? 'ar' : 'en';
 };
 
-function layout(opts: { lang: Lang; title: string; desc: string; path: string; origin: string; version: string; body: string; extraScript?: string }): Response {
-  const { lang, title, desc, path, origin, version, body, extraScript = '' } = opts;
+function layout(opts: { lang: Lang; title: string; desc: string; path: string; origin: string; version: string; body: string }): Response {
+  const { lang, title, desc, path, origin, version, body } = opts;
   const ar = lang === 'ar';
   const dir = ar ? 'rtl' : 'ltr';
   const otherLang = ar ? 'en' : 'ar';
@@ -144,7 +144,7 @@ function layout(opts: { lang: Lang; title: string; desc: string; path: string; o
           <span>NAS Agent Pro</span>
           <span class="brand-pill">2NAS</span>
         </a>
-        <p style="max-width:36ch;font-size:.92rem">${ar ? 'طبقة التنفيذ المحلية بين ذكائك الاصطناعي ومساحة عملك. صُنع بواسطة NAS CodeWorks.' : 'The local execution layer between your AI and your workspace. Built by NAS CodeWorks.'}</p>
+        <p style="max-width:36ch;font-size:.92rem">${ar ? 'طبقة التنفيذ المحلية بين ذكائك الاصطناعي ومساحة عملك. الناشر: NAS CodeWorks (<a href="https://nascw.net" rel="noopener">nascw.net</a>)، بينما يخدم <span class="mono">agent.nascw.net</span> بوابة منتج NAS Agent Pro ونفق MCP والتحديثات الموقّعة.' : 'The local execution layer between your AI and your workspace. Published by NAS CodeWorks (<a href="https://nascw.net" rel="noopener">nascw.net</a>); <span class="mono">agent.nascw.net</span> is the dedicated NAS Agent Pro product portal, MCP relay, and signed update host.'}</p>
         <p style="font-size:.82rem"><span class="mono">${esc(origin)}</span></p>
       </div>
       <div class="footer-col">
@@ -160,6 +160,8 @@ function layout(opts: { lang: Lang; title: string; desc: string; path: string; o
       <div class="footer-col">
         <h4>${ar ? 'الموارد' : 'Resources'}</h4>
         <ul>
+          <li><a href="https://github.com/sufyanaser/NAS-Agent-Pro/blob/main/PUBLIC_INSTALLATION_GUIDE.md" rel="noopener">${ar ? 'التوثيق ودليل التثبيت' : 'Documentation'}</a></li>
+          <li><a href="https://github.com/sufyanaser/NAS-Agent-Pro/blob/main/CHANGELOG.md" rel="noopener">${ar ? 'سجل التغييرات' : 'Changelog'}</a></li>
           <li><a href="/updates">${ar ? 'خدمة التحديثات (JSON)' : 'Update Service (JSON)'}</a></li>
           <li><a href="/health">${ar ? 'حالة الخدمة (/health)' : 'Relay Health (/health)'}</a></li>
           <li><a href="/support${q}">${ar ? 'الدعم الفني' : 'Support'}</a></li>
@@ -184,17 +186,17 @@ function layout(opts: { lang: Lang; title: string; desc: string; path: string; o
 </footer>
 <script src="/assets/gsap.min.js" defer></script>
 <script src="/assets/portal.js" defer></script>
-${extraScript}
 </body></html>`;
 
   return new Response(html, {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'public, max-age=60',
+      'vary': 'Accept-Language',
       'x-frame-options': 'DENY',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'strict-origin-when-cross-origin',
-      'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'none'; frame-ancestors 'none'",
+      'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     },
   });
 }
@@ -382,7 +384,7 @@ function downloadSectionHtml(ar: boolean, release: GithubRelease, repo: string, 
     asset: macX64,
     verifyCmd: `shasum -a 256 ${macX64?.name ?? 'NAS-Agent-Pro-0.4.1-mac-x64.dmg'}`,
   })}
-  <p style="margin-top:16px;font-size:.86rem">${ar ? 'التحديثات اللاحقة تُفحص عبر خدمة التحديث الموقّعة:' : 'Subsequent releases are verified via the signed update service:'} <a class="mono" href="/updates">${esc(origin)}/updates</a></p>
+  <p style="margin-top:16px;font-size:.86rem">${ar ? 'التحديثات اللاحقة تُفحص عبر خدمة التحديث الموقّعة:' : 'Subsequent releases are verified via the signed update service:'} <a class="mono" href="/updates">${esc(origin)}/updates</a>. ${ar ? 'يستخدم Windows تحديثات تلقائية متحقّق منها بالتوقيع، بينما ينزّل macOS حالياً حزم DMG المتحقّق منها للترقية بالسحب إلى Applications ريثما يكتمل Apple Notarization.' : 'Windows uses automated signature-verified updates; macOS currently downloads verified DMG packages for drag-to-Applications upgrade pending Apple Notarization.'}</p>
 </div>`;
 }
 
@@ -452,36 +454,21 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
 
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
 
-  // ---- Canonical official brand & portal assets ----
-  if (path === '/favicon.ico') {
-    return new Response(ICON_ICO, { headers: { 'content-type': 'image/x-icon', 'cache-control': 'public, max-age=86400' } });
-  }
-  if (path === '/favicon.png') {
-    return new Response(ICON_48_PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
-  }
-  if (path === '/icon.png' || path === '/apple-touch-icon.png') {
-    return new Response(ICON_256_PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
-  }
-  if (path === '/icon.svg') {
-    return new Response(MARK_SVG, { headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
-  }
-  if (path === '/og-image.png') {
-    return new Response(OG_IMAGE_PNG, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
-  }
-  if (path === '/assets/proof-en.jpg') {
-    return new Response(PROOF_EN_JPG, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
-  }
-  if (path === '/assets/proof-ar.jpg') {
-    return new Response(PROOF_AR_JPG, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
-  }
-  if (path === '/assets/gsap.min.js') {
-    return new Response(GSAP_MIN_JS, { headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'public, max-age=604800' } });
-  }
-  if (path === '/assets/portal.js') {
-    return new Response(PORTAL_CLIENT_JS, { headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600' } });
-  }
+  // ---- Canonical official brand & portal assets (lazy-decoded on first request) ----
+  const asset = (body: BodyInit, contentType: string, maxAge = 86400): Response =>
+    new Response(body, { headers: { 'content-type': contentType, 'cache-control': `public, max-age=${maxAge}`, 'x-content-type-options': 'nosniff' } });
+
+  if (path === '/favicon.ico') return asset(getIconIco(), 'image/x-icon');
+  if (path === '/favicon.png') return asset(getIcon48Png(), 'image/png');
+  if (path === '/icon.png' || path === '/apple-touch-icon.png') return asset(getIcon256Png(), 'image/png');
+  if (path === '/icon.svg') return asset(MARK_SVG, 'image/svg+xml; charset=utf-8');
+  if (path === '/og-image.png') return asset(getOgImagePng(), 'image/png');
+  if (path === '/assets/proof-en.jpg') return asset(getProofEnJpg(), 'image/jpeg');
+  if (path === '/assets/proof-ar.jpg') return asset(getProofArJpg(), 'image/jpeg');
+  if (path === '/assets/gsap.min.js') return asset(GSAP_MIN_JS, 'application/javascript; charset=utf-8', 604800);
+  if (path === '/assets/portal.js') return asset(PORTAL_CLIENT_JS, 'application/javascript; charset=utf-8', 3600);
   if (path === '/site.webmanifest') {
-    return new Response(JSON.stringify({
+    return asset(JSON.stringify({
       name: 'NAS Agent Pro (2NAS)',
       short_name: '2NAS',
       start_url: '/',
@@ -492,7 +479,7 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
         { src: '/favicon.png', sizes: '48x48', type: 'image/png' },
         { src: '/icon.png', sizes: '256x256', type: 'image/png' },
       ],
-    }, null, 2), { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'public, max-age=86400' } });
+    }, null, 2), 'application/manifest+json; charset=utf-8');
   }
 
   // ---- Centralized Signed Update Service: https://agent.nascw.net/updates (PRESERVED) ----
@@ -598,9 +585,9 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
 
       <div class="demo-console">
         <div class="scenario-tabs" role="tablist" aria-label="${ar ? 'سيناريوهات المحاكاة' : 'Demo scenarios'}">
-          ${scenarios.map((label, i) => `<button type="button" class="scenario-tab" role="tab" data-scenario="${i}" aria-selected="${i === 0 ? 'true' : 'false'}" tabindex="${i === 0 ? '0' : '-1'}">${esc(label)}</button>`).join('')}
+          ${scenarios.map((label, i) => `<button type="button" class="scenario-tab" role="tab" id="demo-tab-${i}" aria-controls="demo-console-panel" data-scenario="${i}" aria-selected="${i === 0 ? 'true' : 'false'}" tabindex="${i === 0 ? '0' : '-1'}">${esc(label)}</button>`).join('')}
         </div>
-        <div class="console-body">
+        <div class="console-body" id="demo-console-panel" role="tabpanel" aria-labelledby="demo-tab-0">
           <div class="prompt-bubble">
             <strong id="demo-prompt-client">ChatGPT → 2NAS</strong>
             <span id="demo-prompt-text"></span>
@@ -656,6 +643,33 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
         <div class="step-num">04</div>
         <h3>${ar ? 'اعمل ضمن صلاحياتك' : 'Work Within Scope'}</h3>
         <p>${ar ? 'تُنفّذ العمليات الاعتيادية في مجلداتك المعتمدة، وتطلب العمليات الحساسة موافقتك المباشرة.' : 'Routine workspace operations run cleanly inside allowed folders; sensitive requests pause for your explicit approval.'}</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-border" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>${ar ? 'القدرات العملية وحالات الاستخدام' : 'Features and everyday use cases'}</h2>
+      <p>${ar ? 'ينفّذ المحرك المحلي الأعمال الفعلية على جهازك ضمن نطاقات معتمدة وسجل تدقيق قابل للمراجعة.' : 'The local daemon carries out real workspace tasks inside authorized roots with an auditable ledger.'}</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>${ar ? 'المساحات المعتمدة ونقاط الاستعادة' : 'Authorized Workspaces & Checkpoints'}</h3>
+        <p style="margin:0">${ar ? 'قراءة وكتابة وتعديل الملفات داخل المجلدات التي تحددها فقط، مع Path Guard لحظر ملفات الأسرار (.env و.ssh)، وسجل تعديلات يتيح إنشاء نقاط استعادة والتراجع الآمن.' : 'Read, write, and patch files only inside explicit workspace roots. Path Guard blocks secret files (.env, .ssh, tokens), and every edit is journaled with conflict-safe checkpoints and rollback.'}</p>
+      </div>
+      <div class="card">
+        <h3>${ar ? 'أدوات Git المحلية والأوامر المعتمدة' : 'Local Git & Verified Commands'}</h3>
+        <p style="margin:0">${ar ? 'فحص حالة المستودع والفروقات والفروع وتثبيت التغييرات محلياً دون دفع صامت للخارج، وتشغيل أوامر تحقق مسمّاة (مثل npm test) بلا Shell مفتوح للعملاء البعيدين.' : 'Run local Git status, diffs, branches, and commits without silent network pushes, alongside named allowlisted commands (such as npm test) with no unrestricted remote shell.'}</p>
+      </div>
+      <div class="card">
+        <h3>${ar ? 'التحكم بالمتصفح وسطح المكتب' : 'Browser & Desktop Control'}</h3>
+        <p style="margin:0">${ar ? 'جلسات متصفح محمية ترفض العناوين الخاصة، وأتمتة سطح مكتب مقيّدة بالتطبيقات المسموحة مع لقطات شاشة، وموافقة بمهلة 30 ثانية تنتهي بالرفض، وإيقاف طوارئ فوري.' : 'Guarded headless browser steps that block private-network hosts, plus desktop control restricted to permitted apps with screenshots, 30-second deny-only approvals, and instant Emergency Stop.'}</p>
+      </div>
+      <div class="card">
+        <h3>${ar ? 'نفق Relay معزول لكل جهاز' : 'Multi-Device Isolated Relay'}</h3>
+        <p style="margin:0">${ar ? 'هوية Ed25519 مستقلة لكل جهاز (DPAPI / Keychain) ونفق Durable Object معزول لكل مستخدم، بحيث يرتبط كل تفويض OAuth 2.1 بجهاز واحد معتمد فقط.' : 'Independent per-device Ed25519 keys (DPAPI / Keychain) and isolated Durable Object tunnels per device, keeping every OAuth 2.1 grant strictly bound to the approved machine.'}</p>
       </div>
     </div>
   </div>
@@ -747,7 +761,7 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
       </details>
       <details class="faq-item">
         <summary>${ar ? 'لماذا قد يظهر تحذير SmartScreen على Windows أو Gatekeeper على macOS؟' : 'Why might Windows SmartScreen or macOS Gatekeeper show a warning?'}</summary>
-        <div class="faq-body">${ar ? 'لأن إصدار 0.4.1 موقّع حالياً بشهادة NAS CodeWorks الذاتية على Windows وبتوقيع Ad-hoc على macOS (دون شهادة CA تجارية أو Apple Notarization بعد). تحقّق دائماً من SHA-256 المنشور في SHA256SUMS.txt قبل التشغيل.' : 'Release 0.4.1 currently uses a self-signed Authenticode certificate on Windows and ad-hoc signing on macOS (commercial CA signing and Apple Notarization are not yet enabled). Always verify the SHA-256 hash from SHA256SUMS.txt before launching.'}</div>
+        <div class="faq-body">${ar ? `لأن الإصدار ${esc(ver)} موقّع حالياً بشهادة NAS CodeWorks الذاتية على Windows وبتوقيع Ad-hoc على macOS (دون شهادة CA تجارية أو Apple Notarization بعد). تحقّق دائماً من SHA-256 المنشور في SHA256SUMS.txt قبل التشغيل.` : `Release ${esc(ver)} currently uses a self-signed Authenticode certificate on Windows and ad-hoc signing on macOS (commercial CA signing and Apple Notarization are not yet enabled). Always verify the SHA-256 hash from SHA256SUMS.txt before launching.`}</div>
       </details>
       <details class="faq-item">
         <summary>${ar ? 'هل يطلب التطبيق كلمة مرور ChatGPT أو Claude؟' : 'Does NAS Agent Pro ever ask for my ChatGPT or Claude password?'}</summary>
@@ -755,7 +769,7 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
       </details>
       <details class="faq-item">
         <summary>${ar ? 'كيف تحافظ التحديثات التلقائية على الأمان وهوية الجهاز؟' : 'How do signed updates protect security and preserve device identity?'}</summary>
-        <div class="faq-body">${ar ? 'تتحقق النسخ المثبّتة من توقيع Ed25519 على ملف manifest للقناة نفسها (Stable) مع منع الرجوع لإصدار أقدم ومطابقة SHA-256، وتُبقي ملفات البيانات والهوية والصلاحيات كما هي.' : 'Installed copies verify the Ed25519 manifest signature for their fixed channel (Stable), enforce strict version upgrades (no downgrades), and check SHA-256 before updating while preserving identity, settings, and permissions.'}</div>
+        <div class="faq-body">${ar ? 'على Windows، تتحقق التحديثات التلقائية من توقيع Ed25519 على ملف manifest للقناة نفسها (Stable) مع منع الرجوع لإصدار أقدم ومطابقة SHA-256، وتُبقي ملفات البيانات والهوية والصلاحيات كما هي. أما على macOS، فيُنزل المستخدم حزمة DMG المتحقّق منها ويسحب التطبيق إلى Applications ريثما يكتمل توثيق Apple Notarization.' : 'On Windows, automated verified updates check the Ed25519 manifest signature for the fixed Stable channel, enforce strict version upgrades (no downgrades), and verify SHA-256 while preserving identity, settings, and permissions. On macOS, updates currently download verified DMG packages for drag-to-Applications upgrade pending Apple Notarization.'}</div>
       </details>
       <details class="faq-item">
         <summary>${ar ? 'كيف أوقف الوصول البعيد فوراً إذا أردت؟' : 'How can I revoke remote access immediately?'}</summary>
@@ -850,7 +864,7 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
   <div class="wrap grid-2">
     <div class="card">
       <h3>${ar ? 'فحص اتصال نفق الجهاز' : 'Check Live Tunnel Status'}</h3>
-      <form id="dev-form" class="cta-row" style="margin-top:14px">
+      <form id="dev-form" class="cta-row" style="margin-top:14px" data-online="${esc(ar ? 'الجهاز متصل بالـ Relay حالياً.' : 'Device is currently connected to the relay.')}" data-offline="${esc(ar ? 'الجهاز غير متصل حالياً.' : 'Device is currently offline.')}" data-error="${esc(ar ? 'تعذّر فحص الحالة.' : 'Status check failed.')}">
         <label class="skip" for="dev-id">${ar ? 'معرّف الجهاز' : 'Device ID'}</label>
         <input id="dev-id" class="input-field mono" dir="ltr" maxlength="32" placeholder="32-char hex device id" pattern="[a-fA-F0-9]{32}" required>
         <button class="btn btn-primary" type="submit">${ar ? 'فحص الحالة' : 'Check Status'}</button>
@@ -863,8 +877,7 @@ export async function handlePortal(request: Request, env: PortalEnv, origin: str
     </div>
   </div>
 </section>`;
-    const extraScript = `<script>document.getElementById('dev-form').onsubmit=function(e){e.preventDefault();var id=document.getElementById('dev-id').value.trim().toLowerCase();var out=document.getElementById('dev-out');out.textContent='...';fetch('/health?d='+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){out.textContent=d.deviceConnected?${JSON.stringify(ar ? 'الجهاز متصل بالـ Relay حالياً.' : 'Device is currently connected to the relay.')}:${JSON.stringify(ar ? 'الجهاز غير متصل حالياً.' : 'Device is currently offline.')};out.style.color=d.deviceConnected?'var(--ok)':'var(--warn)';}).catch(function(){out.textContent=${JSON.stringify(ar ? 'تعذّر فحص الحالة.' : 'Status check failed.')};out.style.color='var(--danger)';});};</script>`;
-    return layout({ lang, title: ar ? 'حالة الجهاز' : 'Device Status', desc: 'Check live tunnel status for your NAS Agent Pro device.', path, origin, version: ver, body, extraScript });
+    return layout({ lang, title: ar ? 'حالة الجهاز' : 'Device Status', desc: 'Check live tunnel status for your NAS Agent Pro device.', path, origin, version: ver, body });
   }
 
   // ---- /permissions ----

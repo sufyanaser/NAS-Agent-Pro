@@ -6,7 +6,7 @@ import { GitOpSchema, runGit } from './git.js';
 import { registerSearchTools } from './mcp-search.js';
 import { registerOrchestratorTools } from './mcp-orchestrator.js';
 import { describeFailure } from './resilience.js';
-import { pendingApproval } from './desktop-guard.js';
+import { pendingApproval, readStop } from './desktop-guard.js';
 import { SHELL_SCRIPT_CHARS } from './shell.js';
 import { MEDIA_MAX_ITEMS } from './media.js';
 
@@ -213,6 +213,19 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
   bench.browser?.register(server, bench.origin);
   bench.computer?.register(server, bench.origin);
   bench.vision?.register(server, bench.origin);
+  // The owner must be able to inspect the emergency stop even with no configured desktop host.
+  // No desktop execution or remote inspection capability is granted by this fallback.
+  if (bench.origin === 'local' && !bench.vision) {
+    server.registerTool('desktop_status', {
+      description: 'Owner view (PC only): current emergency stop and pending approvals when no desktop host is configured.',
+      inputSchema: z.object({}), annotations: READ,
+    }, () => {
+      try {
+        return response({ controlAvailable: false, restartRequired: bench.desktopPolicyCurrent?.() === false, host: { running: false, starts: 0, restarts: 0, actions: {} },
+          stop: readStop(bench.config.stateDir), pendingApprovals: bench.sessions?.pendingApprovals() ?? [], tiers: {} });
+      } catch (error) { return failure(error); }
+    });
+  }
   registerOrchestratorTools(server, bench);
   bench.bridge?.register(server, ledger);
   bench.integrations?.register(server);

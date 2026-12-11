@@ -68,8 +68,14 @@ export class ApprovalWindow {
   show(): void {
     if (this.quitting) return;
     if (this.window && !this.window.isDestroyed()) {
-      if (!this.window.isVisible()) this.window.showInactive();
-      this.window.moveTop();
+      const window = this.window;
+      const bounds = window.getBounds();
+      const visible = clampInto(bounds, this.areas());
+      if (visible.x !== bounds.x || visible.y !== bounds.y || visible.width !== bounds.width || visible.height !== bounds.height) window.setBounds(visible);
+      if (this.options.prefs().notice === 'focus') {
+        window.show();
+        window.moveTop();
+      } else if (!window.isVisible()) window.showInactive();
       return;
     }
     const window = new BrowserWindow({
