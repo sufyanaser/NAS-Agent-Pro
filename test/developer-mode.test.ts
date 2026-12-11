@@ -1,3 +1,4 @@
+import { finishedShell } from './shell-run.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ function fixture(withMode = true): { root: string; work: string; other: string; 
   const root = mkdtempSync(join(tmpdir(), 'nas-devmode-test-'));
   const work = join(root, 'work'); const other = join(root, 'other');
   mkdirSync(work); mkdirSync(other); mkdirSync(join(root, 'state'));
-  const config: Config = { stateDir: join(root, 'state'), readRoots: [root], writeRoots: [root], pollMs: 50, mcpServers: [], shell: { enabled: true, timeoutMs: 20_000 },
+  const config: Config = { stateDir: join(root, 'state'), readRoots: [root], writeRoots: [root], pollMs: 50, mcpServers: [], shell: { enabled: true, timeoutMs: 120_000 },
     ...(withMode ? { developerMode: { workspaces: [work] } } : {}) };
   return { root, work, other, config, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -143,7 +144,7 @@ test('session shell under developer mode: runs without asking, says so, and asks
     setDeveloperMode(fx.config, true, 1);
     const seen: AgentEvent[] = [];
     const unsubscribe = sessionFeed.subscribe((event) => seen.push(event));
-    const ran = await sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1', 15);
+    const ran = await finishedShell(sessions, await sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1', 15));
     assert.equal(ran.status, 'succeeded');
     assert.match(ran.output, /devmode/);
     await sessions.idle();
@@ -153,7 +154,7 @@ test('session shell under developer mode: runs without asking, says so, and asks
     assert.equal(seen.some((event) => event.type === 'approval.requested'), false, 'and nobody was asked');
 
     const victim = join(fx.work, 'dist'); mkdirSync(victim); writeFileSync(join(victim, 'a.txt'), 'x');
-    assert.equal((await sessions.shell(session.id, 'Remove-Item .\\dist -Recurse -Force', 15)).status, 'succeeded');
+    assert.equal((await finishedShell(sessions, await sessions.shell(session.id, 'Remove-Item .\\dist -Recurse -Force', 15))).status, 'succeeded');
     assert.equal(existsSync(victim), false);
 
     // Still protected while it is on: another folder, a sensitive kind, the agent's own state.

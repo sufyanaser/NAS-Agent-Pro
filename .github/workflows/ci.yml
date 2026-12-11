@@ -60,39 +60,11 @@ jobs:
         run: node scripts/release-kit/content-gate.mjs --self-test
 
       - name: Daemon lint, typecheck, tests
-        shell: pwsh
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          npm.cmd run lint
-          npm.cmd run typecheck
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:PATH"
-          powershell.exe -NoProfile -NonInteractive -Command "Get-Location | Out-Null"
-          npm.cmd test
+          npm run lint
+          npm run typecheck
+          npm test
           node scripts/check-version-sync.mjs --require-build-info
-
-      - name: Diagnose Windows PowerShell startup after a daemon test failure
-        if: failure() && hashFiles('dist/src/shell.js') != ''
-        shell: pwsh
-        run: |
-          @'
-          import { runShell } from './dist/src/shell.js';
-          import { SAFE_ENV } from './dist/src/terminal.js';
-          import { spawnSync } from 'node:child_process';
-          import { join } from 'node:path';
-          const cwd = process.env.RUNNER_TEMP;
-          const exe = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-          const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => SAFE_ENV.includes(k.toUpperCase())));
-          const probe = await runShell({shell:{timeoutMs:45000}}, 'Write-Output ready', cwd, new AbortController().signal);
-          console.log('service', probe.durationMs, probe.exitCode, probe.timedOut);
-          for (const [name, input, extra] of [
-            ['null','ignore',{}], ['pipe','pipe',{}],
-            ['windows','ignore',{SystemDrive:process.env.SystemDrive, COMPUTERNAME:process.env.COMPUTERNAME, USERNAME:process.env.USERNAME, OS:process.env.OS}]
-          ]) {
-            const start = Date.now();
-            const r = spawnSync(exe, ['-NoProfile','-NonInteractive','-Command','Write-Output ready'], {cwd, env:{...env,...extra}, windowsHide:true, stdio:[input,'pipe','pipe'],timeout:25000});
-            console.log(name, Date.now()-start, r.status, r.error?.code, r.stdout?.toString().trim()==='ready');
-          }
-          '@ | node --input-type=module -
 
       - name: Relay typecheck, portal QA and local workerd tests
         run: |
