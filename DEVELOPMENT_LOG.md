@@ -986,3 +986,10 @@ PASS locked installs and production audits (all three), lint, typecheck, engine 
 - PASS: lint, typecheck, engine 330/330, secret scan (tracked and history). Installer C# compiled in the next build.
 - Sandbox still disabled (Containers-DisposableClientVM InstallState=2): waiting for the owner's elevated command and restart.
 - Windows build from `418ec81` FAIL at signing: `DriveNotFound` on `Cert:\` in powershell.exe. Reproduced: from a PowerShell 7 parent, Node passes its PSModulePath to Windows PowerShell 5.1, which then loads the 7.x security module and sees 0 certificates; with the 5.1 module path it sees 10. Pre-existing in `build-installer.mjs` (signing only worked when the build was started from Windows PowerShell). Fix: `sign()` runs the System32 powershell.exe with PSModulePath set to its own Modules folder, as `src/updater.ts` already does.
+
+## 2026-12-12 (3) — Claude (Claude Code session) — internal build 86372d8, packaged engine, Sandbox kit
+
+- `node scripts/build-installer.mjs --rebuild-release --channel stable` from clean `86372d8`: PASS build, icon, content, package gates; signed `NAS Agent Pro.exe`, `NAS Agent Pro UI.exe`, `Uninstall.exe`, `Setup` (provider=store, Valid on this PC, timestamped); Setup.cs with the hidden-Trust change compiled. Installer sha256 `78cd4212…befd0`, 220,300,256 bytes. Internal certificate: not for distribution.
+- `node scripts/verify-release.mjs`: 22/22 PASS on the new stage (version 0.4.2, commit 86372d8 reported by /health).
+- `node scripts/release-kit/sign-update.mjs --channel stable`: manifest for 86372d8 written locally; nothing uploaded.
+- New kit `release\Sandbox-0.4.2-86372d8\`: 0.4.1 installer checked against the GitHub release digest; wsb hash and paths, guest and verify scripts retargeted; Clean step logs the clean guest's Authenticode status. XML and script syntax PASS. Execution waits for Windows Sandbox (still disabled).

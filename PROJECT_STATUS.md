@@ -1,5 +1,10 @@
 # NAS Agent Pro — current status
 
+## 2026-12-12 (3) — Claude on release/0.4.2 — internal Windows build 86372d8 and new Sandbox kit
+
+Windows build from clean `86372d8`, channel stable, INTERNAL ONLY (self-signed EFF3F5D5…): build/icon/content/package gates PASS; four binaries signed and timestamped; `release\NAS-Agent-Pro-Setup-0.4.2.exe` 210.1 MB, sha256 `78cd4212cadc1664f59ffcd44a931b6421764274e916098e5816da4ff10befd0`. Packaged engine `verify-release.mjs` 22/22 PASS. Local manifest signed (key 040ba426…, `release\channel-stable\`, not uploaded). Not for distribution.
+
+Sandbox kit `release\Sandbox-0.4.2-86372d8\` (replaces Staging-0.4.2 for this build; old kit untouched): published 0.4.1 installer (matches GitHub digest 2467867…), the 86372d8 installer, its manifest, guest/verify scripts retargeted to 86372d8, and a Clean step that logs the installer's Authenticode status as a clean guest sees it. Run after the owner enables Sandbox: open Clean.wsb, then Upgrade.wsb in a fresh sandbox; results in its Results folder.
 ## 2026-12-12 (2) — Claude on release/0.4.2 — CI green on all platforms; public-CA signing path ready
 
 CI 48904729365 on ea1d8fd: PASS lint/typecheck/tests/security, package Windows x64, package macOS arm64 and x64. On both macOS architectures the bundled engine ran from the signed .app on its own runtime and answered /health with v0.4.2 and the full commit; playwright-core resolved; strict codesign verify passed before and after DMG staging.
