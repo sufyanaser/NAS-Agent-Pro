@@ -49,11 +49,21 @@ export interface LocalCapabilities {
 }
 export type RemoteSwitch = 'sessions' | 'git' | 'memory' | 'browser' | 'computer' | 'bridge';
 export const REMOTE_SWITCHES: readonly RemoteSwitch[] = ['sessions', 'git', 'memory', 'browser', 'computer', 'bridge'];
-/** A fixed handful of non-secret switches read from the daemon's configuration file by the main process. */
+/** A fixed handful of non-secret switches read from the daemon's configuration file (merged with permissions.json when present) by the main process. */
 export interface ConfigFlags {
   configPath: string; projectRoot: string; cliPath: string; cliBuilt: boolean;
   remote: { configured: boolean; /** an installed copy that registers itself on the shared relay */ enrolled: boolean; relayHost: string | null; interactive: Record<RemoteSwitch, boolean>; commands: string[]; desktop: Record<string, DesktopTier> };
   computerUse: { enabled: boolean; allowedApps: string[]; screenCapture: boolean; manage: boolean; apps: Record<string, DesktopTier> };
+  shell?: { enabled: boolean };
+  bridge?: { enabled: boolean };
+  roots?: { localRead: string[]; localWrite: string[]; remoteRead: string[]; remoteWrite: string[] };
+  permissionsError?: string;
+}
+export interface WorkspaceTestResult {
+  passed: boolean;
+  workspace: string | null;
+  authorized: { passed: boolean; entriesCount: number | null; detail: string };
+  protectedDenied: { passed: boolean; target: string; detail: string };
 }
 /** What the relay answered when the owner typed the code shown on its authorization page into the app. */
 export interface ConnectorApproval { approved: boolean; client: string }
@@ -123,6 +133,7 @@ export type WorkbenchRequest =
   | { method: 'setup.hub'; health: boolean }                                                                    // hub_list_servers, or mcp_hub_status when health
   | { method: 'setup.desktop' }                                                                                 // desktop_status
   | { method: 'setup.task' }
+  | { method: 'setup.testWorkspace'; workspace?: string }                                                       // read-only authorized fs_list + protected path refusal check
   | { method: 'connector.identity' }                                                                            // cli.js remote-identity (local files only)
   | { method: 'connector.approve'; code: string }                                                               // cli.js remote-approve <code>
   | { method: 'update.status' }                                                                                 // cli.js update-status
@@ -136,11 +147,12 @@ export interface WorkbenchResults {
   'activity.list': ActivityLog; 'activity.run': ActivityRun; 'activity.close': SessionRecord;
   'ws.runCancel': { cancelled: boolean }; 'ws.checkpoint': DaemonAnswer; 'ws.rollback': DaemonAnswer; 'ws.git': GitResult;
   'setup.local': LocalCapabilities; 'setup.config': ConfigFlags; 'setup.remote': RemoteStatus; 'setup.hub': HubReport; 'setup.desktop': SetupDesktop; 'setup.task': ScheduledTask;
+  'setup.testWorkspace': WorkspaceTestResult;
   'connector.approve': ConnectorApproval; 'connector.identity': ConnectorIdentity;
   'update.status': UpdateStatusReport; 'update.check': UpdateStatusReport; 'update.policy': { policy: UpdatePolicyChoice }; 'update.apply': UpdateApplyResult;
 }
 export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
-  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'connector.approve', 'connector.identity',
+  'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'setup.testWorkspace', 'connector.approve', 'connector.identity',
   'update.status', 'update.check', 'update.policy', 'update.apply'] as const satisfies readonly (keyof WorkbenchResults)[];
 
 // ---- parsing helpers ---------------------------------------------------------------------------------------------------
@@ -322,7 +334,7 @@ export function parseUpdateStatus(output: string): UpdateStatusReport {
     ? [{ version: entry.version, at: entry.at, outcome: str(entry.outcome) ?? 'checked', detail: strOrNull(entry.detail) }] : []));
   return {
     installedVersion: strOrNull(installed?.version),
-    channel: str(installed?.channel) ?? str(release?.channel) ?? 'stable',
+    channel: str(installed?.channel) ?? str(release?.channel) ?? 'developer',
     platform: str(value.platform) ?? 'win-x64',
     policy: policyOf(state?.policy ?? value.policy),
     lastCheckAt: strOrNull(state?.lastCheckAt),

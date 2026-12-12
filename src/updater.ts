@@ -10,7 +10,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from './update-keys.js';
 
 export const PRODUCT = 'NAS Agent Pro';
@@ -191,7 +191,8 @@ export const readAuthenticode: SignatureReader = (file) => {
     + "[Console]::Out.Write(($s.Status.ToString())+'|'+$(if($s.SignerCertificate){$s.SignerCertificate.Thumbprint}else{''}))";
   const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
-    encoding: 'utf8', windowsHide: true, timeout: 120_000, env: { ...process.env, NAS_SIG_FILE: file } });
+    encoding: 'utf8', windowsHide: true, timeout: 120_000, env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath')),
+      PSModulePath: join(dirname(powershell), 'Modules'), NAS_SIG_FILE: file } });
   const [status = '', thumbprint = ''] = (result.stdout ?? '').trim().split('|');
   if (result.status !== 0 || !status) throw new Error(`Windows could not read the signature of the installer (${result.error?.message ?? `exit ${String(result.status)}`})`);
   return { status, thumbprint: /^[A-Fa-f0-9]{40}$/.test(thumbprint) ? thumbprint.toUpperCase() : null };
@@ -285,6 +286,48 @@ export type InstallerStarter = (file: string, args: string[]) => void;
 // which has a space) and the folder argument. Nothing here is quoted by hand, and no verbatim command line is used.
 const startDetached: InstallerStarter = (file, args) => { spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref(); };
 
+/** Resolves the installed copy's root directory containing VERSION.json across Windows and macOS .app bundle layouts. */
+export function resolveInstallRoot(fromDir: string, platform: NodeJS.Platform = process.platform, envRoot?: string): string {
+  if (envRoot) return envRoot;
+  const fiveUp = resolve(fromDir, '..', '..', '..', '..', '..');
+  if (platform === 'darwin') {
+    const fourUp = resolve(fromDir, '..', '..', '..', '..');
+    const threeUp = resolve(fromDir, '..', '..', '..');
+    const candidates = [threeUp, fourUp, join(fiveUp, 'Contents', 'Resources'), fiveUp];
+    for (const candidate of candidates) {
+      if (existsSync(join(candidate, 'VERSION.json'))) return candidate;
+    }
+    return fourUp;
+  }
+  return fiveUp;
+}
+
+export interface MacDmgUpdateResult {
+  status: 'downloaded';
+  installerPath: string;
+  message: string;
+}
+
+/** Verifies that a downloaded macOS .dmg exists on disk and matches the signed manifest SHA-256 without executing it. */
+export function verifyMacDmgUpdate(installerPath: string, expectedSha256: string): MacDmgUpdateResult {
+  if (!installerPath.toLowerCase().endsWith('.dmg')) {
+    throw new Error('Expected a verified macOS .dmg installer package');
+  }
+  if (!existsSync(installerPath) || statSync(installerPath).size === 0) {
+    throw new Error('The downloaded macOS DMG file is missing');
+  }
+  const actualSha256 = createHash('sha256').update(readFileSync(installerPath)).digest('hex');
+  if (actualSha256 !== expectedSha256.toLowerCase()) {
+    rmSync(installerPath, { force: true });
+    throw new Error('The downloaded macOS DMG failed SHA-256 verification and was deleted');
+  }
+  return {
+    status: 'downloaded',
+    installerPath,
+    message: 'Verified macOS DMG downloaded; open the DMG to replace NAS Agent Pro.app while preserving Keychain identity and settings.',
+  };
+}
+
 /**
  * Starts a verified installer over the installed copy and returns at once. The installer replaces the program folders, including the
  * Node runtime this very command runs on, so the command cannot wait for it: it notes what it started, and the outcome is settled on
@@ -292,6 +335,9 @@ const startDetached: InstallerStarter = (file, args) => { spawn(file, args, { de
  * (scripts/installer-kit/Common.cs); it never touches data, settings or the device identity.
  */
 export function startInstaller(installer: string, installRoot: string, stateDir: string, version: string, start: InstallerStarter = startDetached, now: Date = new Date()): void {
+  if (installer.toLowerCase().endsWith('.dmg')) {
+    throw new Error('macOS DMG packages cannot be started with the Windows silent installer; open the verified DMG to replace NAS Agent Pro.app.');
+  }
   if (!existsSync(installer) || statSync(installer).size === 0) throw new Error('The installer file is missing');
   writeFileSync(join(stateDir, UPDATE_PENDING_FILE), JSON.stringify({ version, startedAt: now.toISOString() }), { mode: 0o600 });
   // The folder is one argument, spaces included; the installer reads everything after "/D=" (scripts/installer-kit/Setup.cs).

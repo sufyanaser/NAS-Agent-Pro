@@ -1,5 +1,6 @@
 // What the window knows about the daemon it follows, and what is wrong with the picture. Pure functions: the main process fills the facts, the
 // renderer shows them. Nothing here decides anything; a mismatch is reported, never "fixed" by the window.
+import type { PermissionsInfo } from './contracts.js';
 
 export const DIAGNOSTIC_ISSUES = ['config-differs', 'version-mismatch', 'commit-mismatch', 'event-protocol', 'no-instance', 'instance-unreachable'] as const;
 export type DiagnosticIssue = (typeof DIAGNOSTIC_ISSUES)[number];
@@ -9,8 +10,8 @@ export interface DaemonIdentity {
   eventVersion: number; protocolVersion: number;
   /** The central Developer Mode policy as the daemon reports it on /health; absent for a daemon that does not have it. */
   developerMode?: { available: boolean; active: boolean; expiresAt?: string };
-  /** Which permissions the daemon runs with (the approved policy's digest, or config.json); absent for a daemon that does not report it. */
-  permissions?: { source: 'config' | 'policy'; digest?: string; error?: string };
+  /** Which permissions the daemon runs with (the approved policy's digest, config.json, or lockdown); absent for a daemon that does not report it. */
+  permissions?: PermissionsInfo;
 }
 
 export interface DaemonDiagnostics {

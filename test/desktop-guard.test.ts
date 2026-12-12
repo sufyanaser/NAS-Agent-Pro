@@ -8,7 +8,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { runComputerTask } from '../src/computer-use.js';
 import { loadConfig } from '../src/config.js';
 import { DesktopHost } from '../src/desktop-host.js';
-import { appsAt, clearStop, decideApproval, listApprovals, readStop, tierFor } from '../src/desktop-guard.js';
+import { appsAt, clearStop, decideApproval, ensureApprovalTable, listApprovals, readStop, stopFile, tierFor } from '../src/desktop-guard.js';
 import { ComputerFacade, VisionFacade } from '../src/interactive.js';
 import { ExecutionPolicy } from '../src/policy.js';
 import { openStore } from '../src/store.js';
@@ -65,6 +65,22 @@ const withRoot = async (run: (root: string) => Promise<void> | void) => {
   const root = mkdtempSync(join(tmpdir(), 'nas-guard-test-'));
   try { await run(root); } finally { rmSync(root, { recursive: true, force: true }); }
 };
+
+test('pending approvals remain visible behind recent decided history; a second decision cannot replace the first', () => withRoot((root) => {
+  const db = openStore(join(root, 'state'));
+  try {
+    ensureApprovalTable(db);
+    const insert = db.prepare('INSERT INTO desktop_approvals (id, origin, action, detail, args_sha, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const now = Date.now();
+    insert.run('old-pending', 'remote', 'test', 'test', 'hash', 'pending', new Date(now - 120_000).toISOString());
+    for (let i = 0; i < 60; i++) insert.run(`decided-${i}`, 'remote', 'test', 'test', 'hash', 'denied', new Date(now - 60_000 + i).toISOString());
+    insert.run('expired-pending', 'remote', 'test', 'test', 'hash', 'pending', new Date(now - 20 * 60_000).toISOString());
+    assert.deepEqual(listApprovals(db, true).map((entry) => entry.id), ['old-pending']);
+    assert.equal(decideApproval(db, 'old-pending', false).status, 'denied');
+    assert.throws(() => decideApproval(db, 'old-pending', true), /already denied/);
+    assert.deepEqual(listApprovals(db, true), []);
+  } finally { db.close(); }
+}));
 
 test('tiers: the PC keeps today\'s rights by default, a remote client gets observe unless granted more, and never above the PC', () => withRoot((root) => {
   const local = configFor(root, { enabled: true, allowedApps: ['notepad.exe', 'mspaint.exe'], apps: { 'mspaint.exe': 'observe' } }, { 'notepad.exe': 'manage', 'mspaint.exe': 'manage' });
@@ -140,6 +156,15 @@ test('a remote launch waits for the owner: approval_required, approved once on t
     assert.ok(audit.some((row) => row.tool === 'desktop:approval' && /approved by the owner/.test(row.detail)));
     assert.ok(audit.some((row) => row.tool === 'desktop:launch' && row.detail.includes(`approval ${id}`)));
   } finally { await fx.close(); }
+}));
+
+test('a present stop marker is fail-closed even if its contents claim otherwise', () => withRoot((root) => {
+  writeFileSync(stopFile(root), JSON.stringify({ stopped: false, reason: 'test' }));
+  assert.equal(readStop(root).stopped, true);
+  writeFileSync(stopFile(root), 'invalid JSON');
+  assert.equal(readStop(root).stopped, true);
+  clearStop(root);
+  assert.equal(readStop(root).stopped, false);
 }));
 
 test('the emergency stop refuses every desktop call from every connection and the computer_task job, until the owner resumes', async () => withRoot(async (root) => {

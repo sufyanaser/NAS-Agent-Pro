@@ -1,6 +1,6 @@
-# Official Release Build Matrix — attaches macOS ARM64 & Intel x64 DMGs to a published GitHub Release tag (v*).
+# Official Release Build Matrix — builds macOS ARM64 & Intel x64 DMGs for release tags and attaches only to unpublished drafts.
 # Windows Stable installers are built & Authenticode-signed on the publisher's signing PC; this workflow builds the macOS DMGs
-# on GitHub's macos-14 runner (signed & notarized automatically when Apple Developer secrets are configured, ad-hoc otherwise).
+# on GitHub's macos-latest runner. Stable/Beta artifacts require verified signing and notarization; never replace published assets.
 name: release-macos
 
 on:
@@ -15,23 +15,117 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-macos-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  gates:
+    name: release gates (tag, lint, typecheck, tests, security)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the runner temporary directory
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify release tag matches package.json version
+        shell: pwsh
+        env:
+          TARGET_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $rootVer = node -p "require('./package.json').version"
+          $uiVer = node -p "require('./ui/package.json').version"
+          if ($rootVer -ne $uiVer) { throw "Version mismatch: package.json=$rootVer vs ui/package.json=$uiVer" }
+          $expected = "v$rootVer"
+          if ($env:TARGET_TAG -ne $expected) { throw "Release tag '$($env:TARGET_TAG)' does not match expected '$expected'" }
+          Write-Output "Verified release tag $expected matches package.json and ui/package.json"
+
+      - name: Install dependencies (locked)
+        run: |
+          npm ci
+          npm --prefix ui ci
+          npm --prefix relay ci
+
+      - name: Verify source version consistency
+        run: node scripts/check-version-sync.mjs
+
+      - name: Secret scan (tracked files and all history)
+        run: |
+          node scripts/secret-scan.mjs --self-test
+          node scripts/secret-scan.mjs
+
+      - name: Dependency audit (production dependencies, high and critical)
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm --prefix ui audit --omit=dev --audit-level=high
+          npm --prefix relay audit --omit=dev --audit-level=high
+
+      - name: Package content gate (self-test)
+        run: node scripts/release-kit/content-gate.mjs --self-test
+
+      - name: Daemon lint, typecheck, tests
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          node scripts/check-version-sync.mjs --require-build-info
+
+      - name: Relay typecheck, portal QA and local workerd tests
+        run: |
+          npm --prefix relay run typecheck
+          npm --prefix relay run test:portal
+          cd relay && node test/run-e2e.mjs
+
+      - name: Fetch official brand assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'nasai-brand'
+          gh release download brand-assets -R $env:GITHUB_REPOSITORY -p nasai-brand.zip -D $env:RUNNER_TEMP --clobber
+          Expand-Archive -Path (Join-Path $env:RUNNER_TEMP 'nasai-brand.zip') -DestinationPath $dir -Force
+          "NASAI_ASSETS=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Window lint, typecheck, tests
+        run: |
+          npm --prefix ui run lint
+          npm --prefix ui run typecheck
+          npm --prefix ui run test
+
   build-macos:
     name: macOS DMG (${{ matrix.arch }})
+    needs: gates
     runs-on: macos-latest
     timeout-minutes: 60
+    environment: production-macos
+    permissions:
+      contents: write
+    env:
+      APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+      APPLE_NOTARY_PROFILE: nas-agent-notary
     strategy:
       fail-fast: false
       matrix:
         arch: [arm64, x64]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Fetch official brand assets
         env:
@@ -51,19 +145,55 @@ jobs:
           npm ci
           npm --prefix ui ci
 
+      - name: Prepare ephemeral macOS signing keychain
+        shell: bash
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in CERTIFICATE_BASE64 CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD APPLE_SIGNING_IDENTITY; do
+            if [ -z "${!name:-}" ]; then
+              echo "Stable macOS signing prerequisite missing: $name" >&2
+              exit 1
+            fi
+          done
+          umask 077
+          keychain="$RUNNER_TEMP/nas-agent-signing.keychain-db"
+          cert="$RUNNER_TEMP/nas-agent-signing.p12"
+          trap 'rm -f "$cert"' EXIT
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 -D > "$cert"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -s "$keychain"
+          security import "$cert" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          xcrun notarytool store-credentials "$APPLE_NOTARY_PROFILE" --keychain "$keychain" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          echo "APPLE_NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
       - name: Build macOS DMG (${{ matrix.arch }})
         run: node scripts/build-macos.mjs --arch ${{ matrix.arch }} --channel stable --out release
 
-      - name: Attach DMG to GitHub Release (if release exists)
+      - name: Attach DMG to an unpublished draft only
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if gh release view "$TARGET_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TARGET_TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != "true" ]; then
+              echo "Refusing to modify published release $TARGET_TAG; retaining CI artifacts only."
+              exit 0
+            fi
             gh release upload "$TARGET_TAG" -R "$GITHUB_REPOSITORY" \
               release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg \
-              release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg.sha256 \
-              --clobber
+              release/NAS-Agent-Pro-*-mac-${{ matrix.arch }}.dmg.sha256
           else
             echo "Release $TARGET_TAG does not exist yet; keeping artifacts only."
           fi

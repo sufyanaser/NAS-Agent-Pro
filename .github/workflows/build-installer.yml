@@ -69,8 +69,13 @@ jobs:
           version=$(node -p "require('./package.json').version")
           sha=$(git rev-parse HEAD)
           setup="release/NAS-Agent-Pro-Setup-${version}.exe"
-          cp "${setup}.sha256" latest-build.sha256 2>/dev/null || sha256sum "$setup" | awk '{print $1"  NAS-Agent-Pro-Setup-latest.exe"}' > latest-build.sha256
           cp "$setup" NAS-Agent-Pro-Setup-latest.exe
+          if [ -f "${setup}.sha256" ]; then
+            awk '{print $1 "  NAS-Agent-Pro-Setup-latest.exe"}' "${setup}.sha256" > latest-build.sha256
+          else
+            sha256sum NAS-Agent-Pro-Setup-latest.exe > latest-build.sha256
+          fi
+          sha256sum -c latest-build.sha256
           printf 'channel=developer\ncommit=%s\nversion=%s\nsigned=false\n' "$sha" "$version" > latest-build.txt
           gh release delete latest-build --yes --cleanup-tag 2>/dev/null || true
           gh release create latest-build --prerelease --target "$sha" --title "Developer build (unsigned, not for general use)" \

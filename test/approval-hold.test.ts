@@ -1,3 +1,4 @@
+import { finishedShell } from './shell-run.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,7 @@ function fixture(): { root: string; work: string; config: Config; cleanup: () =>
   const root = mkdtempSync(join(tmpdir(), 'nas-hold-test-'));
   const work = join(root, 'work');
   mkdirSync(work);
-  const config: Config = { stateDir: join(root, 'state'), readRoots: [root], writeRoots: [root], pollMs: 50, mcpServers: [], shell: { enabled: true, timeoutMs: 20_000 } };
+  const config: Config = { stateDir: join(root, 'state'), readRoots: [root], writeRoots: [root], pollMs: 50, mcpServers: [], shell: { enabled: true, timeoutMs: 120_000 } };
   return { root, work, config, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -67,7 +68,8 @@ test('held shell: an approval never ends the call as an error; it runs in the sa
     assert.equal((await sessions.awaitApproval(approvalId, 10)).status, 'approved');
     assert.ok(Date.now() - waitStarted < 5_000, 'the wait ends at the decision, not at its limit');
     const done = await sessions.shellHeld(session.id, risky, 15, approvalId);
-    assert.ok(!('pending' in done) && done.status === 'succeeded');
+    assert.ok(!('pending' in done));
+    assert.equal((await finishedShell(sessions, done)).status, 'succeeded');
     assert.equal(existsSync(victim), false);
 
     // Approved while the first call is held: the script runs in that same call, no second call needed.
@@ -77,7 +79,7 @@ test('held shell: an approval never ends the call as an error; it runs in the sa
     const same = await sessions.shellHeld(session.id, secret, 15);
     stop();
     assert.ok(!('pending' in same), 'ran in the held call');
-    assert.match(same.output, /KEY=value/);
+    assert.match((await finishedShell(sessions, same)).output, /KEY=value/);
 
     // Denied while held: a refusal with the reason, not a pending request.
     stop = ownerDecides(db, false);

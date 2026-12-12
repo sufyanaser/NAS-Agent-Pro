@@ -3,7 +3,7 @@
   "name": "NAS Agent Pro",
   "short_name": "2NAS",
   "publisher": "NAS CodeWorks",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Local execution platform for Windows and macOS connecting ChatGPT to authorized workspaces, Git, sessions, browser, and desktop applications via MCP and OAuth 2.1.",
   "website_url": "https://agent.nascw.net",
   "activation_url": "https://agent.nascw.net/activate",
@@ -16,12 +16,12 @@
   "mcp": {
     "transport": "streamable-http",
     "endpoint": "https://agent.nascw.net/mcp",
-    "protocol_versions": ["2026-07-28", "2025-06-18", "2025-03-26"]
+    "protocol_versions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
   },
   "authentication": {
     "type": "oauth2.1",
     "pkce": "S256",
-    "protected_resource_metadata": "https://agent.nascw.net/.well-known/oauth-protected-resource",
+    "protected_resource_metadata": "https://agent.nascw.net/.well-known/oauth-protected-resource/mcp",
     "authorization_server_metadata": "https://agent.nascw.net/.well-known/oauth-authorization-server",
     "authorization_url": "https://agent.nascw.net/authorize",
     "token_url": "https://agent.nascw.net/token",

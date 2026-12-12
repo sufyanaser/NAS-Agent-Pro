@@ -92,9 +92,44 @@ function hasDeviceIdentity(configPath: string, stateDir: unknown): boolean {
 export function readConfigFlags(configPath: string, projectRoot: string): ConfigFlags {
   const raw = JSON.parse(readFileSync(configPath, 'utf8')) as unknown;
   if (!isObject(raw)) throw new Error('The daemon configuration is not a JSON object.');
-  const remote = isObject(raw.remote) ? raw.remote : null;
+  let effectiveRaw: Record<string, unknown> = raw;
+  let permissionsError: string | undefined;
+  let hasApprovedPolicy = false;
+  const stateDir = typeof raw.stateDir === 'string' && raw.stateDir.length > 0 ? resolve(dirname(configPath), raw.stateDir) : null;
+  if (stateDir) {
+    const permPath = join(stateDir, 'permissions.json');
+    if (existsSync(permPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(permPath, 'utf8')) as unknown;
+        if (!isObject(parsed) || parsed.version !== 1 || !isObject(parsed.policy) || parsed.policy.version !== 1) {
+          permissionsError = 'permissions.json has an invalid format.';
+        } else {
+          const policy = parsed.policy;
+          const merged: Record<string, unknown> = { ...raw };
+          for (const key of ['readRoots', 'writeRoots', 'shell', 'commands', 'computerUse', 'bridge'] as const) {
+            if (policy[key] !== undefined) merged[key] = policy[key];
+            else delete merged[key];
+          }
+          if (isObject(policy.remote) || isObject(raw.remote)) {
+            const baseRemote = isObject(raw.remote) ? { ...raw.remote } : {};
+            const policyRemote = isObject(policy.remote) ? policy.remote : {};
+            for (const key of ['readRoots', 'writeRoots', 'allowedKinds', 'interactive'] as const) {
+              if (policyRemote[key] !== undefined) baseRemote[key] = policyRemote[key];
+              else if (policy.remote !== undefined) delete baseRemote[key];
+            }
+            merged.remote = baseRemote;
+          }
+          effectiveRaw = merged;
+          hasApprovedPolicy = true;
+        }
+      } catch (error) {
+        permissionsError = error instanceof Error ? error.message.slice(0, 300) : 'permissions.json could not be parsed.';
+      }
+    }
+  }
+  const remote = isObject(effectiveRaw.remote) ? effectiveRaw.remote : null;
   const interactive = remote && isObject(remote.interactive) ? remote.interactive : {};
-  const computer = isObject(raw.computerUse) ? raw.computerUse : {};
+  const computer = isObject(effectiveRaw.computerUse) ? effectiveRaw.computerUse : {};
   let relayHost: string | null = null;
   if (remote && typeof remote.relayUrl === 'string') { try { relayHost = new URL(remote.relayUrl).host; } catch { relayHost = null; } }
   const cliPath = cliPathOf(projectRoot);
@@ -106,6 +141,17 @@ export function readConfigFlags(configPath: string, projectRoot: string): Config
       commands: list(interactive.commands), desktop: tierMap(interactive.desktop),
     },
     computerUse: { enabled: computer.enabled === true, allowedApps: list(computer.allowedApps), screenCapture: computer.screenCapture === true, manage: computer.manage === true, apps: tierMap(computer.apps) },
+    ...(hasApprovedPolicy ? {
+      shell: { enabled: isObject(effectiveRaw.shell) && effectiveRaw.shell.enabled === true },
+      bridge: { enabled: isObject(effectiveRaw.bridge) && effectiveRaw.bridge.enabled === true },
+      roots: {
+        localRead: list(effectiveRaw.readRoots),
+        localWrite: list(effectiveRaw.writeRoots),
+        remoteRead: list(remote?.readRoots),
+        remoteWrite: list(remote?.writeRoots),
+      },
+    } : {}),
+    ...(permissionsError ? { permissionsError } : {}),
   };
 }
 

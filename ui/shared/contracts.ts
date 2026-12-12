@@ -16,6 +16,15 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 
 export type JobOrigin = 'local' | 'remote';
 
+export type PermissionsSource = 'config' | 'approved' | 'lockdown';
+export interface PermissionsInfo {
+  source: PermissionsSource;
+  digest?: string;
+  approvedAt?: string;
+  error?: string;
+  lockdown?: boolean;
+}
+
 export type AgentEvent =
   | { type: 'daemon.started'; at: string; pid: number }
   | { type: 'daemon.stopping'; at: string }
@@ -24,6 +33,7 @@ export type AgentEvent =
   | { type: 'task.requeued'; at: string; id: string; kind: JobKind; status: JobStatus; reason: string }
   | { type: 'halt.changed'; at: string; halted: boolean }
   | { type: 'relay.changed'; at: string; connected: boolean }
+  | { type: 'permissions.changed'; at: string; source: PermissionsSource; digest?: string; error?: string; lockdown?: boolean }
   // Session runs and requests waiting for the owner (src/events.ts, added 2026-11-26): what the live monitor shows.
   | ({ type: 'run.started'; at: string; id: string; sessionId: string; origin: JobOrigin; command: string; workspace: string; detail: string } & RunContext & { via?: RunVia })
   | { type: 'run.output'; at: string; id: string; tail: string }
@@ -72,6 +82,16 @@ export function parseAgentEvent(value: unknown): AgentEvent | null {
         ? { type: 'task.requeued', at, id: raw.id, kind: raw.kind, status: raw.status, reason: raw.reason } : null;
     case 'halt.changed': return typeof raw.halted === 'boolean' ? { type: 'halt.changed', at, halted: raw.halted } : null;
     case 'relay.changed': return typeof raw.connected === 'boolean' ? { type: 'relay.changed', at, connected: raw.connected } : null;
+    case 'permissions.changed': {
+      const source = raw.source === 'policy' ? 'approved' : raw.source;
+      if (source !== 'config' && source !== 'approved' && source !== 'lockdown') return null;
+      return {
+        type: 'permissions.changed', at, source,
+        ...(typeof raw.digest === 'string' && /^[a-f0-9]{64}$/.test(raw.digest) ? { digest: raw.digest } : {}),
+        ...(typeof raw.error === 'string' && raw.error.length > 0 ? { error: raw.error.slice(0, 300) } : {}),
+        ...(typeof raw.lockdown === 'boolean' ? { lockdown: raw.lockdown } : {}),
+      };
+    }
     case 'run.started':
       return isString(raw.id) && isString(raw.sessionId) && isOrigin(raw.origin) && isString(raw.command) && isText(raw.workspace) && isText(raw.detail)
         ? { type: 'run.started', at, id: raw.id, sessionId: raw.sessionId, origin: raw.origin, command: raw.command, workspace: raw.workspace, detail: raw.detail, ...contextOf(raw),

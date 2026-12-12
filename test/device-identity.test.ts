@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -172,6 +172,19 @@ test('a key that cannot be unwrapped names the owner-run way out and is not repl
   const broken: KeyProtector = { name: 'test-xor', protect: xor.protect, unprotect: () => { throw new Error('Windows could not unprotect the device key'); } };
   assert.throws(() => loadOrCreateIdentity(dir, broken), (error: Error) => error.message.includes('could not unprotect') && error.message.includes('remote-reset-identity yes') && error.message.includes(RESET_HINT));
   assert.equal(loadOrCreateIdentity(dir, xor).deviceId, before, 'the identity is still the same one');
+});
+
+test('replacing an identity with equal size and modification time changes its stamp', () => {
+  const dir = stateDir();
+  const file = join(dir, DEVICE_IDENTITY_FILE);
+  const time = new Date('2026-12-08T10:00:00Z');
+  writeFileSync(file, 'first');
+  utimesSync(file, time, time);
+  const before = identityStamp(dir);
+  resetIdentity(dir);
+  writeFileSync(file, 'other');
+  utimesSync(file, time, time);
+  assert.notEqual(identityStamp(dir), before);
 });
 
 test('a reset sets the identity aside without deleting it, and the next start makes a different one', () => {

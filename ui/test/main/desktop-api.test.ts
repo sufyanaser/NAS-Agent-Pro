@@ -159,6 +159,7 @@ describe('parsers', () => {
     expect(remote.pendingApprovals).toBeNull();
     expect(parseDesktopStatus({ host: {}, pendingApprovals: {} }).pendingApprovals).toEqual([]);
     expect(parseDesktopStatus({ host: {} }).stop).toBeNull();
+    expect(parseDesktopStatus({ controlAvailable: false, restartRequired: true, host: {}, stop: { stopped: true }, pendingApprovals: [] })).toMatchObject({ controlAvailable: false, restartRequired: true, stop: { stopped: true }, pendingApprovals: [] });
     expect(() => parseDesktopStatus([])).toThrow(/desktop_status/);
     expect(parseStop({ stopped: false })).toEqual({ stopped: false, at: null, by: null, reason: null });
   });

@@ -1,5 +1,44 @@
 # NAS Agent Pro — current status
 
+## 2026-12-12 — Claude on release/0.4.2 — macOS bundle symlink root cause
+
+CI 48902344205 (45f32d2): Windows package and checks PASS; macOS arm64 and x64 FAIL at the new symlink gate. Six `node_modules/.bin` links in `Contents/Resources/daemon` pointed to absolute paths in `release/.build-mac-*`. Cause: npm writes them as relative links and @electron/packager copies `--extra-resource` with fs-extra, which resolves link targets to absolute paths. Fix: `npm ci --no-bin-links` in `scripts/build-macos.mjs` (no runtime use of `.bin`; no install scripts in runtime dependencies). Gate and both `codesign --verify --deep --strict` unchanged. Windows build unchanged.
+
+Stable is BLOCKED by owner-only gates: (1) the repository has no secrets, variables or `production-macos` environment, so Developer ID signing and notarization cannot run (`release.yml` needs APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD); (2) clean-VM install and upgrade (policy line 174) needs Windows Sandbox, which is disabled (Containers-DisposableClientVM and Microsoft-Hyper-V-All = Disabled; hypervisor present). Enabling it needs the owner's UAC and a restart. Nothing merged, tagged, published or deployed.
+
+## 2026-12-12 — Codex on release/0.4.2 — Identity change detection and CI diagnostics
+
+Run 48892362643 FAIL on Windows 2022 with the same shell timeouts. Returned gates to windows-latest, preflight native PowerShell and record failure-only timings without output or credentials. Fixed an additional CLI identity reset regression by checking file identity plus nanosecond modification time and size. Added an equal-time equal-size regression test. PASS actionlint, lint, typecheck, engine 328/328. Updated RELEASE_VALIDATION.md to distinguish 6656059 from later sources. Live verification still blocked because it halts the active queue. This commit is for CI on the test branch only. Check the next run before re-signing.
+
+## 2026-12-12 — Codex on release/0.4.2 — Windows CI and signed staging evidence
+
+6656059 only: signed four timestamped Windows files and portable contents, verified SHA-256, staged version, pinned publisher and Ed25519. Packaged profile PASS 22/22. Previous 0.4.1 updater PASS via local HTTPS update-check, three negative cases via local files, and approved desktop policy persistence in an isolated fixture. No live settings changed. Sandbox kit release/Staging-0.4.2 created locally. XML, script syntax and temporary TLS probe PASS. Guest install/upgrade, live approvals, uninstall and connector NOT VERIFIED. Owner chose to leave Sandbox disabled.
+
+CI 48891182017 FAIL twice: three shell tests, outstanding processes at teardown and timed-out run. Test the Windows Server 2022 gate with native pwsh and failure propagation in both workflows. No timeout, product or test changes. actionlint and affected local tests PASS 10/10. Included in this CI commit. Next check new CI and rebuild from accepted SHA before publication. Test branch only.
+
+## 2026-12-12 — Codex on develop — 0.4.2 local release candidate
+
+Integrated the pending recovery, portal and release changes. Moved runner.temp out of job env in CI and release workflows (actionlint reproduced the invalid context on 4587887 and passes locally). Added local app proposals, removal and tier limits under digest approval. Newly granted apps no longer inherit manage. Isolated Windows PowerShell signature checks from PowerShell 7 modules. No live policy changes.
+
+PASS locked installs and production audits (all three), lint, typecheck, engine 327/327, UI verify 562/562, relay typecheck and E2E 134/134, portal 47/47, version/build-info, content self-test, secret scan and diff check. Initial signature module and UI textbox failures fixed and rerun. Source commit includes this entry. NOT VERIFIED visual RTL, installed approvals and live remote verification (verify-remote calls halt). Next build signed candidate and verify in isolation. Hypervisor present, Hyper-V and Sandbox disabled. No push or deployment.
+
+## 2026-12-11 (2) — Flagship Website Redesign Preview Ready (Antigravity, branch `develop`, NOT deployed to production)
+
+- **Scope:** Full flagship product website rebuild for `https://agent.nascw.net/` inside `relay/src/portal.ts`, `relay/src/portal-styles.ts`, `relay/src/portal-demo.ts`, `relay/src/portal-assets.ts`, and `relay/scripts/sync-portal-assets.mjs`. Zero changes to `relay/src/index.ts`, OAuth 2.1/PKCE, `/mcp`, `/authorize`, `/device/*`, `/admin/*`, `/health`, `/updates`, or private data handling.
+- **Canonical App Icon Provenance (VERIFIED):** Sourced directly unmodified from `ui/build/nas-agent-pro.ico` (SHA-256 `618d0c4db6642ada9099e630d991e4501509ec9a3799f67a13c6c19c2b9ce44a`, commit `37c042a`, compiled into `NAS Agent Pro UI.exe`, `NAS Agent Pro.exe`, `Setup.exe`, `Uninstall.exe`; 256px slice visually verified identical to `ui/public/nasai/nasai-app-icon.png` / `H:\Projects\NASai\assets\brand\nasai-app-icon.png`). Served unmodified at `/favicon.ico`, `/favicon.png` (48px), `/icon.png` (256px), `/apple-touch-icon.png` (256px), `/site.webmanifest`, and composited cleanly into `/og-image.png` (1200×630).
+- **PASS (verified locally against `wrangler dev --local` preview on `http://127.0.0.1:8788`):**
+  - `npm run typecheck`, `npm run lint`, `npm --prefix relay run typecheck`, `node scripts/secret-scan.mjs`: **PASS**.
+  - `relay/test/run-e2e.mjs` (all 5 workerd suites: 18 + 50 + 53 + 8 + 3 = 132 assertions): **PASS**.
+  - Route regression matrix: **28/28 PASS** (all HTML pages EN/AR, `/updates`, `/health`, `/.well-known/oauth-authorization-server`, all icon/OG/manifest/JS/proof-JPG assets, `POST /device/register` `403`, `POST /device/enroll/challenge` `400`).
+  - Responsive matrix (`360`, `390`, `768`, `1024`, `1440`, `1920` × EN/AR): **12/12 PASS** (0px horizontal overflow, 0 console/page errors, 0 broken images).
+  - Interactive QA: **6/6 PASS** (Hero sandbox demo client switcher + 4 scenarios + Approval Gate Approve/Deny/Timeout with 0 backend calls, Integration & OS tabs mouse+keyboard Arrow/Home/End, Copy URL button + clipboard, EN↔AR switch + subpage persistence, mobile drawer toggle + Escape close).
+  - Accessibility (`a.skip`, landmarks, single `h1`, visible focus ring), `prefers-reduced-motion: reduce`, internal link crawl (13/13): **PASS**.
+  - Typography upgrade: Desktop EN `H1 = 69.6px` (vs old `30.4px`), `H2 = 48.8px` (vs `19.52px`); AR `H1 = 58.4px`, `H2 = 42.4px`. Lab vitals on local preview: `LCP = 652ms`, `CLS = 0.0051` (lab only; not field CrUX).
+- **NOT VERIFIED / PENDING OWNER APPROVAL:**
+  - Production Cloudflare Worker deployment (`wrangler deploy`) and GitHub push are **HELD** pending explicit owner approval of the preview.
+  - Real-device mobile Safari/iOS testing, production CDN field Core Web Vitals (CrUX), clean-PC Windows install, physical macOS hardware verification, commercial Windows CA signing, and Apple Notarization remain `NOT VERIFIED`.
+- **Next:** Owner inspects before/benchmark/after screenshots (or runs `npx wrangler dev --local --ip 127.0.0.1 --port 8788 --var PUBLIC_ORIGIN:http://127.0.0.1:8788` in `relay/`) and approves pushing + deploying `relay/` to `https://agent.nascw.net/`.
+
 ## 2026-12-11 — v0.4.1 Production Release, agent.nascw.net Live Portal & Cross-Platform Distribution (Antigravity, branches `develop` & `main`)
 
 - **Published & Live:**

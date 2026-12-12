@@ -116,10 +116,11 @@ describe('readLiveInstance, fetchHealth, readAppBuild', () => {
       server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port));
     });
     const digest = 'c'.repeat(64);
-    expect((await fetchHealth(await answer({ source: 'policy', digest, approvedAt: '2026-12-01T10:00:00.000Z', tools: { git: true }, readRoots: 2 })))?.permissions).toEqual({ source: 'policy', digest });
+    expect((await fetchHealth(await answer({ source: 'policy', digest, approvedAt: '2026-12-01T10:00:00.000Z', tools: { git: true }, readRoots: 2 })))?.permissions).toEqual({ source: 'approved', digest, approvedAt: '2026-12-01T10:00:00.000Z' });
     expect((await fetchHealth(await answer({ source: 'config' })))?.permissions).toEqual({ source: 'config' });
     expect((await fetchHealth(await answer({ source: 'config', error: 'the approved permissions file was changed after approval' })))?.permissions).toEqual({ source: 'config', error: 'the approved permissions file was changed after approval' });
-    expect((await fetchHealth(await answer({ source: 'policy', digest: 'short' })))?.permissions).toEqual({ source: 'policy' });
+    expect((await fetchHealth(await answer({ source: 'policy', digest: 'short' })))?.permissions).toEqual({ source: 'approved' });
+    expect((await fetchHealth(await answer({ source: 'lockdown', lockdown: true, error: 'damaged' })))?.permissions).toEqual({ source: 'lockdown', lockdown: true, error: 'damaged' });
     expect((await fetchHealth(await answer({ source: 'other' })))?.permissions).toBeUndefined();
     expect((await fetchHealth(await answer(undefined)))?.permissions).toBeUndefined();
   });

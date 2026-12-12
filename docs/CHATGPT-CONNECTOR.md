@@ -40,10 +40,12 @@ Known gaps: Uninstall does not call `/device/unregister`; an existing install ke
 | Field in ChatGPT | Value |
 |---|---|
 | Name | NAS Agent Pro |
-| MCP server URL | `https://nas-agent-relay.sufianaser.workers.dev/mcp` |
+| MCP server URL | `https://agent.nascw.net/mcp` (legacy hostname `https://nas-agent-relay.sufianaser.workers.dev/mcp` remains accepted as a secondary origin) |
+| Protected Resource Metadata | `https://agent.nascw.net/.well-known/oauth-protected-resource/mcp` (`resource_name`: `NAS Agent Pro (2NAS)`, `scopes_supported`: `["mcp:use"]`) |
+| Authorization Server Metadata | `https://agent.nascw.net/.well-known/oauth-authorization-server` |
 | Authentication | OAuth (ChatGPT registers itself; no client id or secret to enter) |
 | Scopes | leave the default (the server advertises `mcp:use`) |
-| Approval | on the PC, in `G:\PROJECTS\NAS Agent Pro`: `npm run cli -- remote-approve <CODE> --config data\config.json` |
+| Approval | open NAS Agent Pro → Connect and approve the 8-character code (or on CLI: `npm run cli -- remote-approve <CODE> --config data\config.json`) |
 
 Before you start, on the PC (both should look like this; the daemon is a scheduled task that starts at sign-in):
 
@@ -60,9 +62,9 @@ Requirements are from OpenAI's "Authentication" page for MCP servers and the cus
 
 | Requirement | Status |
 |---|---|
-| Public HTTPS MCP endpoint, Streamable HTTP | `https://nas-agent-relay.sufianaser.workers.dev/mcp`. Initialize answered at protocol versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05; MCP `2026-07-28` (`server/discover`, `tools/list`, `tools/call`) verified by `verify-chatgpt-readiness.mjs` (35/35); `notifications/initialized` returns 202; `ping`, unknown methods and `tools/list` behave; `GET /mcp` answers 405 (the optional server-to-client stream is not offered). |
-| `401` with `WWW-Authenticate` pointing at the protected-resource metadata | Yes, with `resource_metadata`. |
-| Protected-resource metadata: `resource`, `authorization_servers` | Yes. |
+| Public HTTPS MCP endpoint, Streamable HTTP | `https://agent.nascw.net/mcp` (legacy `https://nas-agent-relay.sufianaser.workers.dev/mcp` also recognized). Initialize answered at protocol versions 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05; MCP `2026-07-28` (`server/discover`, `tools/list`, `tools/call`) verified by `verify-chatgpt-readiness.mjs` (35/35); `notifications/initialized` returns 202; `ping`, unknown methods and `tools/list` behave; `GET /mcp` answers 405 (the optional server-to-client stream is not offered). |
+| `401` with `WWW-Authenticate` pointing at the protected-resource metadata | Yes, with `resource_metadata` pointing to `/.well-known/oauth-protected-resource/mcp`. |
+| Protected-resource metadata: `resource`, `resource_name`, `authorization_servers`, `scopes_supported` | Yes, served at `https://agent.nascw.net/.well-known/oauth-protected-resource/mcp` with `resource_name: "NAS Agent Pro (2NAS)"` and `scopes_supported: ["mcp:use"]`. |
 | Authorization-server metadata: `issuer` identical to the listed authorization server, endpoints, S256, `none` client auth | Yes (exact string match checked). |
 | Client registration | Dynamic client registration. Client ID Metadata Documents are not offered (`client_id_metadata_document_supported: false`); ChatGPT supports both. |
 | `resource` on authorization and token requests | Accepted and bound to the token. |
@@ -80,8 +82,8 @@ OpenAI's help article says custom MCP servers have full MCP support on ChatGPT B
 ## Steps (owner)
 
 1. **Done: the OAuth storage fix is deployed** (`docs/OAUTH-INVESTIGATION.md` section 10; rollback target `c8a167a6-6edf-4bcc-965a-0831ee7240e3`). Nothing to do.
-2. In ChatGPT on the web, add a custom MCP server (Settings, then Connectors or Plugins, depending on the current layout). URL: `https://nas-agent-relay.sufianaser.workers.dev/mcp`. Authentication: OAuth. Name: NAS Agent Pro.
-3. ChatGPT registers itself, opens the relay's authorization page, which shows a code like `ABCD-EFGH`. The page waits; nothing completes until you approve on the PC.
+2. In ChatGPT on the web, add a custom MCP server (Settings → Apps / Connectors). URL: `https://agent.nascw.net/mcp`. Authentication: OAuth. Name: NAS Agent Pro.
+3. ChatGPT registers itself and opens `https://agent.nascw.net/authorize` (displaying the official NAS Agent Pro icon and an 8-character code like `ABCD-EFGH`). The page waits; nothing completes until you approve on the PC.
 4. On the PC, in `G:\PROJECTS\NAS Agent Pro`:
 
 ```powershell
@@ -91,6 +93,20 @@ npm run cli -- remote-approve ABCD-EFGH --config data\config.json
    The code expires after ten minutes. The page then finishes the authorization by itself.
 5. Check: `npm run cli -- remote-status --config data\config.json` shows `deviceConnected: true` and `grants: 1`.
 6. Start a new chat, enable the connector for it, and try the prompts below.
+
+## Custom MCP Connector Icon Refresh & Portable Plugin ZIP Package
+
+- **Canonical icon provenance:** `integrations/chatgpt/assets/icon.png` is an unmodified copy of `ui/public/nasai/nasai-app-icon.png` (SHA-256 `85d406b6860631a39e8afb085a80fd63157deb5befac919780966a89f13c9712`). The live relay also serves the canonical favicon/icon suite from `ui/build/nas-agent-pro.ico` (SHA-256 `618d0c4db6642ada9099e630d991e4501509ec9a3799f67a13c6c19c2b9ce44a`) at `/favicon.ico`, `/favicon.png`, `/icon.png`, and on `/authorize`.
+- **Refreshing an existing ChatGPT Custom MCP Connector icon:**
+  1. Ensure the latest relay Worker is deployed to `https://agent.nascw.net`.
+  2. In ChatGPT → **Settings → Apps / Connectors**, point the connector at `https://agent.nascw.net/mcp` (replace any old `workers.dev` entry) and click **Refresh tools** — or remove and re-add the custom connector if ChatGPT caches the prior favicon.
+- **Uploading the OpenAI Portable Agent Plugin ZIP:**
+  1. The portable plugin manifest lives in `integrations/chatgpt/` (`plugin.json`, `mcp.json`, and `assets/icon.png`), declaring `extensions["com.openai"].interface` (`displayName`, `developerName`, `logo`, `composerIcon`, `websiteURL`, `privacyPolicyURL`, `termsOfServiceURL`).
+  2. Package a root-level ZIP containing `plugin.json`, `mcp.json`, and `assets/`:
+     ```powershell
+     Compress-Archive -Path integrations\chatgpt\plugin.json, integrations\chatgpt\mcp.json, integrations\chatgpt\assets -DestinationPath release\nas-agent-pro-chatgpt-plugin.zip -Force
+     ```
+  3. Upload the ZIP in the **OpenAI Developer Platform → Plugins Dashboard** under the NAS CodeWorks publisher account, verify the rendered icon and `https://agent.nascw.net/mcp` OAuth flow, and submit when ready. See `integrations/chatgpt/SUBMISSION.md` for full submission details.
 
 ## First conversation (test script)
 
@@ -110,7 +126,7 @@ If something is refused, the error text says why; that text is the intended beha
 
 | Symptom | Cause and action |
 |---|---|
-| "The NAS Agent PC is offline" (503) | The daemon is not running or the tunnel dropped. `Get-ScheduledTask NASAgentPro-Daemon`; start it. `https://nas-agent-relay.sufianaser.workers.dev/health` should say `deviceConnected: true`. |
+| "The NAS Agent PC is offline" (503) | The daemon is not running or the tunnel dropped. `Get-ScheduledTask NASAgentPro-Daemon`; start it. `https://agent.nascw.net/health` should say `deviceConnected: true`. |
 | 504 after 25 seconds | The PC did not answer in time; a half-open connection. Restart the daemon task. Long commands should be polled with `run_status`, not waited for. |
 | `invalid_token` or 401 on every call | The authorization was revoked or replaced (a global `remote-revoke` kills every grant). Remove and re-add the connector. |
 | `invalid_grant` while connecting | The code was used twice or expired; start the connection again. The library revokes a grant whose code is replayed. |

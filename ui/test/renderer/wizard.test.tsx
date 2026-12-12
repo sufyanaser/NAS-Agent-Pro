@@ -1,113 +1,154 @@
 import type { ControlRequest } from '../../shared/desktop-api';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import gsap from 'gsap';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiReply, ApiRequest } from '../../shared/api';
-import { parseLocalCapabilities, parseRemoteStatus, parseScheduledTask, type ConfigFlags, type SetupDesktop } from '../../shared/api-workbench';
+import { parseLocalCapabilities, parseRemoteStatus, type ConfigFlags, type ConnectorIdentity, type SetupDesktop, type WorkspaceTestResult } from '../../shared/api-workbench';
 import { parseDesktopStatus } from '../../shared/desktop-api';
 import { DEFAULT_SETTINGS, type DaemonState, type NasBridge, type UiSettings } from '../../shared/contracts';
+import { parsePermissionsStatus, type PermissionsView } from '../../shared/permissions';
 import { playStepTransition } from '../../src/setup/motion';
-import { evaluateSteps, mascotFor, stepKey, taskResultText, watchdogOf, type WizardData } from '../../src/setup/steps';
+import { REQUIRED_GATES, STEP_IDS, evaluateSteps, mascotFor, readiness, remoteMode, stepKey, type WizardData } from '../../src/setup/steps';
 import { AppShell } from '../../src/shell/AppShell';
 import { AppStateProvider } from '../../src/state/app-state';
-import { REAL_CAPABILITIES, REAL_DESKTOP_STATUS, REAL_HUB_SERVERS, REAL_REMOTE_STATUS, REAL_TASK_OUTPUT } from './workbench-snapshots';
+import { REAL_CAPABILITIES, REAL_DESKTOP_STATUS, REAL_REMOTE_STATUS } from './workbench-snapshots';
 
+const DIGEST = 'a'.repeat(64);
 const ONLINE: DaemonState = { link: 'online', halted: false, relay: 'connected', eventVersion: 1, port: 4395, configPath: 'G:\\nas\\data\\config.json', counts: {} };
 const FLAGS: ConfigFlags = {
   configPath: 'G:\\nas\\data\\config.json', projectRoot: 'G:\\nas', cliPath: 'G:\\nas\\dist\\src\\cli.js', cliBuilt: true,
-  remote: { configured: true, enrolled: false, relayHost: 'relay.example', interactive: { sessions: true, git: true, memory: true, browser: true, computer: true, bridge: true }, commands: ['npm-test'], desktop: { 'notepad.exe': 'manage', 'figma.exe': 'interact' } },
-  computerUse: { enabled: true, allowedApps: ['notepad.exe', 'figma.exe', 'photoshop.exe'], screenCapture: true, manage: true, apps: {} },
+  remote: { configured: true, enrolled: false, relayHost: 'relay.example', interactive: { sessions: true, git: true, memory: true, browser: true, computer: true, bridge: true }, commands: [], desktop: {} },
+  computerUse: { enabled: true, allowedApps: ['notepad.exe'], screenCapture: true, manage: true, apps: {} },
 };
+const IDENTITY: ConnectorIdentity = { mode: 'key', deviceId: 'd'.repeat(32), fingerprint: 'f'.repeat(16), protection: 'dpapi-current-user', createdAt: '2026-12-01T00:00:00.000Z', rotationPending: false, linked: true };
+const PASS: WorkspaceTestResult = { passed: true, workspace: 'D:\\NAS', authorized: { passed: true, entriesCount: 3, detail: 'Listed 3 item(s).' }, protectedDenied: { passed: true, target: 'C:\\Windows', detail: 'outside permitted roots' } };
 const ok = <T,>(value: T) => ({ status: 'ok' as const, value });
 const desktopOf = (raw: unknown): SetupDesktop => ({ available: true, status: parseDesktopStatus(raw) });
+const permissionsOf = (over: Record<string, unknown> = {}): PermissionsView => parsePermissionsStatus(JSON.stringify({
+  source: 'config', digest: null, approvedAt: null, error: null, runningDigest: null, protectedFolders: [],
+  effective: { tools: { sessions: true, memory: true, git: true, browser: false, computer: false, bridge: false, shell: false }, readRoots: ['D:\\NAS'], writeRoots: ['D:\\NAS'], allowedKinds: [], commands: [], desktopApps: [], desktopTiers: {} },
+  ...over,
+}));
 
-/** The answers this PC really gave on 2026-11-25. */
-const real = (over: Partial<WizardData> = {}): WizardData => ({
-  state: ONLINE, local: ok(parseLocalCapabilities(REAL_CAPABILITIES, 9)), config: ok(FLAGS), remote: ok(parseRemoteStatus(REAL_REMOTE_STATUS)),
-  hub: ok({ kind: 'list', servers: REAL_HUB_SERVERS, healthUnavailable: null }), desktop: ok(desktopOf(REAL_DESKTOP_STATUS)), task: ok(parseScheduledTask(REAL_TASK_OUTPUT)), ...over,
+/** A PC where every check passed and the owner linked it. */
+const ready = (over: Partial<WizardData> = {}): WizardData => ({
+  state: ONLINE, local: ok(parseLocalCapabilities(REAL_CAPABILITIES, 9)), config: ok(FLAGS), identity: ok(IDENTITY), permissions: ok(permissionsOf()),
+  desktop: ok(desktopOf(REAL_DESKTOP_STATUS)), remote: ok(parseRemoteStatus(REAL_REMOTE_STATUS)), workspaceTest: { status: 'done', result: PASS }, remoteChoice: 'undecided', ...over,
 });
 
-describe('wizard steps from real answers', () => {
-  it('this PC as it was: every step ready except the hub, whose health has not been asked for', () => {
-    const steps = evaluateSteps(real());
-    expect(steps.daemon).toMatchObject({ tone: 'ok', verdict: 'wizard.daemon.ok' });
-    expect(steps.daemon.facts).toContainEqual({ label: 'wizard.fact.version', value: { text: 'nas-agent 0.3.0', ltr: true } });
-    expect(steps.access).toMatchObject({ tone: 'ok', verdict: 'wizard.access.ok' });
-    expect(steps.relay).toMatchObject({ tone: 'ok', verdict: 'wizard.relay.ok' });
-    expect(steps.relay.facts).toContainEqual({ label: 'wizard.fact.grants', value: { text: '1', ltr: true }, tone: 'ok' });
-    expect(steps.hub).toMatchObject({ tone: 'idle', verdict: 'wizard.hub.listed' });
-    expect(steps.computer).toMatchObject({ tone: 'ok', verdict: 'wizard.computer.ok' });
-    expect(steps.computer.facts).toContainEqual({ label: 'wizard.fact.apps', value: { text: 'notepad.exe (manage), figma.exe (manage), photoshop.exe (manage)', ltr: true } });
-    expect(steps.computer.facts).toContainEqual({ label: 'wizard.fact.chatgptDesktop', value: { key: 'common.yes' }, tone: 'warn' });
-    expect(steps.service).toMatchObject({ tone: 'ok', verdict: 'wizard.service.ok' });
-    const task = parseScheduledTask(REAL_TASK_OUTPUT);
-    expect(task.found && watchdogOf(task)).toBe('PT5M');
-    expect(taskResultText(2147946720)).toBe('0x800710E0'); // the watchdog trigger refused while the daemon runs (IgnoreNew)
-    expect(taskResultText(0)).toBe('0x00000000');
+describe('wizard: the twelve steps', () => {
+  it('has exactly the required journey, in order', () => {
+    expect([...STEP_IDS]).toEqual(['welcome', 'install', 'health', 'identity', 'workspaces', 'review', 'consent', 'workspace-test', 'remote-link', 'authorize', 'connection-test', 'ready']);
   });
 
-  it('daemon down: offline with the start command; checks that need the daemon report their own errors', () => {
-    const steps = evaluateSteps(real({ state: { ...ONLINE, link: 'offline', detail: 'fetch failed' }, local: { status: 'error', error: 'fetch failed' } }));
-    expect(steps.daemon).toMatchObject({ tone: 'bad', verdict: 'wizard.daemon.offline', detail: 'fetch failed' });
-    expect(steps.daemon.fixes[0]).toEqual({ text: 'wizard.fix.startTask', command: 'Start-ScheduledTask -TaskName NASAgentPro-Daemon' });
-    expect(steps.access).toMatchObject({ tone: 'bad', verdict: 'wizard.access.bad', detail: 'fetch failed' });
-    expect(steps.service.tone).toBe('ok'); // the task check does not need the daemon
+  it('a fully verified PC passes every required gate and may be marked ready', () => {
+    const views = evaluateSteps(ready());
+    for (const gate of REQUIRED_GATES) expect(views[gate as keyof typeof views]).toMatchObject({ tone: 'ok', checking: false });
+    expect(readiness(views)).toEqual({ allowed: true, failing: [] });
   });
 
-  it('halted daemon: warns and gives the daemon\'s own resume command', () => {
-    const steps = evaluateSteps(real({ local: ok(parseLocalCapabilities({ ...REAL_CAPABILITIES, halted: true }, 5)) }));
-    expect(steps.daemon).toMatchObject({ tone: 'warn', verdict: 'wizard.daemon.halted' });
-    expect(steps.daemon.fixes[0]!.command).toBe('node "G:\\nas\\dist\\src\\cli.js" resume --config "G:\\nas\\data\\config.json"');
+  it('Ready is refused while the safe workspace test has not been run, and again if it failed', () => {
+    expect(readiness(evaluateSteps(ready({ workspaceTest: { status: 'idle' } }))).failing).toEqual(['workspace-test']);
+    const failed = ready({ workspaceTest: { status: 'done', result: { ...PASS, passed: false, authorized: { passed: false, entriesCount: null, detail: 'Workspace is outside permitted roots' } } } });
+    const views = evaluateSteps(failed);
+    expect(views['workspace-test']).toMatchObject({ tone: 'bad', verdict: 'wizard.test.failed' });
+    expect(readiness(views)).toEqual({ allowed: false, failing: ['workspace-test'] });
+    // a protected path that was NOT refused is also a failure, even though the authorized read worked
+    const leaked = evaluateSteps(ready({ workspaceTest: { status: 'done', result: { ...PASS, passed: false, protectedDenied: { passed: false, target: 'C:\\x', detail: 'permitted' } } } }));
+    expect(leaked['workspace-test'].tone).toBe('bad');
   });
 
-  it('relay: no approved ChatGPT connection gives the remote-approve command; a down tunnel is a problem; no remote config is not a problem', () => {
-    const none = evaluateSteps(real({ remote: ok(parseRemoteStatus('{"deviceConnected":true,"grants":0}')) }));
-    expect(none.relay.tone).toBe('warn');
-    expect(none.relay.fixes).toContainEqual({ text: 'wizard.fix.approve', command: 'node "G:\\nas\\dist\\src\\cli.js" remote-approve <CODE> --config "G:\\nas\\data\\config.json"' });
-    expect(evaluateSteps(real({ state: { ...ONLINE, relay: 'disconnected' } })).relay).toMatchObject({ tone: 'bad', verdict: 'wizard.relay.down' });
-    expect(evaluateSteps(real({ config: ok({ ...FLAGS, remote: { ...FLAGS.remote, configured: false } }), remote: null })).relay).toMatchObject({ tone: 'idle', verdict: 'wizard.relay.off' });
+  it('a daemon that is down, halted or has the desktop emergency stop on is never ready', () => {
+    expect(evaluateSteps(ready({ state: { ...ONLINE, link: 'offline' }, local: { status: 'error', error: 'fetch failed' } })).health).toMatchObject({ tone: 'bad', verdict: 'wizard.health.offline' });
+    expect(evaluateSteps(ready({ local: ok(parseLocalCapabilities({ ...REAL_CAPABILITIES, halted: true }, 5)) })).health).toMatchObject({ tone: 'warn', verdict: 'wizard.health.halted' });
+    const stopped = evaluateSteps(ready({ desktop: ok(desktopOf({ ...REAL_DESKTOP_STATUS, stop: { stopped: true, at: '2026-12-11T02:00:00.000Z', by: 'owner' } })) }));
+    expect(stopped.health).toMatchObject({ tone: 'bad', verdict: 'wizard.health.stopped' });
+    expect(readiness(stopped).allowed).toBe(false);
   });
 
-  it('hub health: a server that does not answer, and one missing permitted tools', () => {
-    const steps = evaluateSteps(real({ hub: ok({ kind: 'health', checkedAt: null, cached: false, cacheSeconds: null, notes: [], servers: [
-      { name: 'dc', transport: 'stdio', reachable: true, toolCount: 26, permittedAdvertised: 11, missingTools: ['read_file'], latencyMs: 800, coldStart: true, lastError: null, checkedAt: null, lastHealthyAt: null },
-      { name: 'playwright', transport: 'stdio', reachable: false, toolCount: null, permittedAdvertised: null, missingTools: [], latencyMs: 15000, coldStart: true, lastError: 'No answer within 15 s', checkedAt: null, lastHealthyAt: null },
-    ] }) }));
-    expect(steps.hub).toMatchObject({ tone: 'bad', verdict: 'wizard.hub.down' });
-    expect(steps.hub.facts.map((fact) => fact.tone)).toEqual(['warn', 'bad']);
+  it('an emergency stop the daemon did not report is said to be not reported and does not pass', () => {
+    const unknown = evaluateSteps(ready({ desktop: ok(desktopOf({ host: { running: false, starts: 0, restarts: 0, actions: {} } })) }));
+    expect(unknown.health.facts).toContainEqual({ label: 'wizard.fact.stop', value: { key: 'wizard.notReported' }, tone: 'warn' });
+    expect(unknown.health.tone).toBe('warn');
   });
 
-  it('computer: the emergency stop and waiting approvals come with the owner\'s commands; off when nothing is permitted', () => {
-    const stopped = evaluateSteps(real({ desktop: ok(desktopOf({ ...REAL_DESKTOP_STATUS, stop: { stopped: true, at: '2026-11-25T02:00:00.000Z', by: 'owner (CLI)' }, pendingApprovals: [{ id: '7ba3711d-3fdc-48e4-955e-afd9d06e10a5', createdAt: '2026-11-25T02:00:00.000Z' }] })) }));
-    expect(stopped.computer).toMatchObject({ tone: 'bad', verdict: 'wizard.computer.stopped' });
-    expect(stopped.computer.fixes[0]!.command).toContain('desktop-resume');
-    expect(stopped.computer.fixes[1]!.command).toContain('desktop-approvals');
-    const off = evaluateSteps(real({ local: ok(parseLocalCapabilities({ ...REAL_CAPABILITIES, computerUse: [] }, 5)), desktop: ok({ available: false, reason: 'Tool desktop_status not found' }) }));
-    expect(off.computer).toMatchObject({ tone: 'idle', verdict: 'wizard.computer.off' });
+  it('lockdown (a damaged approved policy) blocks health, review and consent: nothing widens silently', () => {
+    const locked = permissionsOf({ source: 'lockdown', lockdown: true, error: 'permissions.json is damaged' });
+    const views = evaluateSteps(ready({ permissions: ok(locked) }));
+    expect(views.review).toMatchObject({ tone: 'bad', verdict: 'wizard.review.lockdown' });
+    expect(views.consent).toMatchObject({ tone: 'bad', verdict: 'wizard.consent.lockdown' });
+    expect(views.consent.detail).toBe('permissions.json is damaged');
+    expect(readiness(views).failing).toContain('consent');
   });
 
-  it('computer: a field the daemon did not report is said to be not reported, never shown as fine', () => {
-    // A daemon without the desktop configuration reports no stop and no approvals (null), and no elevation.
-    const bare = evaluateSteps(real({ desktop: ok(desktopOf({ host: { running: false, starts: 0, restarts: 0, actions: {} } })) }));
-    const fact = (label: string) => bare.computer.facts.find((entry) => entry.label === label);
-    expect(fact('wizard.fact.stop')).toEqual({ label: 'wizard.fact.stop', value: { key: 'wizard.notReported' }, tone: 'idle' });
-    expect(fact('wizard.fact.approvals')).toEqual({ label: 'wizard.fact.approvals', value: { key: 'wizard.notReported' }, tone: 'idle' });
-    expect(fact('wizard.fact.elevated')).toEqual({ label: 'wizard.fact.elevated', value: { key: 'wizard.notReported' }, tone: 'idle' });
-    expect(bare.computer.verdict).toBe('wizard.computer.ok');
-    // The real answer of this PC: the stop is reported off and no approval waits.
-    const real0 = evaluateSteps(real()).computer.facts;
-    expect(real0.find((entry) => entry.label === 'wizard.fact.stop')).toMatchObject({ value: { key: 'common.no' }, tone: 'ok' });
-    expect(real0.find((entry) => entry.label === 'wizard.fact.elevated')).toMatchObject({ value: { key: 'common.no' } });
+  it('consent: a staged proposal needs the owner; an approved policy counts only once the running daemon has it', () => {
+    const proposal = { digest: 'b'.repeat(64), createdAt: '2026-12-11T00:00:00.000Z', source: 'ui', summary: permissionsOf().effective, diff: ['+ read D:\\NAS'], errors: [], broad: [], acknowledged: [] };
+    expect(evaluateSteps(ready({ permissions: ok(permissionsOf({ proposal })) })).consent).toMatchObject({ tone: 'warn', verdict: 'wizard.consent.pending' });
+    const approved = permissionsOf({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-11T00:00:00.000Z' });
+    expect(evaluateSteps(ready({ permissions: ok(approved) })).consent).toMatchObject({ tone: 'warn', verdict: 'wizard.consent.syncPending' });
+    const synced = permissionsOf({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-11T00:00:00.000Z', runningDigest: DIGEST });
+    expect(evaluateSteps(ready({ permissions: ok(synced) })).consent).toMatchObject({ tone: 'ok', verdict: 'wizard.consent.ok' });
   });
 
-  it('service: missing, disabled and without the watchdog, each with its command', () => {
-    const missing = evaluateSteps(real({ task: ok(parseScheduledTask('{"found":false,"reason":"No MSFT_ScheduledTask objects found"}')) }));
-    expect(missing.service).toMatchObject({ tone: 'bad', verdict: 'wizard.service.missing' });
-    expect(missing.service.fixes[0]!.command).toBe('powershell -NoProfile -File "G:\\nas\\scripts\\install-windows-task.ps1" -ConfigPath "G:\\nas\\data\\config.json" -StartNow');
-    const base = JSON.parse(REAL_TASK_OUTPUT) as Record<string, unknown>;
-    expect(evaluateSteps(real({ task: ok(parseScheduledTask(JSON.stringify({ ...base, state: 'Disabled', enabled: false }))) })).service.fixes[0]!.command).toBe('Enable-ScheduledTask -TaskName NASAgentPro-Daemon');
-    expect(evaluateSteps(real({ task: ok(parseScheduledTask(JSON.stringify({ ...base, triggers: { kind: 'MSFT_TaskLogonTrigger', enabled: true, interval: '' } }))) })).service.verdict).toBe('wizard.service.noWatchdog');
-    expect(evaluateSteps(real({ task: { status: 'error', error: 'Access is denied.' } })).service).toMatchObject({ tone: 'warn', verdict: 'wizard.service.unreadable', detail: 'Access is denied.' });
+  it('a proposal with a broad folder nobody acknowledged is a problem, not a pending change', () => {
+    const proposal = { digest: 'b'.repeat(64), createdAt: '', source: 'ui', summary: permissionsOf().effective, diff: [], errors: [], broad: ['D:\\NAS'], acknowledged: [] };
+    expect(evaluateSteps(ready({ permissions: ok(permissionsOf({ proposal })) })).review).toMatchObject({ tone: 'bad', verdict: 'wizard.review.problems' });
+    expect(evaluateSteps(ready({ permissions: ok(permissionsOf({ proposal: { ...proposal, acknowledged: ['d:\\nas'] } })) })).review.tone).toBe('warn');
+  });
+
+  it('workspaces: with no authorized folder the step asks for one; local and remote folders are shown separately', () => {
+    const empty = permissionsOf({ effective: { tools: {}, readRoots: [], writeRoots: [], allowedKinds: [], commands: [], desktopApps: [], desktopTiers: {} } });
+    expect(evaluateSteps(ready({ permissions: ok(empty) })).workspaces).toMatchObject({ tone: 'warn', verdict: 'wizard.workspaces.empty' });
+    const split = permissionsOf({ effective: { tools: {}, readRoots: ['D:\\NAS'], writeRoots: [], localReadRoots: ['D:\\NAS'], localWriteRoots: [], remoteReadRoots: [], remoteWriteRoots: [], allowedKinds: [], commands: [], desktopApps: [], desktopTiers: {} } });
+    const facts = evaluateSteps(ready({ permissions: ok(split) })).workspaces.facts;
+    expect(facts.find((fact) => fact.label === 'wizard.fact.localRoots')?.value).toEqual({ text: 'D:\\NAS', ltr: true });
+    expect(facts.find((fact) => fact.label === 'wizard.fact.remoteRoots')?.value).toEqual({ key: 'overview.none' });
+  });
+
+  it('remote: linked, deliberately local-only, and undecided (which keeps Ready closed); an unlinked PC is never asked about the relay', () => {
+    expect(remoteMode(ready())).toBe('linked');
+    const unlinked = ready({ identity: ok({ ...IDENTITY, linked: false }), remote: null });
+    expect(remoteMode(unlinked)).toBe('undecided');
+    expect(evaluateSteps(unlinked)['remote-link']).toMatchObject({ tone: 'warn', verdict: 'wizard.remote.undecided' });
+    expect(readiness(evaluateSteps(unlinked)).failing).toContain('remote-link');
+    const localOnly = ready({ identity: ok({ ...IDENTITY, linked: false }), remote: null, remoteChoice: 'local-only' });
+    const views = evaluateSteps(localOnly);
+    expect(views['remote-link']).toMatchObject({ tone: 'ok', verdict: 'wizard.remote.localOnly' });
+    expect(views.authorize).toMatchObject({ tone: 'ok', verdict: 'wizard.authorize.skipped' });
+    expect(views['connection-test']).toMatchObject({ tone: 'ok', verdict: 'wizard.connection.localOk' });
+    expect(readiness(views).allowed).toBe(true);
+  });
+
+  it('linked: the tunnel must be up and a client must be paired before the connection test passes', () => {
+    expect(evaluateSteps(ready({ state: { ...ONLINE, relay: 'disconnected' } }))['connection-test']).toMatchObject({ tone: 'bad', verdict: 'wizard.connection.tunnelDown' });
+    const none = evaluateSteps(ready({ remote: ok(parseRemoteStatus('{"deviceConnected":true,"grants":0}')) }));
+    expect(none['connection-test']).toMatchObject({ tone: 'warn', verdict: 'wizard.connection.noGrants' });
+    expect(none.authorize).toMatchObject({ tone: 'warn', verdict: 'wizard.authorize.needed' });
+    expect(readiness(none).failing).toEqual(['connection-test']);
+  });
+
+  it('the policy digest the daemon runs must equal the approved one, or the connection test fails', () => {
+    const approved = permissionsOf({ source: 'approved', digest: DIGEST, approvedAt: '2026-12-11T00:00:00.000Z', runningDigest: 'c'.repeat(64) });
+    expect(evaluateSteps(ready({ permissions: ok(approved) }))['connection-test']).toMatchObject({ tone: 'bad', verdict: 'wizard.connection.bad' });
+  });
+
+  it('install: a missing command line, a damaged permissions file and a version mismatch are each a problem', () => {
+    expect(evaluateSteps(ready({ config: ok({ ...FLAGS, cliBuilt: false }) })).install).toMatchObject({ tone: 'bad', verdict: 'wizard.install.cliMissing' });
+    expect(evaluateSteps(ready({ config: ok({ ...FLAGS, permissionsError: 'damaged JSON' }) })).install).toMatchObject({ tone: 'bad', verdict: 'wizard.install.permissionsError' });
+    const mismatch = ready({ state: { ...ONLINE, diagnostics: { app: { version: '0.4.2', commit: 'x' }, source: 'instance', issues: ['version-mismatch'] } } });
+    expect(evaluateSteps(mismatch).install).toMatchObject({ tone: 'bad', verdict: 'wizard.install.mismatch' });
+  });
+
+  it('identity: this PC\'s own key is ready; a legacy token or a missing identity is not', () => {
+    expect(evaluateSteps(ready()).identity).toMatchObject({ tone: 'ok', verdict: 'wizard.identity.ok' });
+    expect(evaluateSteps(ready({ identity: ok({ ...IDENTITY, mode: 'legacy', linked: null }) })).identity.verdict).toBe('wizard.identity.legacy');
+    expect(evaluateSteps(ready({ identity: ok({ ...IDENTITY, deviceId: null, protection: null }) })).identity.verdict).toBe('wizard.identity.pending');
+  });
+
+  it('a step still being checked blocks Ready', () => {
+    const views = evaluateSteps(ready({ permissions: { status: 'loading' } }));
+    expect(views.consent.checking).toBe(true);
+    expect(readiness(views).allowed).toBe(false);
   });
 
   it('chooses the original poses: thinking while checking, attention on a problem, float when fine, celebrate at the end', () => {
@@ -117,13 +158,14 @@ describe('wizard steps from real answers', () => {
     expect(mascotFor('ok', false, true)).toEqual({ pose: 'success', enter: 'celebrate', loop: 'none' });
   });
 
-  it('arrow keys follow the reading direction', () => {
+  it('arrow keys follow the reading direction across all twelve steps', () => {
     expect(stepKey(2, 'ArrowRight', false)).toBe(3);
     expect(stepKey(2, 'ArrowRight', true)).toBe(1);
     expect(stepKey(2, 'ArrowLeft', true)).toBe(3);
     expect(stepKey(0, 'ArrowLeft', false)).toBe(0);
     expect(stepKey(3, 'Home', false)).toBe(0);
-    expect(stepKey(3, 'End', true)).toBe(6);
+    expect(stepKey(3, 'End', true)).toBe(11);
+    expect(stepKey(11, 'ArrowRight', false)).toBe(11);
     expect(stepKey(3, 'a', false)).toBeNull();
   });
 });
@@ -148,14 +190,15 @@ describe('step transition motion', () => {
   });
 });
 
-function bridgeFor(handler: (request: ApiRequest) => ApiReply<unknown>, options: { firstRun?: boolean; state?: DaemonState; lang?: 'en' | 'ar' } = {}) {
+function bridgeFor(handler: (request: ApiRequest) => ApiReply<unknown>, options: { firstRun?: boolean; state?: DaemonState; lang?: 'en' | 'ar'; perms?: unknown; controlOutput?: (method: ControlRequest) => string } = {}) {
   const saved: UiSettings[] = [];
   const requests: ApiRequest[] = [];
   const controls: ControlRequest[] = [];
+  const statusJson = JSON.stringify(options.perms ?? { source: 'config', digest: null, approvedAt: null, error: null, runningDigest: null, protectedFolders: [], effective: { tools: { sessions: true, memory: true, git: true, browser: false, computer: false, bridge: false, shell: false }, readRoots: ['D:\\NAS'], writeRoots: ['D:\\NAS'], allowedKinds: [], commands: [], desktopApps: [], desktopTiers: {} } });
   const bridge: NasBridge = {
     getSnapshot: async () => ({ state: options.state ?? ONLINE, feed: [], settings: { ...DEFAULT_SETTINGS, language: options.lang ?? 'en' }, systemLanguage: 'en-US', firstRun: options.firstRun }),
     onState: () => () => undefined, onEvent: () => () => undefined, onSettings: () => () => undefined,
-    control: async (method) => { controls.push(method); return { ok: true as const, value: { output: '' } }; },
+    control: async (method) => { controls.push(method); const output = typeof method === 'object' && method.method === 'permissions-status' ? statusJson : (options.controlOutput?.(method) ?? ''); return { ok: true as const, value: { output } }; },
     openApp: () => undefined,
     companion: { getLayout: async () => ({ mode: 'compact' as const, edge: null }), onLayout: () => () => undefined, moveBy: () => undefined, drop: async () => ({ mode: 'compact' as const, edge: null }), setMode: async () => ({ mode: 'compact' as const, edge: null }), dock: async () => ({ mode: 'docked' as const, edge: 'right' as const }) },
     setSettings: async (next) => { saved.push(next); return next; },
@@ -167,7 +210,7 @@ function bridgeFor(handler: (request: ApiRequest) => ApiReply<unknown>, options:
 const realHandler = (over: Partial<Record<string, unknown>> = {}) => (request: ApiRequest): ApiReply<unknown> => {
   const answers: Record<string, unknown> = {
     'setup.local': parseLocalCapabilities(REAL_CAPABILITIES, 9), 'setup.config': FLAGS, 'setup.remote': parseRemoteStatus(REAL_REMOTE_STATUS),
-    'setup.hub': { kind: 'list', servers: REAL_HUB_SERVERS, healthUnavailable: null }, 'setup.desktop': desktopOf(REAL_DESKTOP_STATUS), 'setup.task': parseScheduledTask(REAL_TASK_OUTPUT), ...over,
+    'setup.desktop': desktopOf(REAL_DESKTOP_STATUS), 'connector.identity': IDENTITY, 'setup.testWorkspace': PASS, ...over,
   };
   return request.method in answers ? { ok: true, value: answers[request.method] } : { ok: false, error: 'unexpected' };
 };
@@ -182,11 +225,12 @@ async function mount(f: ReturnType<typeof bridgeFor>, hash = ''): Promise<void> 
 describe('setup wizard screen', () => {
   beforeEach(() => { window.location.hash = ''; });
 
-  it('opens by itself on the first run, and not otherwise', async () => {
-    await mount(bridgeFor(realHandler(), { firstRun: true }));
+  it('opens by itself on the first run and stays on the wizard (an installed copy is not sent past it), and not otherwise', async () => {
+    await mount(bridgeFor(realHandler({ 'setup.config': { ...FLAGS, remote: { ...FLAGS.remote, enrolled: true } } }), { firstRun: true }));
     expect(window.location.hash).toBe('#/setup');
     expect(await screen.findByRole('navigation', { name: 'Setup steps' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Setup');
+    await act(async () => { await Promise.resolve(); });
+    expect(window.location.hash).toBe('#/setup');
   });
 
   it('is not opened when setup was completed', async () => {
@@ -195,65 +239,80 @@ describe('setup wizard screen', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Overview');
   });
 
-  it('shows what the daemon answered, moves with the keyboard, and finishing stores the completion time', async () => {
+  it('lists all twelve steps and moves with the keyboard', async () => {
     const f = bridgeFor(realHandler());
     await mount(f, '#/setup');
-    expect(await screen.findByText('nas-agent 0.3.0')).toBeInTheDocument();
-    expect(screen.getByText('The daemon is running and answering.')).toBeInTheDocument();
-    // It only reads: every request it made is a setup check.
-    expect(new Set(f.requests.map((request) => request.method))).toEqual(new Set(['setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task']));
     const steps = screen.getByRole('navigation', { name: 'Setup steps' });
-    const first = within(steps).getByRole('button', { name: /Daemon/ });
+    expect(within(steps).getAllByRole('button')).toHaveLength(12);
+    const first = within(steps).getByRole('button', { name: /Welcome/ });
     expect(first).toHaveAttribute('aria-current', 'step');
     first.focus();
     fireEvent.keyDown(first, { key: 'ArrowRight' });
-    const second = within(steps).getByRole('button', { name: /Local access/ });
+    const second = within(steps).getByRole('button', { name: /Installation/ });
     expect(second).toHaveAttribute('aria-current', 'step');
     expect(second).toHaveFocus();
     fireEvent.keyDown(second, { key: 'End' });
-    expect(within(steps).getByRole('button', { name: /Finish/ })).toHaveAttribute('aria-current', 'step');
-    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }));
-    expect(f.saved.at(-1)?.setup.completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    expect(await screen.findByText('Setup completed')).toBeInTheDocument();
+    expect(within(steps).getByRole('button', { name: /Verified ready/ })).toHaveAttribute('aria-current', 'step');
   });
 
-  it('gives commands to copy, never runs them, and the hub health check is the owner\'s choice', async () => {
-    const f = bridgeFor(realHandler({ 'setup.task': parseScheduledTask('{"found":false,"reason":"not registered"}') }));
+  it('Finish & Mark Ready is disabled and refuses to store completion while the workspace test has not passed', async () => {
+    const f = bridgeFor(realHandler());
     await mount(f, '#/setup');
     const steps = screen.getByRole('navigation', { name: 'Setup steps' });
-    fireEvent.click(within(steps).getByRole('button', { name: /MCP servers/ }));
-    const hubRequests = f.requests.filter((request) => request.method === 'setup.hub');
-    expect(hubRequests.length).toBeGreaterThan(0);
-    expect(hubRequests.every((request) => request.method === 'setup.hub' && !request.health)).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Check their health' }));
-    await act(async () => { await Promise.resolve(); });
-    expect(f.requests.filter((request) => request.method === 'setup.hub').at(-1)).toEqual({ method: 'setup.hub', health: true });
-    fireEvent.click(within(steps).getByRole('button', { name: /Start at sign-in/ }));
-    expect(await screen.findByText('The scheduled task is not registered.')).toBeInTheDocument();
-    expect(screen.getByText(/install-windows-task\.ps1/)).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Copy:/ }).length).toBeGreaterThan(0);
-    expect(f.controls).toEqual([]);
+    fireEvent.click(within(steps).getByRole('button', { name: /Verified ready/ }));
+    const finish = await screen.findByRole('button', { name: 'Finish & Mark Ready' });
+    expect(finish).toBeDisabled();
+    fireEvent.click(finish);
+    expect(f.saved).toEqual([]);
+    expect(screen.getByText(/Finish & Mark Ready stays disabled/)).toBeInTheDocument();
+    // jump straight to the failing step
+    fireEvent.click(screen.getByRole('button', { name: 'Go to step' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Workspace test' })).toBeInTheDocument();
+  });
+
+  it('after the safe access test passes and the owner stays local-only, setup can be marked ready', async () => {
+    const f = bridgeFor(realHandler({ 'connector.identity': { ...IDENTITY, linked: false } }));
+    await mount(f, '#/setup');
+    const steps = screen.getByRole('navigation', { name: 'Setup steps' });
+    fireEvent.click(within(steps).getByRole('button', { name: /Workspace test/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run safe access test' }));
+    await waitFor(() => expect(f.requests.some((request) => request.method === 'setup.testWorkspace')).toBe(true));
+    fireEvent.click(within(steps).getByRole('button', { name: /Remote linking/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Local-only for now' }));
+    // an unlinked PC is never asked about the relay
+    expect(f.requests.some((request) => request.method === 'setup.remote')).toBe(false);
+    fireEvent.click(within(steps).getByRole('button', { name: /Verified ready/ }));
+    const finish = await screen.findByRole('button', { name: 'Finish & Mark Ready' });
+    await waitFor(() => expect(finish).toBeEnabled());
+    fireEvent.click(finish);
+    expect(f.saved.at(-1)?.setup.completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('adding a workspace folder asks the main process (native dialog) for a read and write folder, then re-reads the status', async () => {
+    const f = bridgeFor(realHandler());
+    await mount(f, '#/setup');
+    const steps = screen.getByRole('navigation', { name: 'Setup steps' });
+    fireEvent.click(within(steps).getByRole('button', { name: /Workspaces/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Add workspace folder/ }));
+    await waitFor(() => expect(f.controls).toContainEqual({ method: 'permissions-root-add', kind: 'write', scope: 'both' }));
+    await waitFor(() => expect(f.controls.filter((control) => typeof control === 'object' && control.method === 'permissions-status').length).toBeGreaterThan(1));
   });
 
   it('a halted daemon can be resumed with the daemon\'s own resume, after a confirmation', async () => {
     const f = bridgeFor(realHandler({ 'setup.local': parseLocalCapabilities({ ...REAL_CAPABILITIES, halted: true }, 5) }), { state: { ...ONLINE, halted: true } });
     await mount(f, '#/setup');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Setup steps' })).getByRole('button', { name: /Runtime health/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Turn off the halt switch' }));
-    expect(f.controls).toEqual([]);
+    expect(f.controls.filter((control) => control === 'resume')).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Yes, resume' }));
     await act(async () => { await Promise.resolve(); });
-    expect(f.controls).toEqual(['resume']);
+    expect(f.controls).toContain('resume');
   });
 
-  it('in Arabic the page is right-to-left and paths stay left-to-right', async () => {
+  it('in Arabic the page is right-to-left', async () => {
     await mount(bridgeFor(realHandler(), { lang: 'ar' }), '#/setup');
     expect(document.documentElement.dir).toBe('rtl');
-    expect(await screen.findByRole('heading', { level: 2, name: 'الخدمة' })).toBeInTheDocument();
-    // The value keeps the column's direction; the path inside it stays left-to-right.
-    const path = screen.getByText('G:\\nas\\data\\config.json');
-    expect(path).toHaveClass('ltr');
-    expect(path.tagName).toBe('BDI');
-    expect(path.closest('dd')).not.toHaveClass('ltr');
+    expect(await screen.findByRole('heading', { level: 2 })).toBeInTheDocument();
   });
 
   it('Settings re-opens it', async () => {

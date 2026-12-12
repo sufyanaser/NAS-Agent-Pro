@@ -25,11 +25,17 @@ export interface Job extends JobInput {
 }
 
 /** Where the permission surface of a loaded configuration comes from (src/permissions.ts). */
-export interface PermissionsInfo { source: 'config' | 'policy'; digest?: string; approvedAt?: string; error?: string }
+export interface PermissionsInfo {
+  source: 'config' | 'approved' | 'lockdown';
+  digest?: string;
+  approvedAt?: string;
+  error?: string;
+  lockdown?: boolean;
+}
 
 export interface Config {
   stateDir: string;
-  /** Set by loadConfig: 'policy' when the owner-approved permissions are in force, 'config' otherwise (error says why a policy was ignored). */
+  /** Set by loadConfig: 'approved' when owner-approved permissions are in force, 'config' when none exists, or 'lockdown' when an existing policy failed verification. */
   permissions?: PermissionsInfo;
   readRoots: string[];
   writeRoots: string[];

@@ -2,6 +2,41 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-12 — Codex on release/0.4.2 — Identity change detection and CI diagnostics
+
+Run 48892362643 FAIL on Windows 2022 with the same shell timeouts. Returned gates to windows-latest, preflight native PowerShell and record failure-only timings without output or credentials. Fixed an additional CLI identity reset regression by checking file identity plus nanosecond modification time and size. Added an equal-time equal-size regression test. PASS actionlint, lint, typecheck, engine 328/328. Updated RELEASE_VALIDATION.md to distinguish 6656059 from later sources. Live verification still blocked because it halts the active queue. This commit is for CI on the test branch only. Check the next run before re-signing.
+
+## 2026-12-12 — Codex on release/0.4.2 — Windows CI and signed staging evidence
+
+6656059 only: signed four timestamped Windows files and portable contents, verified SHA-256, staged version, pinned publisher and Ed25519. Packaged profile PASS 22/22. Previous 0.4.1 updater PASS via local HTTPS update-check, three negative cases via local files, and approved desktop policy persistence in an isolated fixture. No live settings changed. Sandbox kit release/Staging-0.4.2 created locally. XML, script syntax and temporary TLS probe PASS. Guest install/upgrade, live approvals, uninstall and connector NOT VERIFIED. Owner chose to leave Sandbox disabled.
+
+CI 48891182017 FAIL twice: three shell tests, outstanding processes at teardown and timed-out run. Test the Windows Server 2022 gate with native pwsh and failure propagation in both workflows. No timeout, product or test changes. actionlint and affected local tests PASS 10/10. Included in this CI commit. Next check new CI and rebuild from accepted SHA before publication. Test branch only.
+
+## 2026-12-12 — Codex on develop — 0.4.2 local release candidate
+
+Integrated the pending recovery, portal and release changes. Moved runner.temp out of job env in CI and release workflows (actionlint reproduced the invalid context on 4587887 and passes locally). Added local app proposals, removal and tier limits under digest approval. Newly granted apps no longer inherit manage. Isolated Windows PowerShell signature checks from PowerShell 7 modules. No live policy changes.
+
+PASS locked installs and production audits (all three), lint, typecheck, engine 327/327, UI verify 562/562, relay typecheck and E2E 134/134, portal 47/47, version/build-info, content self-test, secret scan and diff check. Initial signature module and UI textbox failures fixed and rerun. Source commit includes this entry. NOT VERIFIED visual RTL, installed approvals and live remote verification (verify-remote calls halt). Next build signed candidate and verify in isolation. Hypervisor present, Hyper-V and Sandbox disabled. No push or deployment.
+
+## 2026-12-11 (2) — Antigravity — Flagship Product Website Redesign Preview (Not Deployed)
+
+- **Branch:** `develop` (local commit only; NOT pushed and NOT deployed to Cloudflare production pending separate owner approval).
+- **Changed area:**
+  - `relay/scripts/sync-portal-assets.mjs` (new): hash-verified build-time asset embedder extracting exact PNG slices (`256/48/32`) from canonical `ui/build/nas-agent-pro.ico` (SHA-256 `618d0c4db6642ada9099e630d991e4501509ec9a3799f67a13c6c19c2b9ce44a`), compositing canonical `1200x630` `/og-image.png`, bundling real isolated Electron UI screenshots (`proof-en.jpg` 49 KB, `proof-ar.jpg` 43 KB), and bundling local GSAP `3.15.1` (`73 KB`) into `relay/src/portal-assets.ts`.
+  - `relay/src/portal-styles.ts` (new): obsidian-graphite flagship design system derived from canonical icon palette (`#080c12`, `#45e3d0` / `#2dd4bf`, `#f59e0b`), `Plus Jakarta Sans` + `IBM Plex Sans Arabic` + `JetBrains Mono`, 69.6px desktop H1 scale, logical RTL/LTR mirroring, mobile drawer, focus rings, `[hidden]` enforcement, and `prefers-reduced-motion` support.
+  - `relay/src/portal-demo.ts` (new): client-side sandbox interactive execution demo (4 clients × 4 scenarios including interactive Approve/Deny/30s-Timeout gate, zero network calls), GSAP entrance/pulse gated on `!prefers-reduced-motion`, keyboard-accessible tabs (Arrow/Home/End), copy buttons, and mobile drawer Escape dismissal.
+  - `relay/src/portal.ts` (rewritten): full bilingual flagship landing page + unified subpages (`/downloads`, `/activate`, `/connect`, `/devices`, `/permissions`, `/privacy`, `/terms`, `/support`), canonical icon & OG/manifest/asset routes, CSP updated to allow Cloudflare Web Analytics beacon without console errors, honest signing/verification labels, and preserved `/updates` proxy. `relay/src/index.ts` untouched.
+- **Checks (actual):**
+  - `npm run typecheck`, `npm run lint`, `npm --prefix relay run typecheck`, `node scripts/secret-scan.mjs`: **PASS**.
+  - `relay/test/run-e2e.mjs`: **PASS** (5/5 suites: 18/50/53/8/3).
+  - Playwright full QA against isolated `wrangler dev --local` preview (`http://127.0.0.1:8788`):
+    - Route regression matrix: **PASS** (28/28).
+    - Responsive matrix (`360/390/768/1024/1440/1920` × EN/AR): **PASS** (12/12, 0px horizontal overflow after fixing `[hidden]`, grid `min-width:0`, `.trace-row` wrap, and `1100px` header collapse).
+    - Interactive verification (Hero clients/scenarios/approval gate with 0 backend calls, Integration tabs keyboard, Copy URL, Language switch + persistence, Mobile drawer + Escape): **PASS** (6/6).
+    - Accessibility, `prefers-reduced-motion: reduce`, internal link crawl (13/13), 0 console/page/request errors: **PASS**.
+    - Lab vitals (local preview only): `LCP 652ms`, `CLS 0.0051` (down from `0.1515` after reserving `.trace-list` / `.prompt-bubble` height).
+- **NOT VERIFIED / Blocker:** Production deployment (`wrangler deploy`), real mobile iOS/Safari device check, production field CrUX metrics — held awaiting separate owner approval.
+
 ## 2026-12-11 — Antigravity — v0.4.1 Production Consolidation, agent.nascw.net Portal, Cross-Platform & Centralized Updates
 
 - **Branch:** `develop` (consolidated via `--ff-only` from `release/0.4.0-public-edition` `c4b28e4`; prior uncommitted edits on `integrate/stage-d-fixes` preserved in `stash@{0}`).
@@ -926,3 +961,14 @@ Record each coherent development or modification task here. Use the date in Asia
 - Side effect: the installed copy on this PC (a token install with the key still in its settings) logs a 403 for its registration attempt every 60 seconds. Its link is unaffected.
 - Not known: whether devices were registered with the key while it was public (no device listing on the live relay).
 - Remaining for the owner: the `v0.3.0` release asset; the relay deployment; a backup of the update key.
+
+## 2026-12-12 — Claude (Claude Code session) — macOS `.bin` symlinks outside the bundle
+
+- CI 48902344205 on `45f32d2`: lint/typecheck/tests/security PASS, package Windows x64 PASS, package macOS arm64 and x64 FAIL at `auditBundleSymlinks`: `daemon/node_modules/.bin/{playwright,playwright-core,playwright-mcp,node-which}` and two nested `.bin/playwright-core` pointed to absolute paths in `release/.build-mac-0.4.2-<arch>/daemon`. Framework links were all relative and inside.
+- Root cause: `npm ci` writes relative `.bin` links; `@electron/packager --extra-resource` copies with fs-extra, whose `copy` does `readlink` then `path.resolve` before `symlink`. The absolute targets leave the bundle and `codesign` rejects them.
+- Fix: `scripts/build-macos.mjs` runs `npm ci --omit=dev --no-audit --no-fund --no-bin-links`. Checked: no code in `src/`, `ui/` or scripts runs a `.bin` shim (Playwright MCP is launched from the owner's private config); no runtime dependency has an install script. The symlink gate and both strict codesign verifications are unchanged. `build-release.mjs` (Windows) unchanged.
+- Local: `node --check scripts/build-macos.mjs` PASS. The script only runs on macOS; verification is the next CI run on `release/0.4.2`.
+- Environment read without elevation: VirtualMachinePlatform Enabled; Microsoft-Hyper-V-All and Containers-DisposableClientVM Disabled; HypervisorPresent True. `release/Staging-0.4.2/{Clean,Upgrade}.wsb` exist but were made for 6656059 artifacts and must not be used for the final build.
+- Repository has no Actions secrets, variables or environments: Developer ID / notarization cannot run. Stable remains blocked on the owner.
+- Added `smokeBundledEngine` to `scripts/build-macos.mjs`, run after the post-sign `codesign --verify --deep --strict` on the final bundle: the bundled `runtime/node` (PATH `/usr/bin:/bin`, throwaway HOME, config and instance folder) loads `playwright-core` from the bundled daemon and starts the bundled engine, which must answer `/health` with this build's version and commit. Read-only on the bundle, so the seal is unaffected; the DMG-stage strict verify still runs after it. `node --check` and ESLint PASS locally; macOS execution is verified in CI only.
+- Owner decisions (this session): enable Windows Sandbox with the owner's own UAC and restart; macOS stays unsigned/unnotarized for now and Windows may go first, but that is a policy exception the owner must approve explicitly at publication.

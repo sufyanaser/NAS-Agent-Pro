@@ -32,6 +32,8 @@ export interface LocalMcpHttpOptions {
   onerror?: (error: Error) => void;
   /** Who this daemon is (src/instance.ts). With it GET /health answers and the event stream's hello names the instance. */
   identity?: () => InstanceRecord | undefined;
+  /** Live configuration accessor so /health and /mcp always see hot-reloaded permissions. */
+  getConfig?: () => Config;
 }
 
 export async function startLocalMcpHttp(
@@ -46,7 +48,11 @@ export async function startLocalMcpHttp(
   if (config.mcpHttpPort === undefined) throw new Error('mcpHttpPort is not configured');
   const token = Buffer.from(localToken(config.stateDir));
   const uiToken = events ? Buffer.from(localToken(config.stateDir, UI_EVENTS_TOKEN_FILE)) : undefined;
-  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { config, hub, workbench }), {
+  const currentConfig = (): Config => options.getConfig?.() ?? config;
+  const handler = createMcpHandler(() => {
+    const live = currentConfig();
+    return createNasMcpServer(ledger, policy, { config: live, getConfig: currentConfig, hub, workbench });
+  }, {
     onerror: (error) => { options.onerror?.(error); },
   });
   const nodeHandler = toNodeHandler(handler);
@@ -71,16 +77,17 @@ export async function startLocalMcpHttp(
       const identity = options.identity();
       if (!identity) { reply.writeHead(503).end(); return; }
       const { instanceId, pid, version, commit, protocolVersion, eventVersion, startedAt } = identity;
+      const live = currentConfig();
       // Developer Mode is reported as a state only (no folder names): the window's footer shows it and offers the switch-off.
-      const { available, active, expiresAt } = developerModeStatus(config);
+      const { available, active, expiresAt } = developerModeStatus(live);
       // Permissions in force, as states and counts only (no folder names, no secret): which source applies, the digest of the approved
-      // policy, which tools are on. The window compares the digest with the approved file to show that a restart is pending.
-      const interactive = config.remote?.interactive;
+      // policy, which tools are on. Live hot-reload updates this immediately.
+      const interactive = live.remote?.interactive;
       const tools = { sessions: interactive?.sessions === true, memory: interactive?.memory === true, git: interactive?.git === true, browser: interactive?.browser === true,
-        computer: interactive?.computer === true, bridge: interactive?.bridge === true, shell: config.shell?.enabled === true && (interactive as { shell?: boolean } | undefined)?.shell === true };
-      const { source, digest, approvedAt, error } = config.permissions ?? { source: 'config' as const };
-      const permissions = { source, ...(digest ? { digest } : {}), ...(approvedAt ? { approvedAt } : {}), ...(error ? { error } : {}), tools,
-        readRoots: config.readRoots.length, writeRoots: config.writeRoots.length, remoteReadRoots: config.remote?.readRoots.length ?? 0, remoteWriteRoots: config.remote?.writeRoots.length ?? 0 };
+        computer: interactive?.computer === true, bridge: interactive?.bridge === true, shell: live.shell?.enabled === true && (interactive as { shell?: boolean } | undefined)?.shell === true };
+      const { source, digest, approvedAt, error, lockdown } = live.permissions ?? { source: 'config' as const };
+      const permissions = { source, ...(digest ? { digest } : {}), ...(approvedAt ? { approvedAt } : {}), ...(error ? { error } : {}), ...(lockdown ? { lockdown: true } : {}), tools,
+        readRoots: live.readRoots.length, writeRoots: live.writeRoots.length, remoteReadRoots: live.remote?.readRoots.length ?? 0, remoteWriteRoots: live.remote?.writeRoots.length ?? 0 };
       reply.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
         .end(JSON.stringify({ ok: true, instanceId, pid, port, version, commit, protocolVersion, eventVersion, startedAt, uptimeSec: Math.round((Date.now() - Date.parse(startedAt)) / 1000), halted: ledger.halted(), tasks: ledger.counts(), developerMode: { available, active, ...(expiresAt ? { expiresAt } : {}) }, permissions }));
       return;

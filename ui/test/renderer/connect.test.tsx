@@ -161,9 +161,12 @@ describe('Connect ChatGPT screen', () => {
     expect(screen.queryByRole('button', { name: 'Link this PC' })).toBeNull();
   });
 
-  it('on the first run an enrolled install opens this screen, not the setup wizard', async () => {
-    await mount(bridgeFor(handler(), { firstRun: true }), '');
-    await screen.findByText('https://relay.example/mcp');
-    expect(window.location.hash).toBe('#/connect');
+  it('on the first run an enrolled install opens the permissions-aware setup wizard before connecting', async () => {
+    const f = bridgeFor(handler(), { firstRun: true });
+    await mount(f, '');
+    expect(await screen.findByText(/Private by default: nothing is sent to the relay/)).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/setup');
+    expect(f.requests.some((request) => request.method === 'connector.approve')).toBe(false);
+    expect(f.controls.some((request) => typeof request === 'object' && request !== null && (request as { method?: string }).method === 'remote-link-on')).toBe(false);
   });
 });

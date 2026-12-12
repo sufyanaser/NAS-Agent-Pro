@@ -157,9 +157,14 @@ check('with B offline and the owner PC up, the owner grant falls back to the own
 const bBack = await connect(b);
 const back = await routeOf(grantOwner.tokens.access_token);
 check('when B reconnects the owner grant is served by B again', back.tool === 'B' && back.route === 'alias', JSON.stringify(back));
+const bRevoked = await (await call(b, '/device/revoke', {})).json();
+check('revoking target B kills B\'s own grant', bRevoked.revoked >= 1 && (await toolsList(grantB2.tokens.access_token)).status === 401, JSON.stringify(bRevoked));
+const ownerAfterTargetRevoke = await routeOf(grantOwner.tokens.access_token);
+check('revoking target B does NOT kill the owner\'s aliased grant', ownerAfterTargetRevoke.tool === 'B' && ownerAfterTargetRevoke.route === 'alias', JSON.stringify(ownerAfterTargetRevoke));
+const grantB3 = await authorizeOnce(b, 'b3');
 const ownerRevoked = await (await call(owner, '/device/revoke', {})).json();
 check('revoking the owner while aliased still kills owner grants at once', ownerRevoked.revoked >= 1 && (await toolsList(grantOwner.tokens.access_token)).status === 401, JSON.stringify(ownerRevoked));
-check('and does not touch device grants', await toolName(await toolsList(grantB2.tokens.access_token)) === 'B');
+check('and does not touch device grants', await toolName(await toolsList(grantB3.tokens.access_token)) === 'B');
 const grantOwner2 = await authorizeOnce(owner, 'owner2');
 check('a fresh owner authorization after the revoke is aliased too', (await routeOf(grantOwner2.tokens.access_token)).tool === 'B');
 const cleared = await call(owner, '/device/alias', { deviceId: null });

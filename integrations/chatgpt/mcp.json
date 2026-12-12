@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "nas-agent-pro": {
+      "transport": "streamable-http",
+      "url": "https://agent.nascw.net/mcp",
+      "authentication": {
+        "type": "oauth2.1",
+        "pkce": "S256",
+        "protectedResourceMetadata": "https://agent.nascw.net/.well-known/oauth-protected-resource/mcp",
+        "authorizationServerMetadata": "https://agent.nascw.net/.well-known/oauth-authorization-server",
+        "scopes": ["mcp:use"]
+      }
+    }
+  }
+}

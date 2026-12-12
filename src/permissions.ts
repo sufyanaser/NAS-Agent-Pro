@@ -27,6 +27,8 @@ export const PERMISSIONS_HISTORY_DIR = 'permissions.history';
 
 export const TOOL_NAMES = ['sessions', 'memory', 'git', 'browser', 'computer', 'bridge', 'shell'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+export const ROOT_SCOPES = ['both', 'local', 'remote'] as const;
+export type RootScope = (typeof ROOT_SCOPES)[number];
 
 /** The top-level keys of config.json that are part of the permission surface. */
 const TOP_KEYS = ['readRoots', 'writeRoots', 'shell', 'commands', 'computerUse', 'bridge'] as const;
@@ -35,6 +37,9 @@ const REMOTE_KEYS = ['readRoots', 'writeRoots', 'allowedKinds', 'interactive'] a
 export const POLICY_KEYS: readonly string[] = ['version', ...TOP_KEYS, 'remote', 'acknowledgedBroad'];
 
 type Json = Record<string, unknown>;
+import { APP_NAME, NOT_REQUESTABLE } from './app-grants.js';
+import { BUILT_IN_DENIED } from './desktop-guard.js';
+
 export interface PermissionPolicy {
   version: 1;
   readRoots?: string[];
@@ -114,8 +119,9 @@ export const policyDigest = (policy: PermissionPolicy): string => createHash('sh
 // ---- editing (pure) ----------------------------------------------------------------------------------------------------------------------
 
 export type PolicyEdit =
+  | { op: 'app'; name: string; tier: 'observe' | 'interact' | 'remove' }
   | { op: 'tool'; name: ToolName; on: boolean }
-  | { op: 'root'; kind: 'read' | 'write'; add: boolean; folder: string }
+  | { op: 'root'; kind: 'read' | 'write'; add: boolean; folder: string; scope?: RootScope }
   | { op: 'ack-broad'; folder: string };
 
 function updateRoots(list: string[] | undefined, folder: string, add: boolean): string[] {
@@ -123,9 +129,50 @@ function updateRoots(list: string[] | undefined, folder: string, add: boolean): 
   return add ? [...rest, folder] : rest;
 }
 
+function pruneOrphanWrites(writes: string[] | undefined, reads: string[] | undefined): string[] {
+  const allowedReads = (reads ?? []).filter((entry) => isAbsolute(entry));
+  return (writes ?? []).filter((entry) => isAbsolute(entry) && allowedReads.some((read) => within(entry, read)));
+}
+
+function allPolicyRoots(policy: PermissionPolicy): string[] {
+  return [
+    ...strings(policy.readRoots),
+    ...strings(policy.writeRoots),
+    ...strings(policy.remote?.readRoots),
+    ...strings(policy.remote?.writeRoots),
+  ].filter((entry) => isAbsolute(entry));
+}
+
 /** One change to a copy of the policy. The window and the CLI build every proposal from these edits, never from free text. */
 export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit): PermissionPolicy {
   const next = clone(policy);
+  if (edit.op === 'app') {
+    const app = edit.name.toLowerCase();
+    const local = next.computerUse;
+    if (!local?.enabled || !APP_NAME.test(app)) throw new Error('Enable desktop control locally and supply an executable name.');
+    const remove = edit.tier === 'remove';
+    const denied = [...BUILT_IN_DENIED, ...NOT_REQUESTABLE, ...strings(local.deniedApps)];
+    if (!remove && (denied.some(x => x.toLowerCase() === app) || !['observe', 'interact'].includes(edit.tier))) throw new Error('Application or tier is not permitted.');
+    const others = (map: unknown): Json => Object.fromEntries(Object.entries(isObject(map) ? map : {}).filter(([key]) => key.toLowerCase() !== app));
+    const apps = strings(local.allowedApps);
+    const remaining = apps.filter(x => x.toLowerCase() !== app);
+    const interactive = ((next.remote ??= {}).interactive ??= {});
+    const desktop = others(interactive.desktop);
+    if (remove) {
+      local.allowedApps = remaining;
+      for (const key of ['apps', 'launchPaths']) if (local[key]) local[key] = others(local[key]);
+    } else {
+      if (apps.length === remaining.length) {
+        local.allowedApps = [...apps, app];
+        local.apps = { ...others(local.apps), [app]: edit.tier };
+      } else if (edit.tier === 'interact' && isObject(local.apps) && Object.entries(local.apps).some(([k,v]) => k.toLowerCase() === app && v === 'observe')) {
+        throw new Error('The local application is limited to observation.');
+      }
+      desktop[app] = edit.tier;
+    }
+    interactive.desktop = desktop;
+    return next;
+  }
   if (edit.op === 'tool') {
     if (!(TOOL_NAMES as readonly string[]).includes(edit.name)) throw new Error(`unknown tool ${String(edit.name)}`);
     next.remote = next.remote ?? {};
@@ -142,12 +189,50 @@ export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit): Permissi
     next.acknowledgedBroad = updateRoots(next.acknowledgedBroad, folder, true);
     return next;
   }
-  const key = edit.kind === 'read' ? 'readRoots' : 'writeRoots';
-  next[key] = updateRoots(next[key], folder, edit.add);
-  next.remote = next.remote ?? {};
-  next.remote[key] = updateRoots(next.remote[key], folder, edit.add);
-  if (!edit.add) next.acknowledgedBroad = updateRoots(next.acknowledgedBroad, folder, false);
-  if (next.acknowledgedBroad?.length === 0) delete next.acknowledgedBroad;
+  const scope: RootScope = edit.scope ?? 'both';
+  if (!(ROOT_SCOPES as readonly string[]).includes(scope)) throw new Error(`unknown scope ${String(scope)}`);
+  const touchLocal = scope === 'both' || scope === 'local';
+  const touchRemote = scope === 'both' || scope === 'remote';
+  if (edit.add) {
+    if (edit.kind === 'read') {
+      if (touchLocal) next.readRoots = updateRoots(next.readRoots, folder, true);
+      if (touchRemote) {
+        next.remote = next.remote ?? {};
+        next.remote.readRoots = updateRoots(next.remote.readRoots, folder, true);
+      }
+    } else {
+      // Write implies read in the same scope so adding a write folder never deadlocks with "write root must lie inside a read root".
+      if (touchLocal) {
+        next.writeRoots = updateRoots(next.writeRoots, folder, true);
+        next.readRoots = updateRoots(next.readRoots, folder, true);
+      }
+      if (touchRemote) {
+        next.remote = next.remote ?? {};
+        next.remote.writeRoots = updateRoots(next.remote.writeRoots, folder, true);
+        next.remote.readRoots = updateRoots(next.remote.readRoots, folder, true);
+      }
+    }
+  } else {
+    if (edit.kind === 'write') {
+      if (touchLocal) next.writeRoots = updateRoots(next.writeRoots, folder, false);
+      if (touchRemote && next.remote) next.remote.writeRoots = updateRoots(next.remote.writeRoots, folder, false);
+    } else {
+      // Removing a read root also prunes any write root in the same scope that is no longer covered by a remaining read root.
+      if (touchLocal) {
+        next.readRoots = updateRoots(next.readRoots, folder, false);
+        next.writeRoots = pruneOrphanWrites(next.writeRoots, next.readRoots);
+      }
+      if (touchRemote && next.remote) {
+        next.remote.readRoots = updateRoots(next.remote.readRoots, folder, false);
+        next.remote.writeRoots = pruneOrphanWrites(next.remote.writeRoots, next.remote.readRoots);
+      }
+    }
+    const remaining = allPolicyRoots(next);
+    if (next.acknowledgedBroad) {
+      next.acknowledgedBroad = next.acknowledgedBroad.filter((entry) => isAbsolute(entry) && remaining.some((root) => sameFolder(root, entry)));
+      if (next.acknowledgedBroad.length === 0) delete next.acknowledgedBroad;
+    }
+  }
   return next;
 }
 
@@ -209,7 +294,18 @@ export function policyProblems(policy: PermissionPolicy, ctx: PolicyContext): Po
 
 export interface PolicySummary {
   tools: Record<ToolName, boolean>;
-  readRoots: string[]; writeRoots: string[]; allowedKinds: string[]; commands: string[]; desktopApps: string[]; desktopTiers: Record<string, string>;
+  readRoots: string[];
+  writeRoots: string[];
+  localReadRoots: string[];
+  localWriteRoots: string[];
+  remoteReadRoots: string[];
+  remoteWriteRoots: string[];
+  remoteEnabled: boolean;
+  allowedKinds: string[];
+  commands: string[];
+  desktopApps: string[];
+  desktopLocalConfigured: boolean;
+  desktopTiers: Record<string, string>;
 }
 
 const union = (...lists: string[][]): string[] => {
@@ -223,10 +319,23 @@ export function summarizePolicy(policy: PermissionPolicy): PolicySummary {
   const tools = {} as Record<ToolName, boolean>;
   for (const name of TOOL_NAMES) tools[name] = interactive[name] === true;
   if (policy.shell?.enabled !== true) tools.shell = false;
+  const localReadRoots = union(strings(policy.readRoots));
+  const localWriteRoots = union(strings(policy.writeRoots));
+  const remoteReadRoots = union(strings(policy.remote?.readRoots));
+  const remoteWriteRoots = union(strings(policy.remote?.writeRoots));
   return {
-    tools, readRoots: union(strings(policy.readRoots), strings(policy.remote?.readRoots)), writeRoots: union(strings(policy.writeRoots), strings(policy.remote?.writeRoots)),
-    allowedKinds: strings(policy.remote?.allowedKinds), commands: policy.commands ? Object.keys(policy.commands).sort() : [],
+    tools,
+    readRoots: union(localReadRoots, remoteReadRoots),
+    writeRoots: union(localWriteRoots, remoteWriteRoots),
+    localReadRoots,
+    localWriteRoots,
+    remoteReadRoots,
+    remoteWriteRoots,
+    remoteEnabled: policy.remote !== undefined,
+    allowedKinds: strings(policy.remote?.allowedKinds),
+    commands: policy.commands ? Object.keys(policy.commands).sort() : [],
     desktopApps: strings(policy.computerUse?.allowedApps).sort(),
+    desktopLocalConfigured: policy.computerUse?.enabled === true && strings(policy.computerUse?.allowedApps).length > 0,
     desktopTiers: isObject(interactive.desktop) ? Object.fromEntries(Object.entries(interactive.desktop).map(([app, tier]) => [app, String(tier)])) : {},
   };
 }
@@ -235,11 +344,30 @@ export function diffPolicy(from: PermissionPolicy, to: PermissionPolicy): string
   const a = summarizePolicy(from); const b = summarizePolicy(to);
   const lines: string[] = [];
   for (const name of TOOL_NAMES) if (a.tools[name] !== b.tools[name]) lines.push(`tool ${name}: ${a.tools[name] ? 'on' : 'off'} → ${b.tools[name] ? 'on' : 'off'}`);
-  const listDiff = (label: string, before: string[], after: string[]): void => {
-    for (const entry of after) if (!before.some((seen) => low(seen) === low(entry))) lines.push(`+ ${label} ${entry}`);
-    for (const entry of before) if (!after.some((seen) => low(seen) === low(entry))) lines.push(`- ${label} ${entry}`);
+  const has = (list: string[], entry: string): boolean => list.some((seen) => low(seen) === low(entry));
+  const scopedRootDiff = (label: string, aLocal: string[], bLocal: string[], aRemote: string[], bRemote: string[]): void => {
+    for (const entry of union(bLocal, bRemote)) {
+      const addLocal = has(bLocal, entry) && !has(aLocal, entry);
+      const addRemote = has(bRemote, entry) && !has(aRemote, entry);
+      if (addLocal && addRemote) lines.push(`+ ${label} ${entry}`);
+      else if (addLocal) lines.push(`+ local ${label} ${entry}`);
+      else if (addRemote) lines.push(`+ remote ${label} ${entry}`);
+    }
+    for (const entry of union(aLocal, aRemote)) {
+      const remLocal = has(aLocal, entry) && !has(bLocal, entry);
+      const remRemote = has(aRemote, entry) && !has(bRemote, entry);
+      if (remLocal && remRemote) lines.push(`- ${label} ${entry}`);
+      else if (remLocal) lines.push(`- local ${label} ${entry}`);
+      else if (remRemote) lines.push(`- remote ${label} ${entry}`);
+    }
   };
-  listDiff('read root', a.readRoots, b.readRoots); listDiff('write root', a.writeRoots, b.writeRoots); listDiff('task kind', a.allowedKinds, b.allowedKinds);
+  const listDiff = (label: string, before: string[], after: string[]): void => {
+    for (const entry of after) if (!has(before, entry)) lines.push(`+ ${label} ${entry}`);
+    for (const entry of before) if (!has(after, entry)) lines.push(`- ${label} ${entry}`);
+  };
+  scopedRootDiff('read root', a.localReadRoots, b.localReadRoots, a.remoteReadRoots, b.remoteReadRoots);
+  scopedRootDiff('write root', a.localWriteRoots, b.localWriteRoots, a.remoteWriteRoots, b.remoteWriteRoots);
+  listDiff('task kind', a.allowedKinds, b.allowedKinds);
   listDiff('command', a.commands, b.commands); listDiff('desktop app', a.desktopApps, b.desktopApps);
   for (const app of union(Object.keys(a.desktopTiers), Object.keys(b.desktopTiers))) if (a.desktopTiers[app] !== b.desktopTiers[app]) lines.push(`desktop tier ${app}: ${a.desktopTiers[app] ?? 'none'} → ${b.desktopTiers[app] ?? 'none'}`);
   return lines;
@@ -269,17 +397,56 @@ export function readApproved(stateDir: string): ApprovedRecord | { error: string
   } catch (error) { return { error: `the approved permissions file is unreadable (damaged JSON): ${error instanceof Error ? error.message : String(error)}` }; }
 }
 
-/** What loadConfig does: the raw config with the approved policy in place, or the raw config itself with the reason why not. */
+/** Fail-closed lockdown configuration derived from base config: zero roots, all tools/shell/computer/bridge off, daemon host/port/stateDir intact. */
+export function buildLockdownRaw(raw: unknown): unknown {
+  const out: Json = clone(isObject(raw) ? raw : {});
+  out.readRoots = [];
+  out.writeRoots = [];
+  const shellTimeout = isObject(out.shell) && typeof out.shell.timeoutMs === 'number' && Number.isInteger(out.shell.timeoutMs) && out.shell.timeoutMs >= 1_000 && out.shell.timeoutMs <= 3_600_000
+    ? out.shell.timeoutMs
+    : 120_000;
+  out.shell = { enabled: false, timeoutMs: shellTimeout };
+  out.commands = {};
+  out.computerUse = { enabled: false, allowedApps: [] };
+  out.bridge = { enabled: false, claudeCode: false, web: { platforms: [], headless: true, minActionDelayMs: 1_500, responseTimeoutMs: 180_000 } };
+  delete out.developerMode;
+  delete out.skills;
+  if (isObject(out.remote)) {
+    const remote: Json = { ...out.remote };
+    remote.readRoots = [];
+    remote.writeRoots = [];
+    remote.allowedKinds = [];
+    remote.interactive = { sessions: false, commands: [], git: false, memory: false, browser: false, computer: false, bridge: false };
+    out.remote = remote;
+  }
+  return out;
+}
+
+/**
+ * What loadConfig does:
+ *  - When permissions.json is absent, base config.json applies (source: 'config').
+ *  - When permissions.json exists and passes digest, schema, policyProblems and parseConfig checks, it applies (source: 'approved').
+ *  - When permissions.json exists but fails ANY check, fail closed into lockdown (NEVER fall back to wider config.json).
+ */
 export function applyApproved(raw: unknown, configPath: string): { raw: unknown; info: PermissionsInfo } {
   const stateDir = isObject(raw) && typeof raw.stateDir === 'string' && isAbsolute(raw.stateDir) ? resolve(raw.stateDir) : undefined;
   if (!stateDir) return { raw, info: { source: 'config' } };
   const approved = readApproved(stateDir);
   if (approved === undefined) return { raw, info: { source: 'config' } };
-  if ('error' in approved) return { raw, info: { source: 'config', error: approved.error } };
+  const lockdown = (error: string): { raw: unknown; info: PermissionsInfo } => ({
+    raw: buildLockdownRaw(raw),
+    info: { source: 'lockdown', lockdown: true, error },
+  });
+  if ('error' in approved) return lockdown(approved.error);
+  const protectedPaths = isObject(raw) ? strings(raw.protectedPaths) : [];
+  const problems = policyProblems(approved.policy, { stateDir, configPath, protectedPaths, base: raw });
+  if (problems.errors.length > 0) {
+    return lockdown(`the approved permissions failed validation: ${problems.errors.join('; ')}`);
+  }
   const merged = applyPolicy(raw, approved.policy);
   try { parseConfig(merged, configPath); }
-  catch (error) { return { raw, info: { source: 'config', error: `the approved permissions do not load: ${error instanceof Error ? error.message : String(error)}` } }; }
-  return { raw: merged, info: { source: 'policy', digest: approved.digest, approvedAt: approved.approvedAt } };
+  catch (error) { return lockdown(`the approved permissions do not load: ${error instanceof Error ? error.message : String(error)}`); }
+  return { raw: merged, info: { source: 'approved', digest: approved.digest, approvedAt: approved.approvedAt } };
 }
 
 export function readProposal(stateDir: string): ProposalRecord | undefined {
@@ -331,10 +498,10 @@ export function revokeApproved(stateDir: string, now = Date.now()): void {
 }
 
 export interface PermissionsStatus {
-  source: 'config' | 'policy'; digest?: string; approvedAt?: string; error?: string;
+  source: 'config' | 'approved' | 'lockdown'; digest?: string; approvedAt?: string; error?: string; lockdown?: boolean;
   /** The permissions the base configuration and the approved policy give, as a summary. No secret in it. */
   effective: PolicySummary;
-  /** The digest the running daemon reports; a different digest from `digest` means a restart is pending. */
+  /** The digest the running daemon reports; a different digest from `digest` means a hot-reload or restart is pending. */
   runningDigest?: string;
   proposal: null | { digest: string; createdAt: string; source: string; summary: PolicySummary; diff: string[]; errors: string[]; broad: string[]; acknowledged: string[] };
   protectedFolders: string[];
@@ -347,7 +514,8 @@ export function permissionsStatus(ctx: PolicyContext, base: unknown, runningDige
   const problems = proposal ? policyProblems(proposal.policy, { ...ctx, base }) : undefined;
   return {
     source: applied.info.source, ...(applied.info.digest ? { digest: applied.info.digest } : {}), ...(applied.info.approvedAt ? { approvedAt: applied.info.approvedAt } : {}),
-    ...(applied.info.error ? { error: applied.info.error } : {}), effective: summarizePolicy(effectivePolicy), ...(runningDigest ? { runningDigest } : {}),
+    ...(applied.info.error ? { error: applied.info.error } : {}), ...(applied.info.lockdown ? { lockdown: true } : {}),
+    effective: summarizePolicy(effectivePolicy), ...(runningDigest ? { runningDigest } : {}),
     proposal: proposal && problems ? { digest: proposal.digest, createdAt: proposal.createdAt, source: proposal.source, summary: summarizePolicy(proposal.policy),
       diff: diffPolicy(effectivePolicy, proposal.policy), errors: problems.errors, broad: problems.broad, acknowledged: strings(proposal.policy.acknowledgedBroad) } : null,
     protectedFolders: protectedFolders(ctx),

@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IPC, SCREEN_IDS, notificationsOf, parseSettings, type CompanionSettings, type FeedEntry, type ScreenId, type UiSettings } from '../shared/contracts.js';
 import { ApprovalWindow } from './approval-window.js';
+import { ApprovalRecovery, mayShowApproval } from './approval-recovery.js';
 import { Companion } from './companion.js';
 import { runControl } from './control.js';
 import { DaemonLink, resolveConnection } from './daemon-link.js';
@@ -14,7 +15,7 @@ import { enableDeveloperMode } from './dev-mode.js';
 import { enableRemoteLink } from './remote-link.js';
 import { managePermissions, type PermissionsDeps } from './permissions.js';
 import { DUPLICATE_EXIT_CODE, duplicateNotice, logDuplicate, readInstance, userDataPath, writeInstance, type UiInstance } from './single-instance.js';
-import { validateControl } from '../shared/desktop-api.js';
+import { parsePendingApprovals, validateControl } from '../shared/desktop-api.js';
 import type { PermissionsControl } from '../shared/permissions.js';
 import { handleApi, mainWindowOnly } from './local-api.js';
 import { MonitorWindow } from './monitor.js';
@@ -51,12 +52,13 @@ else {
 }
 
 const settings = new SettingsStore(join(app.getPath('userData'), 'ui-settings.json'));
-const probes = createProbes(projectRoot, () => configPath());
+const probes = createProbes(projectRoot, () => controlConfigPath());
 let link: DaemonLink;
 let mainWindow: BrowserWindow | undefined;
 let companion: Companion;
 let monitor: MonitorWindow;
 let approval: ApprovalWindow;
+let approvalRecovery: ApprovalRecovery;
 let tray: Tray | undefined;
 let trayStateListener: (() => void) | undefined;
 let pendingScreen: ScreenId | undefined;
@@ -162,8 +164,8 @@ function permissionsDeps(): PermissionsDeps {
         return ask({
           type: 'warning', buttons: arabic ? ['العودة إلى config.json', 'إلغاء'] : ['Go back to config.json', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
           title: arabic ? 'إلغاء السياسة المعتمدة' : 'Revoke the approved policy',
-          message: arabic ? 'إلغاء السياسة المعتمدة والعودة إلى صلاحيات config.json عند التشغيل التالي للـ daemon؟' : 'Revoke the approved policy and use the permissions in config.json again from the next daemon start?',
-          detail: arabic ? 'تُحفَظ السياسة الملغاة في سجل التاريخ. لا يُحذف شيء آخر.' : 'The revoked policy is kept in the history. Nothing else is deleted.',
+          message: arabic ? 'إلغاء السياسة المعتمدة والعودة إلى صلاحيات config.json؟' : 'Revoke the approved policy and use the permissions in config.json again?',
+          detail: arabic ? 'تسري فوراً إذا كانت الخدمة تعمل، وتُحفَظ السياسة الملغاة في سجل التاريخ. لا يُحذف شيء آخر.' : 'Takes effect immediately when the daemon is running. The revoked policy is kept in the history. Nothing else is deleted.',
         });
       }
       const shown = request.lines.slice(0, 30);
@@ -172,10 +174,12 @@ function permissionsDeps(): PermissionsDeps {
         type: 'warning', buttons: arabic ? ['اعتماد الصلاحيات', 'إلغاء'] : ['Approve permissions', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
         title: arabic ? 'اعتماد الصلاحيات' : 'Approve permissions',
         message: arabic ? `اعتماد هذه التغييرات؟ (${request.digest.slice(0, 12)})` : `Approve these changes? (${request.digest.slice(0, 12)})`,
-        detail: `${shown.join('\n') || (arabic ? '(لا فرق عن المعمول به)' : '(no difference from what is in force)')}${more > 0 ? `\n… +${more}` : ''}\n\n${arabic ? 'تسري بعد إعادة تشغيل الـ daemon. الأسرار وإعدادات الوكيل لا تدخل في هذه السياسة.' : 'They apply after the daemon restarts. Secrets and agent settings are never part of this policy.'}`,
+        detail: `${shown.join('\n') || (arabic ? '(لا فرق عن المعمول به)' : '(no difference from what is in force)')}${more > 0 ? `\n… +${more}` : ''}\n\n${arabic ? 'تسري فوراً إذا كانت الخدمة تعمل. الأسرار وإعدادات الوكيل لا تدخل في هذه السياسة.' : 'Takes effect immediately when the daemon is running. Secrets and agent settings are never part of this policy.'}`,
       });
     },
     refresh: () => link.refreshIdentity(),
+    runningDigest: () => link.state.diagnostics?.daemon?.permissions?.digest ?? null,
+    isOnline: () => link.state.link === 'online',
   };
 }
 
@@ -322,6 +326,7 @@ function applyNotifications(before: UiSettings | null, after: UiSettings): void 
   const was = before ? notificationsOf(before) : null;
   const now = notificationsOf(after);
   if (!now.popup) approval?.hide();
+  else if (was && !was.popup) void approvalRecovery?.reconcile();
   // A chosen placement moves the window there (the spot it was dragged to is forgotten by the settings screen); the notice applies at once.
   if (was && was.x !== undefined && now.x === undefined) approval?.resetPosition();
   else if (was && was.placement !== now.placement && now.x === undefined) approval?.resetPosition();
@@ -337,6 +342,14 @@ app.whenReady().then(() => {
     savedPosition: () => { const { x, y } = notificationsOf(settings.load()); return x !== undefined && y !== undefined ? { x, y } : null; },
     savePosition: saveApprovalPosition,
     prefs: () => { const { placement, notice } = notificationsOf(settings.load()); return { placement, notice }; },
+  });
+  approvalRecovery = new ApprovalRecovery({
+    online: () => link.state.link === 'online',
+    popupEnabled: () => notificationsOf(settings.load()).popup,
+    readPending: async () => parsePendingApprovals(await link.callTool('approvals_pending', {})).pendingApprovals.length,
+    showApproval: () => approval.show(),
+    showMonitor: () => monitor.show(),
+    warn: (error) => console.warn('Pending approval recovery failed:', error instanceof Error ? error.message : String(error)),
   });
   voice = registerVoice({ root, isOwnWindow: (event) => senderOf(event) !== null, isOwnContents: (contents) => (mainWindow !== undefined && !mainWindow.isDestroyed() && contents === mainWindow.webContents) || companion.isSender(contents) });
 
@@ -401,8 +414,7 @@ app.whenReady().then(() => {
     if (waiting <= 0) approval.hide();
   });
   ipcMain.on(IPC.approvalShow, (event) => {
-    if (senderOf(event) !== 'approval') return;
-    if (notificationsOf(settings.load()).popup) approval.show();
+    if (mayShowApproval(senderOf(event), notificationsOf(settings.load()).popup)) approval.show();
   });
 
   // Moving and resizing the companion window: the companion's own page only.
@@ -418,7 +430,10 @@ app.whenReady().then(() => {
     return companion.setMode(mode);
   });
 
-  link.on('state', (state) => broadcast(IPC.state, state));
+  link.on('state', (state) => {
+    broadcast(IPC.state, state);
+    approvalRecovery.onConnection(state.link === 'online');
+  });
   link.on('event', (entry) => broadcast(IPC.event, entry));
   // The live monitor comes forward by itself when a command starts. A request waiting for the owner opens the separate approval window instead
   // (the monitor only when the owner switched that window off in the notification settings), so the monitor can stay hidden.

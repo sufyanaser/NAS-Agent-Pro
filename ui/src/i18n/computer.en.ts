@@ -8,6 +8,10 @@ export const computerEn = {
   'computer.sectionRoutes': 'Integration routes',
   'computer.sectionHub': 'MCP hub health',
   'computer.notReported': 'The daemon did not report this.',
+  'computer.controlUnavailable': 'Desktop control is unavailable. The emergency stop and pending approvals below are still reported by the running daemon. Review Permissions & Access before enabling desktop control.',
+  'computer.controlRestartRequired': 'The desktop policy changed. Desktop operations are blocked until the daemon is restarted locally. The emergency stop remains in effect.',
+  'computer.stopClearUnavailable': 'Stop clear — control unavailable',
+  'computer.stopClearUnavailableText': 'The desktop emergency stop is not set. This does not enable desktop control or grant access.',
 
   'computer.stop': 'Emergency stop',
   'computer.stopOn': 'Emergency stop is on',

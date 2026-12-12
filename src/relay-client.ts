@@ -70,6 +70,8 @@ export interface RelayClientOptions {
   reconnect?: BackoffOptions;
   /** The install's own key pair. With it every connection is signed afresh (nas-agent.v2) and no token is read or sent. */
   identity?: DeviceIdentity;
+  /** Live configuration accessor so forwarded /mcp calls always see hot-reloaded permissions. */
+  getConfig?: () => Config;
 }
 
 function appendRotating(stateDir: string, file: string, entry: Record<string, unknown>): void {
@@ -243,7 +245,11 @@ export function startRelayClient(config: Config, ledger: Ledger, policy: Executi
   if (!config.remote) throw new Error('Remote control is not configured');
   const identity = options.identity;
   const token = identity ? '' : readDeviceToken(config.stateDir);
-  const handler = createMcpHandler(() => createNasMcpServer(ledger, policy, { origin: 'remote', config, workbench }));
+  const currentConfig = (): Config => options.getConfig?.() ?? config;
+  const handler = createMcpHandler(() => {
+    const live = currentConfig();
+    return createNasMcpServer(ledger, policy, { origin: 'remote', config: live, getConfig: currentConfig, workbench });
+  });
   const endpoint = new URL('/device', config.remote.relayUrl);
   endpoint.protocol = 'wss:';
   const deviceId = identity ? undefined : readDeviceId(config.stateDir);

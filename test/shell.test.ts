@@ -1,3 +1,4 @@
+import { finishedShell } from './shell-run.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,7 @@ function fixture(): { root: string; work: string; config: Config; cleanup: () =>
   const root = mkdtempSync(join(tmpdir(), 'nas-shell-test-'));
   const work = join(root, 'work');
   mkdirSync(work);
-  const config: Config = { stateDir: join(root, 'state'), readRoots: [root], writeRoots: [root], pollMs: 50, mcpServers: [], shell: { enabled: true, timeoutMs: 20_000 } };
+  const config: Config = { stateDir: join(root, 'state'), readRoots: [root], writeRoots: [root], pollMs: 50, mcpServers: [], shell: { enabled: true, timeoutMs: 120_000 } };
   return { root, work, config, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -74,7 +75,7 @@ test('session shell: runs at once, waits for the owner on a risky script, uses a
 
     const seen: AgentEvent[] = [];
     const unsubscribe = sessionFeed.subscribe((event) => seen.push(event));
-    const ok = await sessions.shell(session.id, "Write-Output ('shell ' + 'works'); (Get-Location).Path", 15);
+    const ok = await finishedShell(sessions, await sessions.shell(session.id, "Write-Output ('shell ' + 'works'); (Get-Location).Path", 15));
     await sessions.idle();
     assert.deepEqual(seen.map((event) => event.type).filter((type) => type !== 'run.output'), ['run.started', 'run.finished'], 'the live monitor hears a run start and end');
     const first = seen[0]!; const last = seen[seen.length - 1]!;
@@ -84,7 +85,7 @@ test('session shell: runs at once, waits for the owner on a risky script, uses a
     assert.equal(ok.status, 'succeeded');
     assert.match(ok.output, /shell works/);
     assert.ok(ok.output.toLowerCase().includes(fx.work.toLowerCase().slice(-12)), 'runs in the session workspace');
-    const failed = await sessions.shell(session.id, 'Write-Output before; exit 7', 15);
+    const failed = await finishedShell(sessions, await sessions.shell(session.id, 'Write-Output before; exit 7', 15));
     assert.equal(failed.status, 'failed');
     assert.equal(failed.exitCode, 7);
 
@@ -101,14 +102,14 @@ test('session shell: runs at once, waits for the owner on a risky script, uses a
     decideApproval(db, approvalId, true);
     await assert.rejects(sessions.shell(session.id, 'Remove-Item .\\other -Recurse -Force', 15, approvalId), /different operation/);
     assert.ok(existsSync(victim));
-    const done = await sessions.shell(session.id, risky, 15, approvalId);
+    const done = await finishedShell(sessions, await sessions.shell(session.id, risky, 15, approvalId));
     assert.equal(done.status, 'succeeded');
     assert.equal(existsSync(victim), false);
     assert.deepEqual(listGrants(db).map((grant) => grant.reason), ['deletes recursively, by force or by wildcard'], 'the approval stands for that kind of change');
 
     // Standing approval: another recursive delete runs without asking; a different kind of change still waits.
     const second = join(fx.work, 'victim2'); mkdirSync(second); writeFileSync(join(second, 'a.txt'), 'x');
-    const again = await sessions.shell(session.id, 'Remove-Item .\\victim2 -Recurse -Force', 15);
+    const again = await finishedShell(sessions, await sessions.shell(session.id, 'Remove-Item .\\victim2 -Recurse -Force', 15));
     assert.equal(again.status, 'succeeded');
     assert.equal(existsSync(second), false);
     await assert.rejects(sessions.shell(session.id, 'Stop-Service Spooler'), (error: unknown) => error instanceof ApprovalRequired);
@@ -120,7 +121,7 @@ test('session shell: runs at once, waits for the owner on a risky script, uses a
     let secretId = '';
     await assert.rejects(sessions.shell(session.id, secret), (error: unknown) => { secretId = (error as ApprovalRequired).approval.id; return error instanceof ApprovalRequired; });
     decideApproval(db, secretId, true);
-    assert.match((await sessions.shell(session.id, secret, 15, secretId)).output, /KEY=value/);
+    assert.match((await finishedShell(sessions, await sessions.shell(session.id, secret, 15, secretId))).output, /KEY=value/);
     await assert.rejects(sessions.shell(session.id, secret, 15, secretId), /already used/);
     await assert.rejects(sessions.shell(session.id, secret), (error: unknown) => error instanceof ApprovalRequired);
     await assert.rejects(sessions.shell(session.id, 'Remove-Item .\\x -Recurse; Get-Content .\\.env'), (error: unknown) => error instanceof ApprovalRequired, 'a mixed script is not covered');

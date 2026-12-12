@@ -1,6 +1,6 @@
 // Builds the signed, branded installer: release/NAS-Agent-Pro-Setup-<version>.exe (+ .sha256, + build report).
 // Prerequisite: release/NAS-Agent-Pro-<version>/ from scripts/build-release.mjs (use --rebuild-release to make it first).
-// Usage: node scripts/build-installer.mjs [--rebuild-release] [--channel stable|beta|developer] [--no-sign] [--no-timestamp] [--cert <thumbprint>]
+// Usage: node scripts/build-installer.mjs [--rebuild-release] [--allow-stale] [--channel stable|beta|developer] [--no-sign] [--no-timestamp] [--cert <thumbprint>]
 // --channel is passed to build-release.mjs when the release folder is (re)built. A Stable or Beta build must be signed.
 // Signing uses the certificate in Cert:\CurrentUser\My (subject CN=Sufyan Nasser Ali) through scripts/installer-kit/sign.ps1; no password or key file is read.
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -21,6 +21,7 @@ const work = join(releaseDir, '_installer-build');
 const kit = join(root, 'scripts', 'installer-kit');
 const CSC = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
 const ICO = join(root, 'ui', 'build', 'nas-agent-pro.ico');
+const CANONICAL_ICO_SHA256 = '618d0c4db6642ada9099e630d991e4501509ec9a3799f67a13c6c19c2b9ce44a';
 const CER = join(releaseDir, 'NAS-CodeWorks-Signing.cer');
 const log = (m) => console.log(m);
 const report = { version, steps: [] };
@@ -67,8 +68,25 @@ if (flag('--rebuild-release') || !existsSync(stage)) {
 }
 if (!existsSync(join(stage, 'app', 'NAS Agent Pro UI.exe'))) throw new Error('staged release incomplete: ' + stage);
 if (!existsSync(CER)) throw new Error('public certificate not found: ' + CER);
-// The channel was fixed when the release folder was built. An unsigned build is a developer build, whatever it was labelled.
-const stagedChannel = JSON.parse(readFileSync(join(stage, 'VERSION.json'), 'utf8')).channel ?? 'developer';
+if (!existsSync(ICO)) throw new Error('canonical Windows icon not found: ' + ICO);
+const icoHash = sha256(ICO);
+if (icoHash !== CANONICAL_ICO_SHA256) {
+  throw new Error(`canonical Windows icon hash mismatch for ${ICO}: expected ${CANONICAL_ICO_SHA256}, got ${icoHash}`);
+}
+// The channel and identity were fixed when the release folder was built. Refuse stale staged binaries unless --allow-stale is explicit.
+const stagedVersionPath = join(stage, 'VERSION.json');
+if (!existsSync(stagedVersionPath)) throw new Error('staged release is missing VERSION.json: ' + stagedVersionPath);
+const stagedInfo = JSON.parse(readFileSync(stagedVersionPath, 'utf8'));
+let headFull = null;
+try { headFull = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(); } catch { /* git unavailable */ }
+const staleProblems = [];
+if (stagedInfo.version !== version) staleProblems.push(`stage/VERSION.json version is ${stagedInfo.version}, package.json is ${version}`);
+if (headFull && stagedInfo.commit !== headFull) staleProblems.push(`stage/VERSION.json commit is ${stagedInfo.commit}, HEAD is ${headFull}`);
+if (staleProblems.length > 0) {
+  if (flag('--allow-stale')) log(`WARNING: proceeding with stale stage (--allow-stale): ${staleProblems.join('; ')}`);
+  else throw new Error(`stale staged release (${staleProblems.join('; ')}); pass --rebuild-release (or --allow-stale to override)`);
+}
+const stagedChannel = stagedInfo.channel ?? 'developer';
 if (opt('--channel') && opt('--channel') !== stagedChannel) throw new Error(`the release folder was built for the ${stagedChannel} channel; pass --rebuild-release to build it for ${opt('--channel')}`);
 if (flag('--no-sign') && stagedChannel !== 'developer') throw new Error(`a ${stagedChannel} build must be signed; only the developer channel may be unsigned`);
 report.channel = stagedChannel;

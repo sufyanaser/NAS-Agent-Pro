@@ -10,6 +10,10 @@ export const computerAr: Record<keyof typeof computerEn, string> = {
   'computer.sectionRoutes': 'مسارات التكامل',
   'computer.sectionHub': 'سلامة مركز MCP',
   'computer.notReported': 'لم تُبلغ الخدمة عن هذا.',
+  'computer.controlUnavailable': 'التحكم بسطح المكتب غير متاح. تعرض الخدمة العاملة حالة الإيقاف الطارئ وطلبات الموافقة المعلقة أدناه. راجع الصلاحيات والوصول قبل تفعيل التحكم.',
+  'computer.controlRestartRequired': 'تغيّرت سياسة سطح المكتب. أوقفت العمليات حتى إعادة تشغيل الخدمة محلياً. يبقى الإيقاف الطارئ سارياً.',
+  'computer.stopClearUnavailable': 'الإيقاف غير نشط — التحكم غير متاح',
+  'computer.stopClearUnavailableText': 'الإيقاف الطارئ لسطح المكتب غير نشط، وهذا لا يعني تفعيل التحكم أو منح صلاحية الوصول.',
 
   'computer.stop': 'الإيقاف الطارئ',
   'computer.stopOn': 'الإيقاف الطارئ مفعَّل',

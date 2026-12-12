@@ -2,7 +2,7 @@ import {
   type DesktopRequest, type DesktopResults, type ToolBlock, MONITOR_EVENT_LIMIT, SESSION_LIMIT, parseApps, parseBridgeStatus, parseConversationMessages, parseConversations, parseDesktopTask,
   parseDesktopTasks, parseDisplays, parseIntegrations, parseMonitorReport, parsePendingApprovals, parseRegistered, parseSessions, parseWatch, parseWindowPicture, readableError, validateControl,
 } from '../shared/desktop-api.js';
-import { PERMISSION_TOOLS, absoluteFolder, isDigest } from '../shared/permissions.js';
+import { PERMISSION_TOOLS, ROOT_SCOPES, absoluteFolder, isDigest } from '../shared/permissions.js';
 import { controlSpec, type ControlSpec } from './control.js';
 import { daemonCliOf } from './daemon-cli.js';
 import { readDesktopStatus, readHubHealth } from './daemon-reads.js';
@@ -69,24 +69,35 @@ export function remoteLinkSpec(args: string[], projectRoot: string, configPath: 
 
 const PERMISSIONS_OUTPUT = 64 * 1024;
 const TOOLS_ARG = (PERMISSION_TOOLS as readonly string[]);
+const SCOPES_ARG = (ROOT_SCOPES as readonly string[]);
 
 /**
  * The daemon command line for the permission words only (cli.js permissions ...), with --config first. Every argument is checked here again,
- * whatever called: a fixed word, a tool name, on/off, a read|write kind, a full Windows folder, a .json file, a 64-hex digest. The main
- * process builds the arguments after the owner chose the folder or the file in a native dialog; the renderer never supplies a path.
+ * whatever called: a fixed word, a tool name, on/off, a read|write kind, an optional --scope both|local|remote, a full folder path,
+ * a .json file, a 64-hex digest, and an optional --via ui|cli. The main process builds the arguments after the owner chose the folder
+ * or the file in a native dialog; the renderer never supplies a path.
  */
 export function permissionsSpec(args: string[], projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
-  const [head, action, a, b, c, ...extra] = args;
-  if (head !== 'permissions' || extra.length > 0) return null;
-  const only = (...rest: unknown[]): boolean => rest.every((entry) => entry === undefined);
+  const [head, action, ...rest] = args;
+  if (head !== 'permissions') return null;
   let ok = false;
   switch (action) {
-    case 'status': case 'discard': case 'revoke': ok = only(a, b, c); break;
-    case 'tool': ok = TOOLS_ARG.includes(a ?? '') && (b === 'on' || b === 'off') && only(c); break;
-    case 'root': ok = (a === 'read' || a === 'write') && (b === 'add' || b === 'remove') && absoluteFolder(c) === c; break;
-    case 'ack-broad': ok = absoluteFolder(a) === a && only(b, c); break;
-    case 'import': ok = absoluteFolder(a) === a && /\.json$/i.test(a ?? '') && only(b, c); break;
-    case 'approve': ok = isDigest(a) && only(b, c); break;
+    case 'status': case 'discard': case 'revoke': ok = rest.length === 0; break;
+    case 'tool': ok = rest.length === 2 && TOOLS_ARG.includes(rest[0] ?? '') && (rest[1] === 'on' || rest[1] === 'off'); break;
+    case 'root': {
+      const [first, second, folder, flag, scope] = rest;
+      const validOrder = ((first === 'add' || first === 'remove') && (second === 'read' || second === 'write'))
+        || ((first === 'read' || first === 'write') && (second === 'add' || second === 'remove'));
+      const validScope = rest.length === 3 || (rest.length === 5 && flag === '--scope' && SCOPES_ARG.includes(scope ?? ''));
+      ok = validOrder && validScope && absoluteFolder(folder) === folder;
+      break;
+    }
+    case 'ack-broad': ok = rest.length === 1 && absoluteFolder(rest[0]) === rest[0]; break;
+    case 'import': ok = rest.length === 1 && absoluteFolder(rest[0]) === rest[0] && /\.json$/i.test(rest[0] ?? ''); break;
+    case 'approve':
+      ok = (rest.length === 1 && isDigest(rest[0]))
+        || (rest.length === 3 && isDigest(rest[0]) && rest[1] === '--via' && (rest[2] === 'ui' || rest[2] === 'cli'));
+      break;
     default: ok = false;
   }
   return ok ? { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000, maxOutput: PERMISSIONS_OUTPUT } : null;
@@ -109,7 +120,7 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
     case 'remote-link-off': return remoteLinkSpec(['remote-link', 'off'], projectRoot, configPath, node);
     case 'remote-link-on': return null;
     // The permission requests widen or narrow what the daemon may do: they need the owner's native dialogs, so they are the main process's flow (electron/permissions.ts), never a plain command.
-    case 'permissions-status': case 'permissions-import': case 'permissions-tool': case 'permissions-root-add': case 'permissions-root-remove':
+    case 'permissions-status': case 'permissions-import': case 'permissions-app': case 'permissions-tool': case 'permissions-root-add': case 'permissions-root-remove':
     case 'permissions-discard': case 'permissions-approve': case 'permissions-revoke': return null;
     case 'desktop-approve': case 'desktop-deny': return { command: node, args: [...base, command.id], timeoutMs: 15_000 };
   }

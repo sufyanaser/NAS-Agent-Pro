@@ -189,6 +189,7 @@ export class BrowserFacade {
 export interface ComputerFacadeOptions {
   isHalted?: () => boolean;
   onEmergencyStop?: () => void;
+  isPolicyCurrent?: () => boolean;
 }
 
 export class ComputerFacade implements DesktopGate {
@@ -206,10 +207,15 @@ export class ComputerFacade implements DesktopGate {
     for (const controller of this.activeRuns) controller.abort(new Error('Execution is stopped by the emergency stop'));
   }
 
+  private assertPolicyCurrent(): void {
+    if (this.options?.isPolicyCurrent?.() === false) throw new Error('Desktop policy changed; restart the daemon locally before desktop operations.');
+  }
+
   private serialize<T>(work: () => Promise<T>): Promise<T> {
     const accepted = this.generation;
     const task = this.chain.then(() => {
       this.guard.assertRunning();
+      this.assertPolicyCurrent();
       if (accepted !== this.generation) throw new Error('Execution was interrupted by the emergency stop; start a new desktop operation after resuming');
       return work();
     });
@@ -271,6 +277,7 @@ export class ComputerFacade implements DesktopGate {
   /** The applications this connection may use at a tier; an empty list is a refusal that says why. */
   private appsFor(origin: JobOrigin, tier: 'observe' | 'interact' | 'manage'): string[] {
     this.guard.assertRunning();
+    this.assertPolicyCurrent();
     const apps = this.guard.appsAt(origin, tier);
     if (apps.length === 0) throw new Error(`No permitted application allows ${tier} for this connection`);
     return apps;
@@ -485,7 +492,7 @@ export class ComputerFacade implements DesktopGate {
 
 /** Tools over captures from any source (desktop or browser); registered once per connection that has either. */
 export class VisionFacade {
-  constructor(readonly vision: Vision, readonly host: HostLike, private readonly db: DatabaseSync, private readonly config?: Config, private readonly isHalted?: () => boolean) {}
+  constructor(readonly vision: Vision, readonly host: HostLike, private readonly db: DatabaseSync, private readonly config?: Config, private readonly isHalted?: () => boolean, private readonly isPolicyCurrent?: () => boolean) {}
 
   register(server: McpServer, origin: JobOrigin): void {
     server.registerTool('vision_view', {
@@ -499,6 +506,7 @@ export class VisionFacade {
     }, async ({ captureId, tile, region, budget }) => {
       try {
         if (this.config || this.isHalted) assertNotEmergencyStopped(this.config?.stateDir, this.isHalted);
+        if (this.isPolicyCurrent?.() === false) throw new Error('Desktop policy changed; restart the daemon locally before desktop operations.');
         if (tile && region) throw new Error('Give a tile or a region, not both');
         const started = Date.now();
         const content = await this.vision.view(origin, captureId, { tile, region, budget }, NOTICE);
@@ -507,11 +515,12 @@ export class VisionFacade {
       } catch (error) { return failure(error); }
     });
     server.registerTool('desktop_request_app', {
-      description: 'Ask the owner to permit one more application for desktop control on this connection. Give its process name (for example illustrator.exe) and the tier: observe (see and read its windows) or interact (also act inside its windows). The first answer is approval_required with an approvalId: tell the owner which application and why; they approve it on the PC; then call again with the same arguments and that approvalId, and the application is permitted at once and stays permitted. Launching, closing and moving windows (manage) is granted only by the owner in the configuration. Terminals, script hosts, system consoles and credential stores cannot be requested.',
+      description: 'Ask the owner to permit one more application for desktop control on this connection. Give its process name (for example illustrator.exe) and the tier: observe (see and read its windows) or interact (also act inside its windows). When no separate approved policy is in force, the first answer is approval_required with an approvalId: the owner can approve it on the PC; a matching follow-up uses that approval once. If an approved policy is in force, scope changes require the local policy review. Launching, closing and moving windows (manage) is granted only by the owner in the configuration. Terminals, script hosts, system consoles and credential stores cannot be requested.',
       inputSchema: z.object({ app: z.string().regex(APP_NAME), tier: z.enum(['observe', 'interact']).default('interact'), approvalId: z.uuid().optional() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, ({ app, tier, approvalId }) => {
       try {
+        if (this.isPolicyCurrent?.() === false) throw new Error('Desktop policy changed; restart the daemon locally before desktop operations.');
         if (!this.config) throw new Error('Desktop control is not configured on this PC');
         return response(requestApp(this.config, this.db, origin, app, tier, approvalId));
       }
@@ -529,6 +538,8 @@ export class VisionFacade {
       const config = this.config;
       const permissions = config ? {
         stop: readStop(config.stateDir),
+        controlAvailable: this.isPolicyCurrent?.() !== false && config.permissions?.lockdown !== true && (config.computerUse?.allowedApps ?? []).some((app) => tierFor(config, origin, app) !== undefined),
+        restartRequired: this.isPolicyCurrent?.() === false,
         tiers: Object.fromEntries((config.computerUse?.allowedApps ?? []).map((app) => [app, tierFor(config, origin, app) ?? 'none'])),
         ...(origin === 'local' ? { pendingApprovals: listApprovals(this.db, true) } : {}),
       } : {};

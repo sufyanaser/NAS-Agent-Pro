@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -23,8 +23,12 @@ const FAKE_HOST = `
 const readline = require('node:readline');
 const fs = require('node:fs');
 const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
-const load = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { text: '', applied: [], flags: {} }; } };
-const save = (file, state) => fs.writeFileSync(file, JSON.stringify(state));
+const load = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+const save = (file, state) => {
+  const next = file + '.' + process.pid + '.next';
+  fs.writeFileSync(next, JSON.stringify(state));
+  fs.renameSync(next, file);
+};
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { rid, action, args } = JSON.parse(line);
   if (action === 'ping') return out({ rid, ok: true, result: { pong: true, pid: process.pid } });
@@ -56,7 +60,10 @@ function world(flags: Record<string, unknown> = {}, cooldownMs = 300) {
   const host = new RoutedDesktopHost({ command: process.execPath, args: [script] }, { startTimeoutMs: 10_000, defaultTimeoutMs: 300 }, { cooldownMs, maxCooldownMs: cooldownMs * 2 });
   const stateDir = join(dir, 'state');
   const db = openStore(stateDir);
-  const setFlags = (next: Record<string, unknown>) => { const s = JSON.parse(readFileSync(file, 'utf8')); s.flags = next; writeFileSync(file, JSON.stringify(s)); };
+  const setFlags = (next: Record<string, unknown>) => {
+    const s = JSON.parse(readFileSync(file, 'utf8')); s.flags = next;
+    const staged = file + '.flags.next'; writeFileSync(staged, JSON.stringify(s)); renameSync(staged, file);
+  };
   const app = () => JSON.parse(readFileSync(file, 'utf8')) as { text: string; applied: string[] };
   const calls: string[] = [];
   const caller: DesktopCaller = {
@@ -204,7 +211,11 @@ test('a duplicate of a running start (same idempotencyKey, even at the same inst
     const o = w.orchestrator();
     const plan = { steps: [typeStep()] };
     const [a, b] = await Promise.all([o.start(plan, 8, { idempotencyKey: 'dup-1' }), o.start(plan, 8, { idempotencyKey: 'dup-1' })]);
-    assert.equal((a.report as Report).taskId, (b.report as Report).taskId);
+    const id = (a.report as Report).taskId;
+    assert.equal(id, (b.report as Report).taskId);
+    await o.idle();
+    const final = (await o.status(id)).report as Report;
+    assert.equal(final.status, 'succeeded', JSON.stringify(final));
     assert.deepEqual(w.app().applied, ['uia:abc']);
   } finally { await w.cleanup(); }
 });

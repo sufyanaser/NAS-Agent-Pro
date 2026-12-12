@@ -29,9 +29,12 @@ export function relativePath(value: unknown, max = 500): value is string {
   return !value.split(/[\\/]/).some((part) => part === '..');
 }
 
-/** A workspace folder for session_open: an absolute Windows path. Whether it is permitted is the daemon's decision. */
+/** A workspace folder for session_open: an absolute Windows or POSIX path. Whether it is permitted is the daemon's decision. */
 export function absolutePath(value: unknown): value is string {
-  return text(value, 500, 3) && /^[a-zA-Z]:[\\/]/.test(value) && !value.split(/[\\/]/).some((part) => part === '..');
+  if (!text(value, 500, 1)) return false;
+  const isWin = value.length >= 3 && /^[a-zA-Z]:[\\/]/.test(value);
+  const isPosix = /^\/(?!\/)/.test(value);
+  return (isWin || isPosix) && !value.split(/[\\/]/).some((part) => part === '..');
 }
 
 const lineNumber = (value: unknown): value is number | undefined => value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10_000_000);
@@ -121,6 +124,10 @@ export function validateWorkbenchRequest(value: unknown): WorkbenchRequest | nul
     case 'setup.remote': return { method: 'setup.remote' };
     case 'setup.desktop': return { method: 'setup.desktop' };
     case 'setup.task': return { method: 'setup.task' };
+    case 'setup.testWorkspace': {
+      if (raw.workspace === undefined) return { method: 'setup.testWorkspace' };
+      return absolutePath(raw.workspace) ? { method: 'setup.testWorkspace', workspace: raw.workspace } : null;
+    }
     case 'setup.hub': return { method: 'setup.hub', health: raw.health === true };
     case 'connector.identity': return { method: 'connector.identity' };
     case 'connector.approve': {
@@ -246,6 +253,50 @@ export async function handleWorkbenchApi(request: WorkbenchRequest, call: CallTo
         const reply = await probes.updateApply();
         if (!reply.ok) return reply;
         return { ok: true, value: parseUpdateApply(reply.value.output) };
+      }
+      case 'setup.testWorkspace': {
+        let workspace: string | null = request.workspace ?? null;
+        if (!workspace) {
+          const caps = parseLocalCapabilities(await call('get_capabilities', {}), 0);
+          workspace = caps.readRoots[0] ?? null;
+        }
+        let protectedTarget = process.platform === 'win32' ? 'C:\\Windows\\System32' : '/etc';
+        if (probes) {
+          try {
+            const cfg = probes.config();
+            if (cfg.configPath) protectedTarget = cfg.configPath;
+          } catch { /* fallback protected path */ }
+        }
+        let authorized: { passed: boolean; entriesCount: number | null; detail: string };
+        if (!workspace) {
+          authorized = { passed: false, entriesCount: null, detail: 'No authorized workspace folder is configured yet.' };
+        } else {
+          let openedId: string | null = null;
+          try {
+            const opened = parseSession(await call('session_open', { workspace, label: 'setup-workspace-test' }));
+            if (!opened) throw new Error('The daemon answered with a session this window does not understand.');
+            openedId = opened.id;
+            const listing = parseListing(await call('fs_list', { sessionId: opened.id }));
+            authorized = { passed: true, entriesCount: listing.entries.length, detail: `Listed ${listing.entries.length} item(s).` };
+          } catch (error) {
+            authorized = { passed: false, entriesCount: null, detail: daemonMessage(error) };
+          } finally {
+            if (openedId) {
+              try { await call('session_close', { sessionId: openedId }); } catch { /* best-effort cleanup */ }
+            }
+          }
+        }
+        let protectedDenied: { passed: boolean; target: string; detail: string };
+        try {
+          const unexpected = parseSession(await call('session_open', { workspace: protectedTarget, label: 'setup-negative-test' }));
+          if (unexpected) {
+            try { await call('session_close', { sessionId: unexpected.id }); } catch { /* best-effort cleanup */ }
+          }
+          protectedDenied = { passed: false, target: protectedTarget, detail: 'Protected path was unexpectedly permitted.' };
+        } catch (error) {
+          protectedDenied = { passed: true, target: protectedTarget, detail: daemonMessage(error) };
+        }
+        return { ok: true, value: { passed: authorized.passed && protectedDenied.passed, workspace, authorized, protectedDenied } };
       }
       case 'setup.config': case 'setup.remote': case 'setup.task': {
         if (!probes) throw new Error('This check is not available in this window.');

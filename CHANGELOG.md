@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.2 — Recovery & Runtime Reliability (unreleased)
+
+- Propose desktop application access and removal locally, review changes before approval, and keep new grants within the approved tier.
+- Recover pending approval notifications when the UI reconnects to the local engine; restore the monitor's explicit open-approval-window action, while preserving automatic popup preferences.
+- Clamp reopened approval windows to available displays and respect the configured focus preference.
+- Report emergency-stop state separately from desktop-control availability, including when the desktop host is unavailable. This does not enable desktop control or expand permissions.
+- Prevent stale permission-status responses in the setup wizard; update regression tests for the new scoped permission contracts.
+- Introduce version-consistency checks into CI and release verification. Preserve the existing release policy and interrupted portal/permissions work for integration review.
+- Keep pending approval requests visible even behind recent approval history; reject concurrent attempts to overwrite an earlier decision.
+- Harden distribution gates: fail-fast CI checks, dependency audit in release CI, immutable published versioned assets, and mandatory Developer ID signing/notarization for stable/beta macOS builds.
+- Coalesce last-read activity timestamps in the workbench, preserve visible ordering before flush and persist on orderly shutdown without changing SQLite durability or the authorization/audit paths.
+- Make the continuity test fixture's JSON publication atomic and assert terminal success before inspecting the single recorded effect.
+- Distinguish the remote desktop switch from locally configured app scope; invalidate stale desktop facades on policy change until a local restart; prevent base-config app grants from bypassing an active approved policy; fail closed on a present emergency-stop marker.
+- Release remains gated on installed-device validation, desktop-control persistence, plugin branding, and signed update verification.
+
 ## 0.4.1 — Production & Official Distribution (2026-12-11)
 
 - **Official production domain:** `https://agent.nascw.net` bound via Cloudflare Workers Custom Domain (`relay/wrangler.jsonc`), keeping the legacy `workers.dev` endpoint operational during transition.

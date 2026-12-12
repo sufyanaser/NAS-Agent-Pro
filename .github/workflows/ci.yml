@@ -20,10 +20,14 @@ jobs:
     name: lint, typecheck, tests, security
     runs-on: windows-latest
     timeout-minutes: 45
-    env:
-      TEMP: ${{ runner.temp }}
-      TMP: ${{ runner.temp }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Use the runner temporary directory
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -37,6 +41,9 @@ jobs:
           npm ci
           npm --prefix ui ci
           npm --prefix relay ci
+
+      - name: Verify source version consistency
+        run: node scripts/check-version-sync.mjs
 
       - name: Secret scan (tracked files and all history)
         run: |
@@ -57,10 +64,12 @@ jobs:
           npm run lint
           npm run typecheck
           npm test
+          node scripts/check-version-sync.mjs --require-build-info
 
-      - name: Relay typecheck and local workerd tests
+      - name: Relay typecheck, portal QA and local workerd tests
         run: |
           npm --prefix relay run typecheck
+          npm --prefix relay run test:portal
           cd relay && node test/run-e2e.mjs
 
       - name: Fetch official brand assets
@@ -166,7 +175,7 @@ jobs:
           npm --prefix ui ci
 
       - name: Build macOS DMG (${{ matrix.arch }})
-        run: node scripts/build-macos.mjs --arch ${{ matrix.arch }} --channel stable --out release
+        run: node scripts/build-macos.mjs --arch ${{ matrix.arch }} --channel developer --out release
 
       - uses: actions/upload-artifact@v4
         with:

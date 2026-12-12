@@ -67,7 +67,14 @@ test('policyProblems: drive roots, top-level folders and folders holding the age
     assert.deepEqual(result.errors, [], 'acknowledged: allowed');
     const inState = editPolicy(extractPolicy(fx.baseRaw), { op: 'root', kind: 'read', add: true, folder: join(fx.state, 'inner') });
     assert.ok(policyProblems(inState, ctx(fx)).errors.some((e) => /agent|state|protected/i.test(e)));
-    const writeOutsideRead = editPolicy(extractPolicy(fx.baseRaw), { op: 'root', kind: 'write', add: true, folder: fx.work });
+    // Write-implies-read via editPolicy never deadlocks with "write root must lie inside a read root".
+    const writeWithAutoRead = editPolicy(extractPolicy(fx.baseRaw), { op: 'root', kind: 'write', add: true, folder: fx.work });
+    assert.deepEqual(policyProblems(writeWithAutoRead, ctx(fx)).errors, []);
+    assert.ok(writeWithAutoRead.readRoots?.some((r) => r.toLowerCase() === resolve(fx.work).toLowerCase()));
+    assert.ok(writeWithAutoRead.remote?.readRoots?.some((r) => r.toLowerCase() === resolve(fx.work).toLowerCase()));
+    // A hand-crafted policy with a write root outside any read root is still rejected by policyProblems.
+    const basePolicy = extractPolicy(fx.baseRaw);
+    const writeOutsideRead = { ...basePolicy, writeRoots: [...(basePolicy.writeRoots ?? []), resolve(fx.work)] };
     assert.ok(policyProblems(writeOutsideRead, ctx(fx)).errors.some((e) => /write/i.test(e) && /read/i.test(e)), 'a write root must lie inside a read root');
   } finally { fx.cleanup(); }
 });
@@ -113,7 +120,7 @@ test('propose, then approve with the matching digest: the approved file is writt
     const config = loadConfig(fx.configPath);
     assert.equal(config.shell?.enabled, true);
     assert.ok(config.readRoots.map((r) => r.toLowerCase()).includes(resolve(fx.work).toLowerCase()) || config.remote?.readRoots.map((r) => r.toLowerCase()).includes(resolve(fx.work).toLowerCase()));
-    assert.equal(config.permissions?.source, 'policy');
+    assert.equal(config.permissions?.source, 'approved');
     assert.equal(config.permissions?.digest, proposal.digest);
     assert.equal(config.remote?.enrollKey, 'SECRETSECRET123');
   } finally { fx.cleanup(); }
@@ -130,7 +137,7 @@ test('approveProposal refuses a policy with problems and leaves the running perm
   } finally { fx.cleanup(); }
 });
 
-test('a damaged or edited approved file fails closed: the base config is used and the reason is reported', () => {
+test('a damaged, tampered, or invalid approved file fails closed into lockdown and never falls back to wider config.json', () => {
   const fx = fixture();
   try {
     const policy = editPolicy(extractPolicy(fx.baseRaw), { op: 'tool', name: 'shell', on: true });
@@ -140,12 +147,83 @@ test('a damaged or edited approved file fails closed: the base config is used an
     const file = JSON.parse(readFileSync(path, 'utf8')) as { policy: { shell: { enabled: boolean } } };
     file.policy.shell.enabled = false; file.policy.shell = { enabled: true, timeoutMs: 1 } as never; // edited after approval
     writeFileSync(path, JSON.stringify(file));
-    const config = loadConfig(fx.configPath);
-    assert.equal(config.permissions?.source, 'config');
-    assert.match(config.permissions?.error ?? '', /digest|damaged|changed/i);
-    assert.equal(config.shell?.enabled, false, 'the narrow base config applies');
+    const tampered = loadConfig(fx.configPath);
+    assert.equal(tampered.permissions?.source, 'lockdown');
+    assert.equal(tampered.permissions?.lockdown, true);
+    assert.match(tampered.permissions?.error ?? '', /digest|damaged|changed/i);
+    assert.deepEqual(tampered.readRoots, [], 'lockdown clears local readRoots');
+    assert.deepEqual(tampered.writeRoots, [], 'lockdown clears local writeRoots');
+    assert.deepEqual(tampered.remote?.readRoots, [], 'lockdown clears remote readRoots');
+    assert.deepEqual(tampered.remote?.writeRoots, [], 'lockdown clears remote writeRoots');
+    assert.equal(tampered.shell?.enabled, false);
+    assert.equal(tampered.computerUse?.enabled, false);
+    assert.equal(tampered.bridge?.enabled, false);
+    assert.equal(tampered.remote?.interactive.sessions, false);
+    assert.equal(tampered.remote?.interactive.memory, false);
+    assert.equal(tampered.mcpHttpPort, 4405, 'daemon port stays intact for recovery');
+    assert.equal(tampered.stateDir, fx.state, 'stateDir stays intact for recovery');
+
+    // Broken JSON also enters lockdown.
     writeFileSync(path, '{not json');
-    assert.match(loadConfig(fx.configPath).permissions?.error ?? '', /unreadable|damaged|json/i);
+    const broken = loadConfig(fx.configPath);
+    assert.equal(broken.permissions?.source, 'lockdown');
+    assert.equal(broken.permissions?.lockdown, true);
+    assert.match(broken.permissions?.error ?? '', /unreadable|damaged|json/i);
+
+    // Valid digest but policyProblems violation (e.g. unacknowledged broad root) also enters lockdown.
+    const drive = parse(resolve(fx.root)).root;
+    const broadPolicy = editPolicy(extractPolicy(fx.baseRaw), { op: 'root', kind: 'read', add: true, folder: drive });
+    writeFileSync(path, JSON.stringify({ version: 1, approvedAt: new Date().toISOString(), approvedVia: 'cli', digest: policyDigest(broadPolicy), policy: broadPolicy }));
+    const invalidPolicy = loadConfig(fx.configPath);
+    assert.equal(invalidPolicy.permissions?.source, 'lockdown');
+    assert.equal(invalidPolicy.permissions?.lockdown, true);
+    assert.match(invalidPolicy.permissions?.error ?? '', /broad/i);
+  } finally { fx.cleanup(); }
+});
+
+test('scoped root edits isolate local vs remote roots and removing a read root prunes orphan write roots in that scope only', () => {
+  const fx = fixture();
+  try {
+    const localOnly = join(fx.root, 'work', 'local-only');
+    const remoteOnly = join(fx.root, 'work', 'remote-only');
+    mkdirSync(localOnly, { recursive: true }); mkdirSync(remoteOnly, { recursive: true });
+    let policy = extractPolicy(fx.baseRaw);
+    policy = editPolicy(policy, { op: 'root', kind: 'write', add: true, folder: localOnly, scope: 'local' });
+    policy = editPolicy(policy, { op: 'root', kind: 'write', add: true, folder: remoteOnly, scope: 'remote' });
+    assert.deepEqual(policyProblems(policy, ctx(fx)).errors, []);
+    const statusBefore = permissionsStatus(ctx(fx), fx.baseRaw, undefined);
+    assert.equal(statusBefore.effective.remoteEnabled, true);
+    assert.ok(Array.isArray(statusBefore.effective.localReadRoots));
+    assert.ok(Array.isArray(statusBefore.effective.localWriteRoots));
+    assert.ok(Array.isArray(statusBefore.effective.remoteReadRoots));
+    assert.ok(Array.isArray(statusBefore.effective.remoteWriteRoots));
+
+    // localOnly is in local read & write, NOT in remote.
+    assert.ok(policy.readRoots?.some((r) => r.toLowerCase() === resolve(localOnly).toLowerCase()));
+    assert.ok(policy.writeRoots?.some((r) => r.toLowerCase() === resolve(localOnly).toLowerCase()));
+    assert.ok(!policy.remote?.readRoots?.some((r) => r.toLowerCase() === resolve(localOnly).toLowerCase()));
+    assert.ok(!policy.remote?.writeRoots?.some((r) => r.toLowerCase() === resolve(localOnly).toLowerCase()));
+
+    // remoteOnly is in remote read & write, NOT in local.
+    assert.ok(policy.remote?.readRoots?.some((r) => r.toLowerCase() === resolve(remoteOnly).toLowerCase()));
+    assert.ok(policy.remote?.writeRoots?.some((r) => r.toLowerCase() === resolve(remoteOnly).toLowerCase()));
+    assert.ok(!policy.readRoots?.some((r) => r.toLowerCase() === resolve(remoteOnly).toLowerCase()));
+
+    // Removing read root in local scope prunes orphan local write root, while keeping remote untouched.
+    policy = editPolicy(policy, { op: 'root', kind: 'read', add: false, folder: localOnly, scope: 'local' });
+    assert.ok(!policy.readRoots?.some((r) => r.toLowerCase() === resolve(localOnly).toLowerCase()));
+    assert.ok(!policy.writeRoots?.some((r) => r.toLowerCase() === resolve(localOnly).toLowerCase()));
+    assert.ok(policy.remote?.writeRoots?.some((r) => r.toLowerCase() === resolve(remoteOnly).toLowerCase()));
+    assert.deepEqual(policyProblems(policy, ctx(fx)).errors, []);
+
+    // Case-insensitive broad acknowledgment on Windows.
+    const drive = parse(resolve(fx.root)).root;
+    let broad = editPolicy(policy, { op: 'root', kind: 'write', add: true, folder: drive, scope: 'both' });
+    broad = editPolicy(broad, { op: 'ack-broad', folder: process.platform === 'win32' ? drive.toLowerCase() : drive });
+    assert.deepEqual(policyProblems(broad, ctx(fx)).errors, []);
+    // Removing from remote only keeps acknowledgment for remaining local root.
+    broad = editPolicy(broad, { op: 'root', kind: 'read', add: false, folder: drive, scope: 'remote' });
+    assert.deepEqual(policyProblems(broad, ctx(fx)).errors, []);
   } finally { fx.cleanup(); }
 });
 
@@ -188,4 +266,18 @@ test('a session script can never approve, import, revoke or edit permissions, no
     }
     assert.equal(classifyScript(config, 'Write-Output "check the permissions of this folder"').decision, 'run');
   } finally { fx.cleanup(); }
+});
+test('desktop edits preserve local limits and require an enabled local host', () => {
+  const base = extractPolicy({ computerUse: { enabled: true, manage: true, allowedApps: [], deniedApps: ['vault.exe'] } });
+  const edit = { op: 'app', name: 'Notes.exe', tier: 'observe' } as const;
+  const proposal = editPolicy(base, edit);
+  assert.deepEqual(proposal.computerUse?.apps, { 'notes.exe': 'observe' });
+  assert.deepEqual(proposal.remote?.interactive?.desktop, { 'notes.exe': 'observe' });
+  assert.deepEqual(base.computerUse?.allowedApps, []);
+  assert.throws(() => editPolicy(proposal, { ...edit, tier: 'interact' }));
+  assert.throws(() => editPolicy({ version: 1 }, edit));
+  for (const name of ['cmd.exe', 'vault.exe', '1password.exe', '../x.exe']) assert.throws(() => editPolicy(base, { ...edit, name }));
+  const removed = editPolicy(proposal, { ...edit, tier: 'remove' });
+  assert.deepEqual(removed.computerUse?.allowedApps, []);
+  assert.deepEqual(removed.remote?.interactive?.desktop, {});
 });

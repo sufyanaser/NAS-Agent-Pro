@@ -63,7 +63,7 @@ function OutcomeLine({ outcome }: { outcome: Outcome }): ReactNode {
  * the stop file the daemon reads, so both work while the daemon is unreachable; then both are offered, and the state the command line
  * printed is shown.
  */
-export function StopCard({ stop, unreachable, onChanged }: { stop: StopState | null | undefined; unreachable: boolean; onChanged: () => void }): ReactNode {
+export function StopCard({ stop, unreachable, controlAvailable, onChanged }: { stop: StopState | null | undefined; unreachable: boolean; controlAvailable?: boolean; onChanged: () => void }): ReactNode {
   const { t, num, dateTime } = useApp();
   const command = useOwnerCommand(onChanged);
   const [asking, setAsking] = useState<'stop' | 'resume' | null>(null);
@@ -84,11 +84,11 @@ export function StopCard({ stop, unreachable, onChanged }: { stop: StopState | n
     <section className="card" aria-labelledby="stop-title">
       <div className="detail-head">
         <h2 id="stop-title" className="grow">{t('computer.stop')}</h2>
-        {known ? <Badge tone={shown.stopped ? 'bad' : 'ok'}>{t(shown.stopped ? 'computer.stopOn' : 'computer.stopOff')}</Badge> : null}
+        {known ? <Badge tone={shown.stopped ? 'bad' : controlAvailable === false ? 'idle' : 'ok'}>{t(shown.stopped ? 'computer.stopOn' : controlAvailable === false ? 'computer.stopClearUnavailable' : 'computer.stopOff')}</Badge> : null}
       </div>
       {shown === null ? <p className="notice" role="note">{t('computer.notReported')}</p> : (
         <div className="stack">
-          {known ? <p className="muted">{t(shown.stopped ? 'computer.stopOnText' : 'computer.stopOffText')}</p>
+          {known ? <p className="muted">{t(shown.stopped ? 'computer.stopOnText' : controlAvailable === false ? 'computer.stopClearUnavailableText' : 'computer.stopOffText')}</p>
             : <p className="notice" data-tone="warn" role="note">{t(unreachable ? 'computer.stopUnreachable' : 'computer.stopUnknown')}</p>}
           {known && shown.stopped ? (
             <dl className="kv">
@@ -178,8 +178,9 @@ function Safety(): ReactNode {
   return (
     <div className="stack">
       {status.error ? <ErrorNotice error={status.error} /> : null}
+      {data?.controlAvailable === false ? <p className="notice" data-tone="warn" role="note">{t(data.restartRequired ? 'computer.controlRestartRequired' : 'computer.controlUnavailable')}</p> : null}
       <div className="split">
-        <StopCard stop={data ? data.stop : undefined} unreachable={false} onChanged={status.reload} />
+        <StopCard stop={data ? data.stop : undefined} unreachable={false} controlAvailable={data?.controlAvailable} onChanged={status.reload} />
         {data ? (
           <section className="card" aria-labelledby="host-title">
             <div className="detail-head">

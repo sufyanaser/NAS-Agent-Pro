@@ -22,12 +22,35 @@ export interface PermissionsDeps {
   confirm(ask: { kind: 'broad'; folder: string } | { kind: 'approve'; digest: string; lines: string[] } | { kind: 'revoke' }): Promise<boolean>;
   /** Reads the daemon's identity again so the window shows the new state at once. */
   refresh(): Promise<void>;
+  /** Current running policy digest reported by the daemon's /health (used to wait for live hot-reload sync). */
+  runningDigest?(): string | null | undefined;
+  /** Whether the daemon is currently reachable, so we do not poll when offline. */
+  isOnline?(): boolean;
+  /** Optional delay helper for tests. */
+  sleep?(ms: number): Promise<void>;
 }
 
 type Reply = ApiReply<{ output: string; canceled?: boolean }>;
 const CANCELED: Reply = { ok: true, value: { output: '', canceled: true } };
+const SYNC_TIMEOUT_MS = 3_000;
+const SYNC_POLL_MS = 150;
 
 const key = (path: string): string => path.replace(/[\\/]+$/, '').toLowerCase();
+const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForDigestSync(deps: PermissionsDeps, expectedDigest: string | null): Promise<void> {
+  await deps.refresh();
+  if (!deps.runningDigest || deps.isOnline?.() === false) return;
+  const matches = (): boolean => (expectedDigest === null ? !deps.runningDigest?.() : deps.runningDigest?.() === expectedDigest);
+  if (matches()) return;
+  const sleep = deps.sleep ?? defaultSleep;
+  const deadline = Date.now() + SYNC_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(SYNC_POLL_MS);
+    await deps.refresh();
+    if (matches() || deps.isOnline?.() === false) return;
+  }
+}
 
 function viewOf(output: string): PermissionsView | undefined {
   try { return parsePermissionsStatus(output); } catch { return undefined; }
@@ -41,8 +64,9 @@ export async function managePermissions(request: PermissionsControl, deps: Permi
   switch (request.method) {
     case 'permissions-status': return run('status');
     case 'permissions-discard': return run('discard');
+    case 'permissions-app': return run('app', request.name, request.tier);
     case 'permissions-tool': return run('tool', request.name, request.on ? 'on' : 'off');
-    case 'permissions-root-remove': return run('root', request.kind, 'remove', request.folder);
+    case 'permissions-root-remove': return run('root', 'remove', request.kind, request.folder, '--scope', request.scope ?? 'both');
 
     case 'permissions-import': {
       const file = await deps.pickFile();
@@ -52,17 +76,18 @@ export async function managePermissions(request: PermissionsControl, deps: Permi
     }
 
     case 'permissions-root-add': {
+      const scope = request.scope ?? 'both';
       const folder = await deps.pickFolder(request.kind);
       if (!folder) return CANCELED;
-      if (absoluteFolder(folder) !== folder) return { ok: false, error: 'Choose a folder on a drive (a full path).' };
-      const added = await run('root', request.kind, 'add', folder);
+      if (absoluteFolder(folder) !== folder) return { ok: false, error: 'Choose a folder with a full path.' };
+      const added = await run('root', 'add', request.kind, folder, '--scope', scope);
       if (!added.ok) return added;
       const proposal = viewOf(added.value.output)?.proposal;
       const needsAck = proposal !== undefined && proposal !== null && proposal.broad.some((entry) => key(entry) === key(folder)) && !proposal.acknowledged.some((entry) => key(entry) === key(folder));
       if (!needsAck) return added;
       if (!await deps.confirm({ kind: 'broad', folder })) {
         // Not acknowledged: the folder does not stay in the proposal.
-        await run('root', request.kind, 'remove', folder);
+        await run('root', 'remove', request.kind, folder, '--scope', scope);
         return CANCELED;
       }
       return run('ack-broad', folder);
@@ -76,9 +101,9 @@ export async function managePermissions(request: PermissionsControl, deps: Permi
       if (proposal.digest !== request.digest) return { ok: false, error: 'The proposal changed since this page showed it. Review it again.' };
       if (proposal.errors.length > 0) return { ok: false, error: `The proposal cannot be approved: ${proposal.errors.join('; ')}`.slice(0, 600) };
       if (!await deps.confirm({ kind: 'approve', digest: proposal.digest, lines: proposal.diff })) return CANCELED;
-      const approved = await run('approve', proposal.digest);
+      const approved = await run('approve', proposal.digest, '--via', 'ui');
       if (!approved.ok) return approved;
-      await deps.refresh();
+      await waitForDigestSync(deps, proposal.digest);
       return run('status');
     }
 
@@ -86,7 +111,7 @@ export async function managePermissions(request: PermissionsControl, deps: Permi
       if (!await deps.confirm({ kind: 'revoke' })) return CANCELED;
       const revoked = await run('revoke');
       if (!revoked.ok) return revoked;
-      await deps.refresh();
+      await waitForDigestSync(deps, null);
       return run('status');
     }
   }
