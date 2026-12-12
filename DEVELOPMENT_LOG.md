@@ -993,3 +993,4 @@ PASS locked installs and production audits (all three), lint, typecheck, engine 
 - `node scripts/verify-release.mjs`: 22/22 PASS on the new stage (version 0.4.2, commit 86372d8 reported by /health).
 - `node scripts/release-kit/sign-update.mjs --channel stable`: manifest for 86372d8 written locally; nothing uploaded.
 - New kit `release\Sandbox-0.4.2-86372d8\`: 0.4.1 installer checked against the GitHub release digest; wsb hash and paths, guest and verify scripts retargeted; Clean step logs the clean guest's Authenticode status. XML and script syntax PASS. Execution waits for Windows Sandbox (still disabled).
+- CI 48906869806 on `86372d8`: PASS lint/typecheck/tests/security, package Windows x64, package macOS arm64 and x64; engine smoke (non-empty commit required) PASS on both macOS architectures with the full commit 86372d81f4ab….
