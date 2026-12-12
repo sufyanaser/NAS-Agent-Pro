@@ -65,6 +65,33 @@ describe('Permissions & Access screen', () => {
     expect(await screen.findByText(/config\.json \(no approved policy\)/)).toBeInTheDocument();
   });
 
+  it('reports active and expired automatic approval rules and refreshes without granting new access', async () => {
+    const calls = await mount((request) => out(methodOf(request) === 'approval-rules' ? JSON.stringify([
+      { origin: 'local', reason: 'routine task', grantedAt: '2026-12-01T09:00:00Z', expiresAt: null, expired: false },
+      { origin: 'remote', reason: 'expired task', grantedAt: '2026-12-01T09:00:00Z', expiresAt: '2026-12-01T10:00:00Z', expired: true },
+    ]) : status()));
+    expect(await screen.findByText('Active rules: 1')).toBeInTheDocument();
+    expect(screen.getByText('Expired rules: 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh rules' }));
+    await flush();
+    expect(calls.filter((call) => methodOf(call) === 'approval-rules')).toHaveLength(2);
+    expect(calls).not.toContainEqual(expect.objectContaining({ method: 'permissions-approve' }));
+  });
+
+  it('reports invalid rule payloads instead of presenting an empty rule list', async () => {
+    await mount((request) => out(methodOf(request) === 'approval-rules' ? '{}' : status()));
+    expect(await screen.findByText(/Could not read approval rules: Invalid approval rules response/)).toBeInTheDocument();
+    expect(screen.queryByText('No standing approval rule.')).toBeNull();
+  });
+
+  it('distinguishes unavailable rules from an empty rules list', async () => {
+    await mount((request) => methodOf(request) === 'approval-rules'
+      ? Promise.resolve({ ok: false as const, error: 'engine unavailable' }) : out(status()));
+    expect(await screen.findByText(/Could not read approval rules: engine unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText('No standing approval rule.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refresh rules' })).toBeEnabled();
+  });
+
   it('shows each tool and each authorized folder as the permissions in force', async () => {
     await mount(() => out(status()));
     const shell = await screen.findByRole('group', { name: 'Shell' });

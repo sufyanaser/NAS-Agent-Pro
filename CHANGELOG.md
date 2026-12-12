@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 - Approval Rules UI (unreleased)
+
+- Show active and expired standing approval counts, refresh rules, and report unavailable or malformed engine responses without treating them as an empty list.
+- Add English and Arabic labels and regression tests. Existing authorization boundaries and approval requirements are unchanged.
+
+
 ## 0.4.2 — Recovery & Runtime Reliability (unreleased)
 
 - Propose desktop application access and removal locally, review changes before approval, and keep new grants within the approved tier.

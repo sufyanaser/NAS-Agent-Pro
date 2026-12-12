@@ -17,8 +17,9 @@ type HistoryEntry = { at: string; origin: string; tool: string; detail: string }
 
 /** The engine's standing approval rules (cli.js desktop-grants); anything malformed is left out. */
 function parseRules(output: string): Rule[] {
-  const value: unknown = JSON.parse(output || '[]');
-  return (Array.isArray(value) ? value : []).flatMap((row): Rule[] => {
+  const value: unknown = JSON.parse(output);
+  if (!Array.isArray(value)) throw new Error('Invalid approval rules response');
+  return value.flatMap((row): Rule[] => {
     if (row === null || typeof row !== 'object') return [];
     const r = row as Record<string, unknown>;
     if ((r.origin !== 'local' && r.origin !== 'remote') || typeof r.reason !== 'string' || typeof r.grantedAt !== 'string') return [];
@@ -79,13 +80,16 @@ export function Permissions(): ReactNode {
   };
 
   const [rules, setRules] = useState<Rule[] | null>(null);
+  const [rulesError, setRulesError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[] | null>(null);
   const loadRules = useCallback((): void => {
     if (!bridge) return;
+    const fail = (message: string): void => { setRules(null); setRulesError(message); };
     void bridge.control({ method: 'approval-rules' }).then((reply) => {
-      if (!reply.ok) { setNote({ kind: 'error', text: reply.error }); return; }
-      try { setRules(parseRules(reply.value.output)); } catch { setRules([]); }
-    });
+      if (!reply.ok) { fail(reply.error); return; }
+      try { setRules(parseRules(reply.value.output)); setRulesError(null); }
+      catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+    }).catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
   }, [bridge]);
   useEffect(() => { loadRules(); }, [loadRules]);
   const loadHistory = (): void => {
@@ -281,9 +285,18 @@ export function Permissions(): ReactNode {
           </section>
 
           <section className="card" aria-labelledby="perm-rules">
-            <h2 id="perm-rules">{t('permissions.rules')}</h2>
+            <div className="row">
+              <h2 id="perm-rules" className="grow">{t('permissions.rules')}</h2>
+              <button type="button" className="btn btn-ghost" disabled={busy || (rules === null && rulesError === null)} onClick={() => { setRules(null); setRulesError(null); loadRules(); }}>{t('permissions.rulesRefresh')}</button>
+            </div>
             <p className="muted">{t('permissions.rulesHint')}</p>
-            {rules === null ? <p className="muted" role="status">{t('permissions.loading')}</p> : rules.length === 0 ? <p className="muted">{t('permissions.rulesNone')}</p> : (
+            {rulesError !== null ? <p className="notice" role="status">{t('permissions.rulesUnavailable')}: {rulesError}</p> : rules === null ? <p className="muted" role="status">{t('permissions.loading')}</p> : (
+              <div className="row" aria-live="polite">
+                <Badge tone={rules.some((rule) => !rule.expired) ? 'ok' : 'idle'}>{t('permissions.rulesActive')}: {rules.filter((rule) => !rule.expired).length}</Badge>
+                <Badge tone="idle">{t('permissions.rulesExpired')}: {rules.filter((rule) => rule.expired).length}</Badge>
+              </div>
+            )}
+            {rulesError === null && rules !== null && (rules.length === 0 ? <p className="muted">{t('permissions.rulesNone')}</p> : (
               <ul className="tool-list">
                 {rules.map((rule) => {
                   const key = `${rule.origin}-${rule.reason}`;
@@ -316,7 +329,7 @@ export function Permissions(): ReactNode {
                   );
                 })}
               </ul>
-            )}
+            ))}
           </section>
 
           <section className="card" aria-labelledby="perm-history">

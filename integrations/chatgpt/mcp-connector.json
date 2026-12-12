@@ -3,7 +3,7 @@
   "name": "NAS Agent Pro",
   "short_name": "2NAS",
   "publisher": "NAS CodeWorks",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Local execution platform for Windows and macOS connecting ChatGPT to authorized workspaces, Git, sessions, browser, and desktop applications via MCP and OAuth 2.1.",
   "website_url": "https://agent.nascw.net",
   "activation_url": "https://agent.nascw.net/activate",
