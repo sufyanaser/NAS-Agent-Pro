@@ -167,7 +167,8 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
       limits: { promptCharacters: 100_000, attemptsPerTask: ledger.attemptLimit(), listedTasks: 100 },
       // What runs now, not what the settings say: a desktop policy approved after the engine started applies after a local restart.
       computerUse: origin === 'local' && cfg?.computerUse?.enabled && desktopRunning ? cfg.computerUse.allowedApps : [],
-      desktopRestartRequired: origin === 'local' && cfg?.computerUse?.enabled === true && (cfg.computerUse.allowedApps.length > 0) && !desktopRunning,
+      desktopRestartRequired: origin === 'local' && (options.workbench?.desktopPolicyCurrent?.() === false
+        || (cfg?.computerUse?.enabled === true && cfg.computerUse.allowedApps.length > 0 && !desktopRunning)),
       engineOrder: cfg?.engineOrder ?? [],
       commands: origin === 'local' ? Object.keys(cfg?.commands ?? {}) : [],
       codingModels: (cfg?.models ?? []).map((entry) => entry.name),

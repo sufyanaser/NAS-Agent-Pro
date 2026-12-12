@@ -8,6 +8,7 @@ import { ApprovalRecovery, mayShowApproval } from './approval-recovery.js';
 import { Companion } from './companion.js';
 import { runControl } from './control.js';
 import { DaemonLink, resolveConnection } from './daemon-link.js';
+import { restartEngine } from './engine-restart.js';
 import { liveControlConfig } from './control-config.js';
 import { readAppBuild } from './instance.js';
 import { devModeSpec, ownerControlSpec, permissionsSpec, remoteLinkSpec } from './desktop-api.js';
@@ -394,6 +395,14 @@ app.whenReady().then(() => {
     if (request !== null && typeof request === 'object' && request.method.startsWith('permissions-')) {
       if (senderOf(event) !== 'main') return { ok: false, error: 'Permissions can be managed from the main window only.' };
       return managePermissions(request as PermissionsControl, permissionsDeps());
+    }
+    // Restarting the engine and changing a standing approval rule are the owner's actions in the main window only.
+    if (request !== null && typeof request === 'object' && (request.method === 'engine-restart' || request.method === 'approval-rule-revoke' || request.method === 'approval-rule-expiry')
+      && senderOf(event) !== 'main') return { ok: false, error: 'This can be done from the main window only.' };
+    if (request !== null && typeof request === 'object' && request.method === 'engine-restart') {
+      const reply = await restartEngine({ port: () => { const c = resolveConnection(controlConfigPath()); return 'error' in c ? null : c.port; } });
+      await link.refreshIdentity();
+      return reply;
     }
     // Halt and resume, and the desktop emergency stop, resume, approve and deny (approval ids must be UUIDs), and switching Developer Mode off: the daemon's own command line.
     const spec = ownerControlSpec(method, projectRoot, controlConfigPath());

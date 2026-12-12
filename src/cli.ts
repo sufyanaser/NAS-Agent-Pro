@@ -17,7 +17,7 @@ import { commitRotation, describeIdentity, discardRotation, loadIdentity, loadOr
 import type { Config } from './types.js';
 import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
 import { openStore } from './store.js';
-import { listGrants, revokeGrants } from './shell.js';
+import { listGrants, revokeGrant, revokeGrants, setGrantExpiry } from './shell.js';
 import { developerModeStatus, setDeveloperMode } from './developer-mode.js';
 import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
@@ -44,7 +44,26 @@ function desktopCommand(command: string, rest: string[], config: Config): void {
         break;
       case 'desktop-grants': console.log(JSON.stringify(listGrants(db))); break;
       case 'desktop-revoke-grants': console.log(JSON.stringify({ revoked: revokeGrants(db) })); break;
-      default: throw new Error('Desktop commands: desktop-stop [reason], desktop-resume, desktop-status, desktop-approvals, desktop-approve <id>, desktop-deny <id>, desktop-grants, desktop-revoke-grants');
+      case 'desktop-revoke-grant': {
+        const [origin, ...reason] = rest;
+        if (!origin || reason.length === 0) throw new Error('desktop-revoke-grant needs <local|remote> <reason>');
+        console.log(JSON.stringify({ revoked: revokeGrant(db, origin, reason.join(' ')) }));
+        break;
+      }
+      case 'desktop-grant-expiry': {
+        const [origin, limit, ...reason] = rest;
+        if (!origin || !limit || reason.length === 0 || !(limit === 'never' || /^\d+$/.test(limit))) throw new Error('desktop-grant-expiry needs <local|remote> <hours|never> <reason>');
+        console.log(JSON.stringify({ changed: setGrantExpiry(db, origin, reason.join(' '), limit === 'never' ? null : Number(limit)) }));
+        break;
+      }
+      // What was approved and what ran: the owner's record, newest first. Details are cut short; nothing here is a secret the scripts could not see.
+      case 'desktop-history': {
+        const limit = Math.min(Math.max(Number(rest[0] ?? 100) || 100, 1), 500);
+        const rows = db.prepare("SELECT at, origin, tool, detail FROM interactive_audit WHERE tool LIKE 'shell:%' OR tool LIKE 'desktop:%' OR tool LIKE 'computer%' ORDER BY id DESC LIMIT ?").all(limit) as { at: string; origin: string; tool: string; detail: string }[];
+        console.log(JSON.stringify(rows.map((row) => ({ at: row.at, origin: row.origin, tool: row.tool, detail: String(row.detail ?? '').slice(0, 300) }))));
+        break;
+      }
+      default: throw new Error('Desktop commands: desktop-stop [reason], desktop-resume, desktop-status, desktop-approvals, desktop-approve <id>, desktop-deny <id>, desktop-grants, desktop-revoke-grants, desktop-revoke-grant <origin> <reason>, desktop-grant-expiry <origin> <hours|never> <reason>, desktop-history [limit]');
     }
   } finally { db.close(); }
 }

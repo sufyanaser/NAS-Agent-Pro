@@ -66,28 +66,51 @@ export function classifyScript(config: Config, script: string): ShellVerdict {
  * Standing approvals: once the owner has approved a script, the reasons it was held for (only those that may stand) are remembered
  * per origin, and later scripts held for no other reason run without asking again. The owner lists and withdraws them on the PC.
  */
-export interface ShellGrant { origin: string; reason: string; grantedAt: string; approvalId: string }
+/** expiresAt: when the owner gave the rule a time limit (ISO time); an expired rule no longer stands and the next script asks again. */
+export interface ShellGrant { origin: string; reason: string; grantedAt: string; approvalId: string; expiresAt: string | null; expired: boolean }
 
 function ensureGrantTable(db: DatabaseSync): void {
   db.exec('CREATE TABLE IF NOT EXISTS shell_grants (origin TEXT NOT NULL, reason TEXT NOT NULL, granted_at TEXT NOT NULL, approval_id TEXT NOT NULL, PRIMARY KEY (origin, reason))');
+  // Rules saved before time limits existed keep standing without one (NULL).
+  const columns = (db.prepare('PRAGMA table_info(shell_grants)').all() as { name: string }[]).map((column) => column.name);
+  if (!columns.includes('expires_at')) db.exec('ALTER TABLE shell_grants ADD COLUMN expires_at TEXT');
 }
 
-export function hasGrants(db: DatabaseSync, origin: string, reasons: string[]): boolean {
+export function hasGrants(db: DatabaseSync, origin: string, reasons: string[], now = new Date()): boolean {
   ensureGrantTable(db);
-  const find = db.prepare('SELECT 1 AS found FROM shell_grants WHERE origin = ? AND reason = ?');
-  return reasons.length > 0 && reasons.every((reason) => find.get(origin, reason) !== undefined);
+  const find = db.prepare('SELECT 1 AS found FROM shell_grants WHERE origin = ? AND reason = ? AND (expires_at IS NULL OR expires_at > ?)');
+  return reasons.length > 0 && reasons.every((reason) => find.get(origin, reason, now.toISOString()) !== undefined);
+}
+
+/** Withdraws one standing approval. Returns how many rules were removed (0 when there was none). */
+export function revokeGrant(db: DatabaseSync, origin: string, reason: string): number {
+  ensureGrantTable(db);
+  return Number(db.prepare('DELETE FROM shell_grants WHERE origin = ? AND reason = ?').run(origin, reason).changes);
+}
+
+/** Gives one standing approval a time limit counted from now, or none (`hours` null). Returns how many rules changed. */
+export function setGrantExpiry(db: DatabaseSync, origin: string, reason: string, hours: number | null, now = new Date()): number {
+  ensureGrantTable(db);
+  if (hours !== null && (!Number.isInteger(hours) || hours < 1 || hours > 24 * 365)) throw new Error('The time limit must be a whole number of hours from 1 to 8760');
+  const expiresAt = hours === null ? null : new Date(now.getTime() + hours * 3_600_000).toISOString();
+  return Number(db.prepare('UPDATE shell_grants SET expires_at = ? WHERE origin = ? AND reason = ?').run(expiresAt, origin, reason).changes);
 }
 
 export function recordGrants(db: DatabaseSync, origin: string, reasons: string[], approvalId: string): void {
   ensureGrantTable(db);
-  const insert = db.prepare('INSERT OR IGNORE INTO shell_grants (origin, reason, granted_at, approval_id) VALUES (?, ?, ?, ?)');
+  // A new approval renews a rule that has expired (or replaces one that still stands); its time limit starts empty again.
+  const insert = db.prepare('INSERT OR REPLACE INTO shell_grants (origin, reason, granted_at, approval_id, expires_at) VALUES (?, ?, ?, ?, NULL)');
   for (const reason of reasons) insert.run(origin, reason, new Date().toISOString(), approvalId);
 }
 
-export function listGrants(db: DatabaseSync): ShellGrant[] {
+export function listGrants(db: DatabaseSync, now = new Date()): ShellGrant[] {
   ensureGrantTable(db);
   return (db.prepare('SELECT * FROM shell_grants ORDER BY granted_at').all() as Record<string, unknown>[])
-    .map((row) => ({ origin: String(row.origin), reason: String(row.reason), grantedAt: String(row.granted_at), approvalId: String(row.approval_id) }));
+    .map((row) => {
+      const expiresAt = typeof row.expires_at === 'string' ? row.expires_at : null;
+      return { origin: String(row.origin), reason: String(row.reason), grantedAt: String(row.granted_at), approvalId: String(row.approval_id),
+        expiresAt, expired: expiresAt !== null && expiresAt <= now.toISOString() };
+    });
 }
 
 /** Withdraws every standing approval; the next risky script of any kind waits for the owner again. */

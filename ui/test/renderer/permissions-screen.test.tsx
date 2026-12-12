@@ -99,7 +99,8 @@ describe('Permissions & Access screen', () => {
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Add a write folder…' }));
     await flush();
-    expect(calls.filter((call) => typeof call === 'object' && call.method !== 'permissions-status')).toEqual([{ method: 'permissions-root-add', kind: 'read', scope: 'both' }, { method: 'permissions-root-add', kind: 'write', scope: 'both' }]);
+    // Reads (the status and the approval rules) are left out: only what the page asked the owner's flow to do is compared.
+    expect(calls.filter((call) => typeof call === 'object' && call.method !== 'permissions-status' && call.method !== 'approval-rules')).toEqual([{ method: 'permissions-root-add', kind: 'read', scope: 'both' }, { method: 'permissions-root-add', kind: 'write', scope: 'both' }]);
     expect(screen.getAllByRole('textbox')).toEqual([screen.getByRole('textbox', { name: 'Desktop applications' })]);
   });
 

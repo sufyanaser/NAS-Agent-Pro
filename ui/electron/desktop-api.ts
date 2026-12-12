@@ -123,5 +123,12 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
     case 'permissions-status': case 'permissions-import': case 'permissions-app': case 'permissions-tool': case 'permissions-root-add': case 'permissions-root-remove':
     case 'permissions-discard': case 'permissions-approve': case 'permissions-revoke': return null;
     case 'desktop-approve': case 'desktop-deny': return { command: node, args: [...base, command.id], timeoutMs: 15_000 };
+    // Standing approval rules: reading them and the history is a plain command; the reason is one validated argument, never split.
+    case 'approval-rules': return { command: node, args: [cli, '--config', configPath, 'desktop-grants'], timeoutMs: 15_000, maxOutput: PERMISSIONS_OUTPUT };
+    case 'approval-history': return { command: node, args: [cli, '--config', configPath, 'desktop-history', '100'], timeoutMs: 15_000, maxOutput: PERMISSIONS_OUTPUT };
+    case 'approval-rule-revoke': return { command: node, args: [cli, '--config', configPath, 'desktop-revoke-grant', command.origin, command.reason], timeoutMs: 15_000 };
+    case 'approval-rule-expiry': return { command: node, args: [cli, '--config', configPath, 'desktop-grant-expiry', command.origin, String(command.limit), command.reason], timeoutMs: 15_000 };
+    // Restarting the engine is the main process's flow (electron/engine-restart.ts), never a plain command.
+    case 'engine-restart': return null;
   }
 }

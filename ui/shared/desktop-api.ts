@@ -111,7 +111,18 @@ export type DesktopControl =
   | { method: 'dev-mode-off' }                    // cli.js dev-mode off, at once
   | { method: 'dev-mode-on'; hours: number }      // only the length: the main process asks the owner for the folder and the consent (electron/dev-mode.ts), then runs cli.js dev-mode on
   | { method: 'remote-link-off' }                 // cli.js remote-link off, at once: this PC leaves the relay's reach
-  | { method: 'remote-link-on' };                 // the main process asks the owner in a native dialog (electron/remote-link.ts), then runs cli.js remote-link on
+  | { method: 'remote-link-on' }                  // the main process asks the owner in a native dialog (electron/remote-link.ts), then runs cli.js remote-link on
+  | { method: 'approval-rules' }                  // cli.js desktop-grants: the standing approval rules
+  | { method: 'approval-history' }                // cli.js desktop-history 100: what was approved and what ran, newest first
+  | { method: 'approval-rule-revoke'; origin: RuleOrigin; reason: string }                     // cli.js desktop-revoke-grant, main window only
+  | { method: 'approval-rule-expiry'; origin: RuleOrigin; reason: string; limit: RuleLimit }   // cli.js desktop-grant-expiry, main window only
+  | { method: 'engine-restart' };                 // the main process restarts the local engine through its scheduled task, main window only
+export type RuleOrigin = 'local' | 'remote';
+/** The time limits the window offers for a standing rule, in hours, or none. */
+export const RULE_LIMITS = [1, 24, 168, 720, 'never'] as const;
+export type RuleLimit = (typeof RULE_LIMITS)[number];
+/** A rule's reason as the engine wrote it: plain words, never something the command line could read as an option. */
+const isRuleReason = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200 && !CONTROL_CHARS.test(value) && !value.startsWith('-') && !value.includes('--');
 /** The permission requests (shared/permissions.ts) go through the same channel: the main process handles them, with native dialogs for everything that widens access. */
 export type ControlRequest = 'halt' | 'resume' | DesktopControl | PermissionsControl;
 
@@ -140,6 +151,14 @@ export function validateControl(value: unknown): ControlRequest | null {
     }
     case 'desktop-approve': case 'desktop-deny':
       return typeof raw.id === 'string' && UUID.test(raw.id) ? { method: raw.method, id: raw.id.toLowerCase() } : null;
+    case 'approval-rules': return { method: 'approval-rules' };
+    case 'approval-history': return { method: 'approval-history' };
+    case 'engine-restart': return { method: 'engine-restart' };
+    case 'approval-rule-revoke':
+      return (raw.origin === 'local' || raw.origin === 'remote') && isRuleReason(raw.reason) ? { method: 'approval-rule-revoke', origin: raw.origin, reason: raw.reason } : null;
+    case 'approval-rule-expiry':
+      return (raw.origin === 'local' || raw.origin === 'remote') && isRuleReason(raw.reason) && (RULE_LIMITS as readonly unknown[]).includes(raw.limit)
+        ? { method: 'approval-rule-expiry', origin: raw.origin, reason: raw.reason, limit: raw.limit as RuleLimit } : null;
     default: return null;
   }
 }
