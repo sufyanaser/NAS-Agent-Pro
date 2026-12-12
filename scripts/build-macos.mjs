@@ -106,7 +106,8 @@ async function smokeBundledEngine(bundle) {
   if (!health) problems.push(`bundled engine did not answer /health (exit=${engine.exitCode}): ${log.slice(-400)}`);
   else {
     if (health.version !== pkg.version) problems.push(`bundled engine reports version ${health.version}, package.json is ${pkg.version}`);
-    if (!commitFull.startsWith(String(health.commit ?? 'x'))) problems.push(`bundled engine reports commit ${health.commit}, HEAD is ${commitFull}`);
+    const reported = String(health.commit ?? '');
+    if (reported.length < 7 || !commitFull.startsWith(reported)) problems.push(`bundled engine reports commit ${health.commit}, HEAD is ${commitFull}`);
   }
   rmSync(scratch, { recursive: true, force: true });
   if (problems.length) fail('the engine inside the signed .app does not run', problems);

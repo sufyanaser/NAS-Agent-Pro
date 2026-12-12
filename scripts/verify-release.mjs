@@ -39,7 +39,8 @@ const enginePort = await freePort();
 const relayPort = await freePort();
 // The same settings the installer writes (scripts/installer-kit/Common.cs), with the relay pointed at the local counter.
 const config = join(work, 'config.json');
-writeFileSync(config, JSON.stringify({ stateDir: state, readRoots: [input], writeRoots: [output], mcpHttpPort: enginePort, pollMs: 250, maxAttempts: 5,
+// gitExecutable "git": what installers up to 0.4.2 wrote on a PC without Git; the engine must start on it with Git tools off.
+writeFileSync(config, JSON.stringify({ stateDir: state, readRoots: [input], writeRoots: [output], mcpHttpPort: enginePort, pollMs: 250, maxAttempts: 5, gitExecutable: 'git',
   browserAllowPrivateNetwork: false, browserAllowedHosts: [], mcpServers: [], protectedPaths: [], shell: { enabled: false, timeoutMs: 120000 },
   remote: { relayUrl: `https://127.0.0.1:${relayPort}`, readRoots: [input, output], writeRoots: [output], allowedKinds: ['verify_file', 'copy_file'],
     interactive: { sessions: true, memory: true, git: false, browser: false, computer: false, bridge: false } } }, null, 2));

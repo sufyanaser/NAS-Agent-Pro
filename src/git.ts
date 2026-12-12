@@ -79,7 +79,7 @@ function pathspec(workspace: string, value: string): string {
 
 export async function runGit(config: Config, policy: ExecutionPolicy, workspacePath: string, input: GitOp, signal: AbortSignal): Promise<GitResult> {
   const git = config.gitExecutable;
-  if (!git || !existsSync(git)) throw new Error('Git is not configured: set gitExecutable in the config');
+  if (!git || !existsSync(git)) throw new Error('Git is not available on this PC, so Git tools are off; everything else works. To use them, install Git for Windows and set gitExecutable to the absolute path of git.exe');
   const workspace = policy.workspace(workspacePath);
   const run = async (args: string[]): Promise<{ code: number | null; out: string }> => exec(git, args, workspace, signal);
   const result = (ok: boolean, code: number | null, output: string, extra: Partial<GitResult> = {}): GitResult =>

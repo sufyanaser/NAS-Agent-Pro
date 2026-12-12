@@ -47,6 +47,8 @@ namespace NasKit
         int page;            // 0 options, 1 progress, 2 done
         int step = -1; double pct; string error; bool installing;
         Image logo; bool signedBuild, trustedHere; string signerName = "", thumbShort = "";
+        // A build signed by a public CA embeds no self-signed publisher.cer, so there is nothing to trust and the option is hidden.
+        readonly bool hasPublisherCert = Sys.Resource("publisher.cer") != null;
         PillButton btnInstall, btnCancel, btnLang, btnBrowse, btnFinish, btnLog;
         Switch swDesktop, swAuto, swTrust, swLaunch;
         PathBox pathBox; Rail rail;
@@ -159,7 +161,7 @@ namespace NasKit
                 pathBox.Bounds = new Rectangle(inner.X, Theme.S(200), inner.Width - pbw - gap, Theme.S(46));
                 btnBrowse.Bounds = new Rectangle(inner.Right - pbw, Theme.S(200), pbw, Theme.S(46));
             }
-            swDesktop.Visible = swAuto.Visible = swTrust.Visible = swLaunch.Visible = p0;
+            swDesktop.Visible = swAuto.Visible = swLaunch.Visible = p0; swTrust.Visible = p0 && hasPublisherCert;
             Place(swDesktop, 274, 28); Place(swAuto, 318, 52); Place(swTrust, 386, 52); Place(swLaunch, 454, 28);
             rail.Visible = p1; Place(rail, 232, 10);
         }

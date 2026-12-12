@@ -9,6 +9,7 @@ using System.Management;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 
@@ -257,11 +258,30 @@ namespace NasKit
             dir = Path.GetFullPath(dir.Trim().TrimEnd('\\'));
             if (Directory.Exists(dir))
             {
-                bool ours = File.Exists(Path.Combine(dir, "Uninstall.exe")) || File.Exists(Path.Combine(dir, "NAS Agent Pro.exe"));
+                bool ours = File.Exists(Path.Combine(dir, "Uninstall.exe")) || File.Exists(Path.Combine(dir, "NAS Agent Pro.exe")) || RetainedOwnData(dir);
                 bool empty = Directory.GetFileSystemEntries(dir).Length == 0;
                 if (!ours && !empty) dir = Path.Combine(dir, "NAS Agent Pro");
             }
             return dir;
+        }
+
+        // What an uninstall that kept the owner's data leaves behind: data\config.json, the shipped data\config.example.json and logs\, with a
+        // config whose stateDir is this product's own state folder for this user (the value this installer writes). Then the folder is ours and a
+        // reinstall goes back into it, keeping those settings. Anything else is not claimed: the install goes into a new subfolder and touches nothing.
+        static bool RetainedOwnData(string dir)
+        {
+            try
+            {
+                string config = Path.Combine(dir, @"data\config.json");
+                if (!File.Exists(config) || !File.Exists(Path.Combine(dir, @"data\config.example.json")) || !Directory.Exists(Path.Combine(dir, "logs"))) return false;
+                Match m = Regex.Match(File.ReadAllText(config), "\"stateDir\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                if (!m.Success) return false;
+                string stateDir = Regex.Unescape(m.Groups[1].Value);
+                if (!Path.IsPathRooted(stateDir)) return false;
+                string own = Path.Combine(Ids.LocalApp, @"NAS Agent Pro\state");
+                return string.Equals(Path.GetFullPath(stateDir).TrimEnd('\\'), Path.GetFullPath(own).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
         }
 
         // Creates a folder and proves it exists. Some PCs refuse new folders inside Documents (Controlled Folder Access, sync filters),
@@ -283,8 +303,16 @@ namespace NasKit
             string state = EnsureDir(Path.Combine(home, "state"), Path.Combine(home, "state"));
             string input = EnsureDir(Path.Combine(docs, @"NAS Agent Pro\Input"), Path.Combine(home, "Input"));
             string output = EnsureDir(Path.Combine(docs, @"NAS Agent Pro\Output"), Path.Combine(home, "Output"));
-            string git = @"C:\Program Files\Git\cmd\git.exe";
-            if (!File.Exists(git)) git = "git";
+            // Git is optional. Only an absolute git.exe in a Program Files folder (writable by administrators only) is used; when there is none
+            // the field is left out and Git tools stay off. Never a bare name looked up on PATH.
+            string git = null;
+            string[] roots = new string[] { Environment.GetEnvironmentVariable("ProgramW6432") ?? "", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) };
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(root)) continue;
+                string candidate = Path.Combine(root, @"Git\cmd\git.exe");
+                if (File.Exists(candidate)) { git = candidate; break; }
+            }
             Directory.CreateDirectory(state); Directory.CreateDirectory(input); Directory.CreateDirectory(output);
             StringBuilder b = new StringBuilder();
             b.AppendLine("{");
@@ -298,7 +326,7 @@ namespace NasKit
             b.AppendLine("  \"browserAllowedHosts\": [],");
             b.AppendLine("  \"mcpServers\": [],");
             b.AppendLine("  \"protectedPaths\": [],");
-            b.AppendLine("  \"gitExecutable\": \"" + Sys.JsonEsc(git) + "\",");
+            if (git != null) b.AppendLine("  \"gitExecutable\": \"" + Sys.JsonEsc(git) + "\",");
             if (Build.RelayUrl.Length > 0)
             {
                 // The installer carries no key. On first start the copy makes its own key pair on this PC (protected by Windows for this
