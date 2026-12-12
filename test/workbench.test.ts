@@ -417,3 +417,30 @@ test('MCP tools: step-by-step session work through a connected client, with hint
     await client.close(); await bareClient.close(); await server.close(); await bare.close(); await benches.close(); ledger.close(); fx.cleanup();
   }
 });
+
+test('capabilities report the desktop that runs, and say when an approved desktop policy needs a local restart', async () => {
+  const fx = fixture();
+  const ledger = new Ledger(fx.config.stateDir);
+  const policy = new ExecutionPolicy(fx.config);
+  const benches = createWorkbenches(fx.config, policy);
+  // The owner approves a policy that grants Notepad after the engine started without any desktop app.
+  let live: Config = fx.config;
+  const server = createNasMcpServer(ledger, policy, { config: fx.config, workbench: benches.local, getConfig: () => live });
+  const client = new Client({ name: 'desktop-caps', version: '1.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(b); await client.connect(a);
+    const caps = async () => text(await client.callTool({ name: 'get_capabilities', arguments: {} }) as { content: unknown }) as Record<string, unknown>;
+    let now = await caps();
+    assert.deepEqual(now.computerUse, []);
+    assert.equal(now.desktopRestartRequired, false);
+    live = { ...fx.config, computerUse: { enabled: true, allowedApps: ['notepad.exe'] } };
+    assert.equal(benches.invalidateDesktopPolicy(live), true);
+    now = await caps();
+    assert.deepEqual(now.computerUse, [], 'no app is reported while no desktop control runs');
+    assert.equal(now.desktopRestartRequired, true, 'the approved policy waits for a local restart, and says so');
+    assert.equal((now.interactive as { orchestrator: boolean }).orchestrator, false);
+  } finally {
+    await client.close(); await server.close(); await benches.close(); ledger.close(); fx.cleanup();
+  }
+});

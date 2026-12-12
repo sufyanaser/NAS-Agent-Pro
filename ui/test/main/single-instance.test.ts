@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { duplicateNotice, logDuplicate, readInstance, userDataPath, writeInstance, type UiInstance } from '../../electron/single-instance';
+import { duplicateNotice, logDuplicate, readInstance, sameCopy, userDataPath, writeInstance, type UiInstance } from '../../electron/single-instance';
 
 const dirs: string[] = [];
 const temp = (): string => { const dir = mkdtempSync(join(tmpdir(), 'nas-ui-single-')); dirs.push(dir); return dir; };
@@ -81,5 +81,16 @@ describe('logDuplicate: the refusal is also written down', () => {
   });
   it('never throws when the folder cannot be written', () => {
     expect(() => logDuplicate(join(temp(), 'bad\0name', 'x.log'), 'x')).not.toThrow();
+  });
+});
+
+describe('sameCopy: the same window opened again needs no message', () => {
+  it('is the same copy only with the same program, version and commit', () => {
+    expect(sameCopy({ ...installed, pid: 9 }, installed)).toBe(true);
+    expect(sameCopy({ ...installed, exe: installed.exe.toUpperCase() }, installed)).toBe(true);
+    expect(sameCopy({ ...installed, commit: 'def5678' }, installed)).toBe(false);
+    expect(sameCopy({ ...installed, version: '0.4.2' }, installed)).toBe(false);
+    expect(sameCopy({ ...installed, exe: 'G:\\\\dev\\\\electron.exe', packaged: false }, installed)).toBe(false);
+    expect(sameCopy(installed, null)).toBe(false);
   });
 });

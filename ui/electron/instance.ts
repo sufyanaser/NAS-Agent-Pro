@@ -21,6 +21,13 @@ export interface Health {
 }
 
 /** Which permissions the daemon runs with: only the source, the digest of the approved policy, lockdown state and any reason it was not applied (never a folder or a tool list). */
+function parseDesktop(value: unknown): { apps: number; running: boolean; restartRequired: boolean } | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(raw.apps) || (raw.apps as number) < 0 || typeof raw.running !== 'boolean' || typeof raw.restartRequired !== 'boolean') return undefined;
+  return { apps: raw.apps as number, running: raw.running, restartRequired: raw.restartRequired };
+}
+
 function parsePermissions(value: unknown): Health['permissions'] {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
@@ -32,6 +39,7 @@ function parsePermissions(value: unknown): Health['permissions'] {
     ...(typeof raw.approvedAt === 'string' && raw.approvedAt.length > 0 && raw.approvedAt.length < 100 ? { approvedAt: raw.approvedAt } : {}),
     ...(typeof raw.error === 'string' && raw.error.length > 0 ? { error: raw.error.slice(0, 300) } : {}),
     ...(typeof raw.lockdown === 'boolean' ? { lockdown: raw.lockdown } : {}),
+    ...(parseDesktop(raw.desktop) ? { desktop: parseDesktop(raw.desktop) } : {}),
   };
 }
 

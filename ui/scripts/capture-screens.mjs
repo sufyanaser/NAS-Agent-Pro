@@ -15,7 +15,8 @@ const uiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(process.argv[2] ?? join(uiDir, '.review'));
 mkdirSync(out, { recursive: true });
 const configPath = process.env.NAS_AGENT_CONFIG ?? resolve(uiDir, '..', 'data', 'config.json');
-const electronBinary = join(uiDir, 'node_modules', 'electron', 'dist', 'electron.exe');
+// NAS_ELECTRON_BINARY: an installed app's own window program (it loads its packaged app, so no app folder is passed); default: the dev Electron.
+const electronBinary = process.env.NAS_ELECTRON_BINARY ?? join(uiDir, 'node_modules', 'electron', 'dist', 'electron.exe');
 const until = async (probe, ms) => { const end = Date.now() + ms; for (;;) { const v = await probe(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 250)); } };
 const ROUTES = ['overview', 'workspace', 'tasks', 'mcp', 'bridge', 'computer', 'skills', 'memory', 'activity', 'settings', 'setup'];
 // Screens with a list and a detail: the first row's button, and the detail heading that must come into view and take the focus.
@@ -28,7 +29,7 @@ const DETAIL = {
 const profile = mkdtempSync(join(tmpdir(), 'nas-ui-review-'));
 writeFileSync(join(profile, 'ui-settings.json'), JSON.stringify({ setup: { completedAt: new Date().toISOString() } }));
 const debugPort = 9400 + Math.floor(Math.random() * 400);
-const child = spawn(electronBinary, [uiDir, `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`], { cwd: uiDir, env: { ...process.env, NAS_AGENT_CONFIG: configPath }, stdio: 'ignore' });
+const child = spawn(electronBinary, [...(process.env.NAS_ELECTRON_BINARY ? [] : [uiDir]), `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`], { cwd: uiDir, env: { ...process.env, NAS_AGENT_CONFIG: configPath }, stdio: 'ignore' });
 await until(async () => { try { return (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).ok; } catch { return false; } }, 30_000);
 const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
 const report = [];

@@ -4,12 +4,37 @@ import {
   type PermissionsControl, type PermissionsView, type RootKind, type RootScope,
 } from '../../shared/permissions';
 import type { NasBridge } from '../../shared/contracts';
+import { RULE_LIMITS, type RuleLimit, type RuleOrigin } from '../../shared/desktop-api';
 import { Badge } from '../components/Badge';
 import { Segmented } from '../components/Segmented';
 import { useApp } from '../state/app-state';
 
 type Reply = Awaited<ReturnType<NasBridge['control']>>;
 type Note = { kind: 'error' | 'info'; text: string };
+
+type Rule = { origin: RuleOrigin; reason: string; grantedAt: string; expiresAt: string | null; expired: boolean };
+type HistoryEntry = { at: string; origin: string; tool: string; detail: string };
+
+/** The engine's standing approval rules (cli.js desktop-grants); anything malformed is left out. */
+function parseRules(output: string): Rule[] {
+  const value: unknown = JSON.parse(output || '[]');
+  return (Array.isArray(value) ? value : []).flatMap((row): Rule[] => {
+    if (row === null || typeof row !== 'object') return [];
+    const r = row as Record<string, unknown>;
+    if ((r.origin !== 'local' && r.origin !== 'remote') || typeof r.reason !== 'string' || typeof r.grantedAt !== 'string') return [];
+    return [{ origin: r.origin, reason: r.reason, grantedAt: r.grantedAt, expiresAt: typeof r.expiresAt === 'string' ? r.expiresAt : null, expired: r.expired === true }];
+  });
+}
+
+/** What was approved and what ran (cli.js desktop-history), newest first. */
+function parseHistory(output: string): HistoryEntry[] {
+  const value: unknown = JSON.parse(output || '[]');
+  return (Array.isArray(value) ? value : []).flatMap((row): HistoryEntry[] => {
+    if (row === null || typeof row !== 'object') return [];
+    const r = row as Record<string, unknown>;
+    return typeof r.at === 'string' && typeof r.tool === 'string' ? [{ at: r.at, origin: String(r.origin ?? ''), tool: r.tool, detail: String(r.detail ?? '') }] : [];
+  });
+}
 
 const normPath = (value: string): string => value.replace(/[\\/]+$/, '').toLowerCase();
 const isBroadAcked = (folder: string, acknowledged: readonly string[]): boolean =>
@@ -53,6 +78,35 @@ export function Permissions(): ReactNode {
     void bridge.control(request).then((reply) => { setBusy(false); take(reply); });
   };
 
+  const [rules, setRules] = useState<Rule[] | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
+  const loadRules = useCallback((): void => {
+    if (!bridge) return;
+    void bridge.control({ method: 'approval-rules' }).then((reply) => {
+      if (!reply.ok) { setNote({ kind: 'error', text: reply.error }); return; }
+      try { setRules(parseRules(reply.value.output)); } catch { setRules([]); }
+    });
+  }, [bridge]);
+  useEffect(() => { loadRules(); }, [loadRules]);
+  const loadHistory = (): void => {
+    if (!bridge) return;
+    void bridge.control({ method: 'approval-history' }).then((reply) => {
+      if (!reply.ok) { setNote({ kind: 'error', text: reply.error }); return; }
+      try { setHistory(parseHistory(reply.value.output)); } catch { setHistory([]); }
+    });
+  };
+  /** A rule change or the restart: the main process runs it, then the rules (and the page) are read again. */
+  const owner = (request: Parameters<NasBridge['control']>[0], done?: string): void => {
+    if (!bridge || busy) return;
+    setBusy(true);
+    void bridge.control(request).then((reply) => {
+      setBusy(false);
+      if (!reply.ok) { setNote({ kind: 'error', text: reply.error }); return; }
+      loadRules();
+      void bridge.control({ method: 'permissions-status' }).then((status) => { take(status); if (done && status.ok) setNote({ kind: 'info', text: done }); });
+    });
+  };
+
   if (!bridge) return <section className="card"><p className="notice" role="note">{t('permissions.noBridge')}</p></section>;
 
   const running = state.diagnostics?.daemon?.permissions;
@@ -67,6 +121,9 @@ export function Permissions(): ReactNode {
     (isApproved && (state.link !== 'online' || (running !== undefined && !syncedApproved))) ||
     (view.source === 'config' && running?.source === 'approved')
   );
+  // The engine's own report of local desktop control (absent from an engine that does not send it).
+  const desktop = running?.desktop;
+  const desktopRestart = desktop?.restartRequired === true && !isLockdown;
   const working = view ? (view.proposal?.summary ?? view.effective) : undefined;
   const localRead = working ? (working.localReadRoots ?? working.readRoots) : [];
   const localWrite = working ? (working.localWriteRoots ?? working.writeRoots) : [];
@@ -141,6 +198,14 @@ export function Permissions(): ReactNode {
             ) : null}
             {syncedApproved && !isLockdown ? <p className="notice stack-top" data-tone="ok" role="status">{t('permissions.synced')}</p> : null}
             {restartPending ? <p className="notice stack-top" data-tone="warn" role="status">{t('permissions.restart')}</p> : null}
+            {desktopRestart && !restartPending ? <p className="notice stack-top" data-tone="warn" role="status">{t('permissions.desktopRestart')}</p> : null}
+            {restartPending || desktopRestart ? (
+              <div className="row stack-top">
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => owner({ method: 'engine-restart' }, t('permissions.restarted'))}>
+                  {busy ? t('permissions.restarting') : t('permissions.restartNow')}
+                </button>
+              </div>
+            ) : null}
           </section>
 
           {view.proposal ? (
@@ -189,6 +254,15 @@ export function Permissions(): ReactNode {
               </div>
             </fieldset>
             {working.desktopLocalConfigured === false ? <p className="notice" role="note">{t('permissions.desktopPrerequisite')}</p> : null}
+            {desktop ? (
+              <div role="group" aria-label={t('permissions.desktopLocal')} className="row stack-top">
+                <span className="grow">{t('permissions.desktopLocal')}</span>
+                <span className="muted">{`${t('permissions.desktopApps')}: ${desktop.apps}`}</span>
+                <Badge tone={desktop.restartRequired ? 'warn' : desktop.running ? 'ok' : 'idle'}>
+                  {desktop.restartRequired ? t('permissions.desktopWaiting') : desktop.running ? t('permissions.desktopRunning') : t('permissions.desktopNone')}
+                </Badge>
+              </div>
+            ) : null}
             <ul className="tool-list">
               {PERMISSION_TOOLS.map((name) => {
                 const on = working.tools[name];
@@ -204,6 +278,69 @@ export function Permissions(): ReactNode {
                 );
               })}
             </ul>
+          </section>
+
+          <section className="card" aria-labelledby="perm-rules">
+            <h2 id="perm-rules">{t('permissions.rules')}</h2>
+            <p className="muted">{t('permissions.rulesHint')}</p>
+            {rules === null ? <p className="muted" role="status">{t('permissions.loading')}</p> : rules.length === 0 ? <p className="muted">{t('permissions.rulesNone')}</p> : (
+              <ul className="tool-list">
+                {rules.map((rule) => {
+                  const key = `${rule.origin}-${rule.reason}`;
+                  const limitId = `rule-limit-${rule.origin}-${rule.reason.replace(/[^a-z0-9]+/gi, '-')}`;
+                  return (
+                    <li key={key} className="stack">
+                      <div className="row">
+                        <Badge tone={rule.expired ? 'idle' : 'ok'}>{t(`permissions.ruleOrigin.${rule.origin}`)}</Badge>
+                        <bdi dir="ltr" className="grow" style={{ overflowWrap: 'anywhere' }}>{rule.reason}</bdi>
+                      </div>
+                      <div className="row">
+                        <span className="muted grow">
+                          {`${t('permissions.ruleGranted')}: ${dateTime(rule.grantedAt)} · `}
+                          {rule.expired ? t('permissions.ruleExpired') : rule.expiresAt ? `${t('permissions.ruleExpires')}: ${dateTime(rule.expiresAt)}` : t('permissions.ruleNoLimit')}
+                        </span>
+                        <label htmlFor={limitId}>{t('permissions.ruleLimit')}</label>
+                        <select id={limitId} className="input" disabled={busy} value="" onChange={(event) => {
+                          const raw = event.target.value;
+                          const limit = (RULE_LIMITS as readonly (number | string)[]).find((item) => String(item) === raw) as RuleLimit | undefined;
+                          if (limit !== undefined) owner({ method: 'approval-rule-expiry', origin: rule.origin, reason: rule.reason, limit });
+                        }}>
+                          <option value="" disabled>{t('permissions.ruleLimit')}</option>
+                          {RULE_LIMITS.map((item) => <option key={String(item)} value={String(item)}>{t(`permissions.ruleLimit.${item}`)}</option>)}
+                        </select>
+                        <button type="button" className="btn btn-ghost" disabled={busy}
+                          aria-label={`${t('permissions.ruleRevoke')}: ${rule.reason}`}
+                          onClick={() => owner({ method: 'approval-rule-revoke', origin: rule.origin, reason: rule.reason })}>{t('permissions.ruleRevoke')}</button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="card" aria-labelledby="perm-history">
+            <div className="detail-head">
+              <h2 id="perm-history" className="grow">{t('permissions.history')}</h2>
+              <button type="button" className="btn btn-ghost" onClick={loadHistory}>{history === null ? t('permissions.historyShow') : t('permissions.historyRefresh')}</button>
+            </div>
+            <p className="muted">{t('permissions.historyHint')}</p>
+            {history === null ? null : history.length === 0 ? <p className="muted">{t('permissions.historyEmpty')}</p> : (
+              <ul className="tool-list">
+                {history.map((entry, index) => (
+                  <li key={`${entry.at}-${index}`} className="stack">
+                    <div className="row">
+                      <span className="muted">{dateTime(entry.at)}</span>
+                      <Badge tone={entry.tool.endsWith('refused') || entry.tool.includes('deny') ? 'bad' : entry.tool.includes('approv') || entry.tool.includes('standing') ? 'ok' : 'idle'}>
+                        <bdi dir="ltr">{entry.tool}</bdi>
+                      </Badge>
+                      <span className="muted">{entry.origin === 'local' || entry.origin === 'remote' ? t(`permissions.ruleOrigin.${entry.origin}`) : entry.origin}</span>
+                    </div>
+                    <bdi dir="ltr" className="mono" style={{ overflowWrap: 'anywhere' }}>{entry.detail}</bdi>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="card" aria-labelledby="perm-folders">

@@ -28,6 +28,14 @@ function localToken(stateDir: string, file = 'mcp-local.token'): string {
 
 export const UI_EVENTS_TOKEN_FILE = 'ui-events.token';
 
+/** Local desktop control as it runs: allowed apps in the live policy, whether it runs with a current policy, whether a restart is due. */
+export function desktopState(live: Config, workbench?: Workbench): { apps: number; running: boolean; restartRequired: boolean } {
+  const apps = live.computerUse?.enabled === true ? live.computerUse.allowedApps.length : 0;
+  const current = workbench?.desktopPolicyCurrent?.() !== false;
+  const running = Boolean(workbench?.computer) && current;
+  return { apps, running, restartRequired: !current || (apps > 0 && !running) };
+}
+
 export interface LocalMcpHttpOptions {
   onerror?: (error: Error) => void;
   /** Who this daemon is (src/instance.ts). With it GET /health answers and the event stream's hello names the instance. */
@@ -87,7 +95,10 @@ export async function startLocalMcpHttp(
         computer: interactive?.computer === true, bridge: interactive?.bridge === true, shell: live.shell?.enabled === true && (interactive as { shell?: boolean } | undefined)?.shell === true };
       const { source, digest, approvedAt, error, lockdown } = live.permissions ?? { source: 'config' as const };
       const permissions = { source, ...(digest ? { digest } : {}), ...(approvedAt ? { approvedAt } : {}), ...(error ? { error } : {}), ...(lockdown ? { lockdown: true } : {}), tools,
-        readRoots: live.readRoots.length, writeRoots: live.writeRoots.length, remoteReadRoots: live.remote?.readRoots.length ?? 0, remoteWriteRoots: live.remote?.writeRoots.length ?? 0 };
+        readRoots: live.readRoots.length, writeRoots: live.writeRoots.length, remoteReadRoots: live.remote?.readRoots.length ?? 0, remoteWriteRoots: live.remote?.writeRoots.length ?? 0,
+        // Local desktop control as it runs (tools.computer above is the remote switch only): how many apps the policy allows, whether
+        // the desktop facade runs with a current policy, and whether an approved change waits for a local restart.
+        desktop: desktopState(live, workbench) };
       reply.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
         .end(JSON.stringify({ ok: true, instanceId, pid, port, version, commit, protocolVersion, eventVersion, startedAt, uptimeSec: Math.round((Date.now() - Date.parse(startedAt)) / 1000), halted: ledger.halted(), tasks: ledger.counts(), developerMode: { available, active, ...(expiresAt ? { expiresAt } : {}) }, permissions }));
       return;

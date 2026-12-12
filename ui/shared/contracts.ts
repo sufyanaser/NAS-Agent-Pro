@@ -23,6 +23,8 @@ export interface PermissionsInfo {
   approvedAt?: string;
   error?: string;
   lockdown?: boolean;
+  /** Local desktop control as it runs: allowed apps, running with a current policy, an approved change waiting for a local restart. */
+  desktop?: { apps: number; running: boolean; restartRequired: boolean };
 }
 
 export type AgentEvent =
