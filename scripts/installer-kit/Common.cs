@@ -283,8 +283,16 @@ namespace NasKit
             string state = EnsureDir(Path.Combine(home, "state"), Path.Combine(home, "state"));
             string input = EnsureDir(Path.Combine(docs, @"NAS Agent Pro\Input"), Path.Combine(home, "Input"));
             string output = EnsureDir(Path.Combine(docs, @"NAS Agent Pro\Output"), Path.Combine(home, "Output"));
-            string git = @"C:\Program Files\Git\cmd\git.exe";
-            if (!File.Exists(git)) git = "git";
+            // Git is optional. Only an absolute git.exe in a Program Files folder (writable by administrators only) is used; when there is none
+            // the field is left out and Git tools stay off. Never a bare name looked up on PATH.
+            string git = null;
+            string[] roots = new string[] { Environment.GetEnvironmentVariable("ProgramW6432") ?? "", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) };
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(root)) continue;
+                string candidate = Path.Combine(root, @"Git\cmd\git.exe");
+                if (File.Exists(candidate)) { git = candidate; break; }
+            }
             Directory.CreateDirectory(state); Directory.CreateDirectory(input); Directory.CreateDirectory(output);
             StringBuilder b = new StringBuilder();
             b.AppendLine("{");
@@ -298,7 +306,7 @@ namespace NasKit
             b.AppendLine("  \"browserAllowedHosts\": [],");
             b.AppendLine("  \"mcpServers\": [],");
             b.AppendLine("  \"protectedPaths\": [],");
-            b.AppendLine("  \"gitExecutable\": \"" + Sys.JsonEsc(git) + "\",");
+            if (git != null) b.AppendLine("  \"gitExecutable\": \"" + Sys.JsonEsc(git) + "\",");
             if (Build.RelayUrl.Length > 0)
             {
                 // The installer carries no key. On first start the copy makes its own key pair on this PC (protected by Windows for this

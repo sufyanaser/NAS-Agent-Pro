@@ -1,5 +1,9 @@
 # NAS Agent Pro — current status
 
+## 2026-12-12 (5) — Claude — P0 fixed: engine did not start on PCs without Git
+
+Found by Windows Sandbox (clean guest, no Git): the installer wrote `"gitExecutable": "git"` when `C:\Program Files\Git\cmd\git.exe` was missing, and the engine's config check (absolute git.exe only) refused it, so the engine exited at start (reproduced on the host with the packaged 86372d8 engine: exit 1). Present since 97576d9 (2026-11-24); the published v0.4.1 has the same check and installer default, so v0.4.1 installs on PCs without Git have an engine that does not run and cannot receive automatic updates; they can only be reached by a manual install of the fixed build. The 86372d8 candidate (GitHub draft) is known-bad and must be replaced.
+Fix: Git is optional. Engine reads the exact legacy value "git" as "not configured" (never resolved on PATH); every other value keeps the strict rule. Installer writes gitExecutable only for an absolute git.exe under Program Files (ProgramW6432, ProgramFiles, ProgramFilesX86), else leaves it out. Clear message when a Git tool is used without Git. Tests `test/git-optional.test.ts` (absent, legacy, absolute, invalid values refused, message); `verify-release.mjs` now runs the packaged engine on the legacy value.
 ## 2026-12-12 (4) — Target: NAS Agent Pro v0.4.2 — Windows Final Edition (runbook; macOS excluded; NOT PUBLISHED)
 
 Owner decision: Windows ships on its own as v0.4.2; macOS commercial distribution deferred. No new features. Approved source: `release/0.4.2` (code `86372d8`, CI 48906869806 green; docs up to `e4b5ed1`). `v0.4.2` has no tag and no GitHub Release yet, so the number is free; the internal 86372d8 builds were never distributed.

@@ -1008,3 +1008,9 @@ PASS locked installs and production audits (all three), lint, typecheck, engine 
 - Owner asked for a Draft only: no Latest Stable, no channel-stable, no website, migration path and signing requirements unchanged, v0.4.2 not consumed.
 - Draft release created (draft=true, target 86372d8, no tag pushed; Latest remains v0.4.1): installer `78cd4212…befd0`, portable zip `134b7d1c…`, both `.sha256`, CycloneDX 1.5 SBOM from `npm sbom --omit dev` (`9216c199…`), SHA256SUMS. GitHub asset digests match local files. Notes mark it an internal candidate to be rebuilt as the Bridge Update before publication. Assets kept locally in `release\draft-v0.4.2\`. release.yml runs only on a `v*` tag push or manual dispatch, so the draft triggered nothing.
 - Sandbox Clean run 1 (`Results\Clean-run1.txt`): Setup exit 0; clean-guest Authenticode UnknownError (internal certificate, expected); PASS installed 0.4.2 signed stable; PASS new profile and remote desktop disabled; FAIL `permissions import` exit 1, stderr not captured by the guest script. Kit change (test only): guest.mjs logs stderr of a failed command. Run 2 left no result (sandbox closed); run 3 started.
+
+## 2026-12-12 (6) — Claude — P0: Git made optional
+
+- Sandbox Clean run 3 logged `STDERR gitExecutable must be the absolute path of git.exe`. Packaged 86372d8 engine with `gitExecutable: "git"`: health no answer, exit 1. Origin 97576d9; same in v0.4.1 (git show v0.4.1).
+- `src/config.ts`: the exact legacy "git" means not configured; validation for every other value unchanged. `scripts/installer-kit/Common.cs`: absolute git.exe under Program Files only, else the field is omitted. `src/git.ts`: clear message. `test/git-optional.test.ts` (5). `scripts/verify-release.mjs`: config carries the legacy value.
+- PASS: lint, typecheck, engine 335/335, secret scan. Next: CI, rebuild, verify-release, Sandbox Clean (no Git) and Upgrade.

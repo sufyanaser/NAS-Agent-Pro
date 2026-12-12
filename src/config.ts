@@ -263,7 +263,10 @@ export function parseConfig(raw: unknown, configPath: string, options: { allowEm
   }
   const protectedPathsRaw = value.protectedPaths ?? [];
   if (!Array.isArray(protectedPathsRaw) || !protectedPathsRaw.every((path) => typeof path === 'string' && isAbsolute(path))) throw new Error('protectedPaths must contain absolute paths');
-  if (value.gitExecutable !== undefined && (typeof value.gitExecutable !== 'string' || !isAbsolute(value.gitExecutable) || !/git(\.exe)?$/i.test(value.gitExecutable))) {
+  // Installers up to 0.4.2 wrote the bare name "git" when Git was not at its default path, so the engine refused to start on PCs without
+  // Git. That exact legacy value means "Git not configured": it is never looked up on PATH. Every other value keeps the strict rule.
+  const gitExecutable = value.gitExecutable === 'git' ? undefined : value.gitExecutable;
+  if (gitExecutable !== undefined && (typeof gitExecutable !== 'string' || !isAbsolute(gitExecutable) || !/git(\.exe)?$/i.test(gitExecutable))) {
     throw new Error('gitExecutable must be the absolute path of git.exe');
   }
   let bridge: Config['bridge'];
@@ -307,7 +310,7 @@ export function parseConfig(raw: unknown, configPath: string, options: { allowEm
   return { stateDir, readRoots, writeRoots, pollMs, mcpServers, configPath, ...(skills ? { skills } : {}), agentExecutables, commands, model: models[0], models, engines,
     guardProxyPort: guardProxyPort as number | undefined, engineOrder: engineOrder as string[], computerUse,
     protectedPaths: (protectedPathsRaw as string[]).map((path) => resolve(path)),
-    gitExecutable: value.gitExecutable === undefined ? undefined : resolve(value.gitExecutable as string), bridge,
+    gitExecutable: gitExecutable === undefined ? undefined : resolve(gitExecutable as string), bridge,
     mcpHttpPort: mcpHttpPort as number | undefined, browserExecutable: browserExecutable ? resolve(browserExecutable) : undefined,
     browserAllowPrivateNetwork, browserAllowedHosts: (browserAllowedHosts as string[]).map((host) => host.toLowerCase()), maxAttempts, remote, ...(shell ? { shell } : {}), ...(developerMode ? { developerMode } : {}) };
 }
