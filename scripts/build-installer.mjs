@@ -57,7 +57,11 @@ function sign(files) {
   const t = opt('--cert'); if (t) a.push('-Thumbprint', t);
   if (publicCa) a.push('-RequireTrusted');
   if (flag('--no-timestamp')) a.push('-NoTimestamp');
-  const out = run('powershell.exe', a);
+  // Windows PowerShell 5.1 must load its own modules: a PSModulePath inherited from PowerShell 7 makes it load the 7.x
+  // Microsoft.PowerShell.Security module, and then there is no Cert: drive and no certificate is found (same isolation as src/updater.ts).
+  const winPs = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0');
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath')), PSModulePath: join(winPs, 'Modules') };
+  const out = run(join(winPs, 'powershell.exe'), a, { env });
   out.split(/\r?\n/).filter(Boolean).forEach((l) => log('  ' + l));
   report.steps.push({ sign: out.trim().split(/\r?\n/) });
 }

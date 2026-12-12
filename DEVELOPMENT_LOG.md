@@ -985,3 +985,4 @@ PASS locked installs and production audits (all three), lint, typecheck, engine 
 - `scripts/build-macos.mjs`: the engine smoke check now refuses an empty or short commit in /health.
 - PASS: lint, typecheck, engine 330/330, secret scan (tracked and history). Installer C# compiled in the next build.
 - Sandbox still disabled (Containers-DisposableClientVM InstallState=2): waiting for the owner's elevated command and restart.
+- Windows build from `418ec81` FAIL at signing: `DriveNotFound` on `Cert:\` in powershell.exe. Reproduced: from a PowerShell 7 parent, Node passes its PSModulePath to Windows PowerShell 5.1, which then loads the 7.x security module and sees 0 certificates; with the 5.1 module path it sees 10. Pre-existing in `build-installer.mjs` (signing only worked when the build was started from Windows PowerShell). Fix: `sign()` runs the System32 powershell.exe with PSModulePath set to its own Modules folder, as `src/updater.ts` already does.
