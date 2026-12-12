@@ -11,7 +11,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from './update-keys.js';
+import { PINNED_PUBLISHER_IDENTITIES, PINNED_PUBLISHERS, UPDATE_KEYS, type PublisherIdentity, type UpdateKey } from './update-keys.js';
 
 export const PRODUCT = 'NAS Agent Pro';
 export const UPDATE_CHANNELS = ['stable', 'beta', 'developer'] as const;
@@ -182,33 +182,42 @@ export async function downloadInstaller(manifest: UpdateManifest, folder: string
 }
 
 export interface PublisherCheck { ok: boolean; status: string; thumbprint: string | null; reason?: string }
-export type SignatureReader = (file: string) => { status: string; thumbprint: string | null };
+/** ekus: the signer certificate's EKU OIDs; rootSubject: the subject of the last certificate in its chain. Both only for identity pins. */
+export type SignatureReader = (file: string) => { status: string; thumbprint: string | null; ekus?: readonly string[]; rootSubject?: string };
 
 /** Reads the Authenticode signature of a file with Windows PowerShell. The path travels in an environment variable, never in the script. */
 export const readAuthenticode: SignatureReader = (file) => {
   if (process.platform !== 'win32') throw new Error('Authenticode signatures can be read on Windows only');
-  const script = "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:NAS_SIG_FILE;"
-    + "[Console]::Out.Write(($s.Status.ToString())+'|'+$(if($s.SignerCertificate){$s.SignerCertificate.Thumbprint}else{''}))";
+  const script = "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:NAS_SIG_FILE;$c=$s.SignerCertificate;$e='';$r='';"
+    + "if($c){$e=(@($c.EnhancedKeyUsageList|ForEach-Object{$_.ObjectId}) -join ',');$h=New-Object Security.Cryptography.X509Certificates.X509Chain;"
+    + "$h.ChainPolicy.RevocationMode='NoCheck';[void]$h.Build($c);$r=$h.ChainElements[$h.ChainElements.Count-1].Certificate.Subject};"
+    + "[Console]::Out.Write(($s.Status.ToString())+'|'+$(if($c){$c.Thumbprint}else{''})+'|'+$e+'|'+$r)";
   const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
     encoding: 'utf8', windowsHide: true, timeout: 120_000, env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath')),
       PSModulePath: join(dirname(powershell), 'Modules'), NAS_SIG_FILE: file } });
-  const [status = '', thumbprint = ''] = (result.stdout ?? '').trim().split('|');
+  const [status = '', thumbprint = '', ekus = '', ...root] = (result.stdout ?? '').trim().split('|');
   if (result.status !== 0 || !status) throw new Error(`Windows could not read the signature of the installer (${result.error?.message ?? `exit ${String(result.status)}`})`);
-  return { status, thumbprint: /^[A-Fa-f0-9]{40}$/.test(thumbprint) ? thumbprint.toUpperCase() : null };
+  return { status, thumbprint: /^[A-Fa-f0-9]{40}$/.test(thumbprint) ? thumbprint.toUpperCase() : null, ekus: ekus.split(',').filter(Boolean), rootSubject: root.join('|') };
 };
 
 /**
- * The installer must be signed by a pinned publisher certificate. The certificate is self-signed, so on a PC that has not chosen to
- * trust it Windows reports "UnknownError" (an untrusted root) for a file that is intact; that is accepted, because the certificate is
- * identified by its pinned thumbprint and the file's bytes are already bound to the signed manifest. A file Windows reports as
- * altered, unsigned or unreadable is refused whatever its thumbprint.
+ * The installer must be signed by a pinned publisher. Two forms:
+ * - Thumbprint (PINNED_PUBLISHERS): the current certificate is self-signed, so on a PC that has not chosen to trust it Windows reports
+ *   "UnknownError" (an untrusted root) for a file that is intact; that is accepted, because the certificate is identified by its pinned
+ *   thumbprint and the file's bytes are already bound to the signed manifest.
+ * - Identity (PINNED_PUBLISHER_IDENTITIES), for public-CA signing with rotating leaf certificates: only a "Valid" signature (a chain to a
+ *   trusted root) whose signer carries the pinned EKU OID and whose chain ends at the pinned root. "UnknownError" never passes this form.
+ * A file Windows reports as altered, unsigned or unreadable is refused whatever its certificate.
  */
-export function checkPublisher(file: string, pinned: readonly string[] = PINNED_PUBLISHERS, read: SignatureReader = readAuthenticode): PublisherCheck {
-  const { status, thumbprint } = read(file);
+export function checkPublisher(file: string, pinned: readonly string[] = PINNED_PUBLISHERS, read: SignatureReader = readAuthenticode,
+  identities: readonly PublisherIdentity[] = PINNED_PUBLISHER_IDENTITIES): PublisherCheck {
+  const { status, thumbprint, ekus = [], rootSubject = '' } = read(file);
   if (!['Valid', 'UnknownError'].includes(status)) return { ok: false, status, thumbprint, reason: `Windows reports the installer's signature as ${status}` };
-  if (!thumbprint || !pinned.map((entry) => entry.toUpperCase()).includes(thumbprint)) return { ok: false, status, thumbprint, reason: 'The installer is not signed by a publisher certificate this copy trusts' };
-  return { ok: true, status, thumbprint };
+  if (thumbprint && pinned.map((entry) => entry.toUpperCase()).includes(thumbprint)) return { ok: true, status, thumbprint };
+  const byIdentity = status === 'Valid' && identities.some((id) => id.eku !== '' && id.rootSubject !== '' && ekus.includes(id.eku) && rootSubject.includes(id.rootSubject));
+  if (byIdentity) return { ok: true, status, thumbprint };
+  return { ok: false, status, thumbprint, reason: 'The installer is not signed by a publisher certificate this copy trusts' };
 }
 
 // ---- what happened to earlier attempts, so a release that fails to install is not tried for ever ----

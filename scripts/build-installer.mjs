@@ -44,10 +44,18 @@ function sha256(file) { return createHash('sha256').update(readFileSync(file)).d
 function mb(file) { return (statSync(file).size / 1048576).toFixed(1) + ' MB'; }
 function walk(dir, out = []) { for (const e of readdirSync(dir, { withFileTypes: true })) { const p = join(dir, e.name); if (e.isDirectory()) walk(p, out); else out.push(p); } return out; }
 
+// --sign-provider store (default) | artifact; --public-ca: the signing certificate chains to a public root (OV/EV or Artifact Signing).
+// Then sign.ps1 must see a Valid signature, and the self-signed publisher.cer (and with it the installer's /trust option) is not embedded.
+const signProvider = opt('--sign-provider') ?? 'store';
+if (!['store', 'artifact'].includes(signProvider)) throw new Error('--sign-provider must be store or artifact');
+const publicCa = flag('--public-ca') || signProvider === 'artifact';
+
 function sign(files) {
   if (flag('--no-sign')) { report.steps.push({ sign: 'skipped', files }); return; }
   const a = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(kit, 'sign.ps1'), '-Files', files.join(';')];
+  a.push('-Provider', signProvider);
   const t = opt('--cert'); if (t) a.push('-Thumbprint', t);
+  if (publicCa) a.push('-RequireTrusted');
   if (flag('--no-timestamp')) a.push('-NoTimestamp');
   const out = run('powershell.exe', a);
   out.split(/\r?\n/).filter(Boolean).forEach((l) => log('  ' + l));
@@ -67,7 +75,7 @@ if (flag('--rebuild-release') || !existsSync(stage)) {
   run('node', [join(root, 'scripts', 'build-release.mjs'), '--force', ...(opt('--channel') ? ['--channel', opt('--channel')] : [])], { cwd: root, stdio: 'inherit' });
 }
 if (!existsSync(join(stage, 'app', 'NAS Agent Pro UI.exe'))) throw new Error('staged release incomplete: ' + stage);
-if (!existsSync(CER)) throw new Error('public certificate not found: ' + CER);
+if (!publicCa && !existsSync(CER)) throw new Error('public certificate not found: ' + CER);
 if (!existsSync(ICO)) throw new Error('canonical Windows icon not found: ' + ICO);
 const icoHash = sha256(ICO);
 if (icoHash !== CANONICAL_ICO_SHA256) {
@@ -149,7 +157,7 @@ sign([uninstall]);
 
 log('5/6 Setup.exe');
 const setup = join(releaseDir, `NAS-Agent-Pro-Setup-${version}.exe`);
-csc(setup, [...common, join(kit, 'Setup.cs')], { resources: [[payload, 'payload.zip'], [uninstall, 'uninstall.exe'], [join(work, 'logo.png'), 'logo.png'], [CER, 'publisher.cer']] });
+csc(setup, [...common, join(kit, 'Setup.cs')], { resources: [[payload, 'payload.zip'], [uninstall, 'uninstall.exe'], [join(work, 'logo.png'), 'logo.png'], ...(publicCa ? [] : [[CER, 'publisher.cer']])] });
 log('6/6 signing Setup.exe');
 sign([setup]);
 const setupHash = sha256(setup);

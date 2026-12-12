@@ -1,5 +1,15 @@
 # NAS Agent Pro — current status
 
+## 2026-12-12 (2) — Claude on release/0.4.2 — CI green on all platforms; public-CA signing path ready
+
+CI 48904729365 on ea1d8fd: PASS lint/typecheck/tests/security, package Windows x64, package macOS arm64 and x64. On both macOS architectures the bundled engine ran from the signed .app on its own runtime and answered /health with v0.4.2 and the full commit; playwright-core resolved; strict codesign verify passed before and after DMG staging.
+
+Owner policy (2026-12-12): commercial distribution with no security exceptions. The current self-signed certificate (EFF3F5D5…) is for internal tests only. macOS is commercially on hold until Developer ID and notarization exist. No Commercial Stable before every approval gate passes.
+
+Signing prepared for a public CA without changing the architecture: `sign.ps1 -Provider store|artifact` (artifact = Microsoft Artifact Signing via signtool + Azure dlib, timestamp mandatory) and `-RequireTrusted` (status must be Valid); `build-installer.mjs --sign-provider store|artifact --public-ca` (no self-signed publisher.cer embedded, installer hides the Trust option). Updater: new identity pin `PINNED_PUBLISHER_IDENTITIES` (account EKU OID + chain root, Valid only) because Artifact Signing leaves rotate every day (72 h); shipped empty, thumbprint pin unchanged. Artifact mode is NOT VERIFIED against a real account.
+
+Remaining, in order: (1) owner runs the Sandbox enable command as admin and restarts; (2) internal rehearsal: build Windows from the latest commit with the internal certificate, regenerate Clean.wsb/Upgrade.wsb for it, run install/upgrade/uninstall/permissions/update in Sandbox (expect "Unknown publisher" on a clean machine); (3) after the owner gets a public-CA certificate or Artifact Signing account: pin its identity, decide the 0.4.1 migration path, rebuild from the final commit, repeat the Sandbox gate on that build; (4) only then Commercial Stable for Windows.
+
 ## 2026-12-12 — Claude on release/0.4.2 — macOS bundle symlink root cause
 
 CI 48902344205 (45f32d2): Windows package and checks PASS; macOS arm64 and x64 FAIL at the new symlink gate. Six `node_modules/.bin` links in `Contents/Resources/daemon` pointed to absolute paths in `release/.build-mac-*`. Cause: npm writes them as relative links and @electron/packager copies `--extra-resource` with fs-extra, which resolves link targets to absolute paths. Fix: `npm ci --no-bin-links` in `scripts/build-macos.mjs` (no runtime use of `.bin`; no install scripts in runtime dependencies). Gate and both `codesign --verify --deep --strict` unchanged. Windows build unchanged.

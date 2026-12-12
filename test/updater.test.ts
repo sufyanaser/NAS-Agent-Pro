@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  MAX_ATTEMPTS_PER_VERSION, UPDATE_PENDING_FILE, artifactFor, checkForUpdate, checkPublisher, compareVersions, decideUpdate, downloadInstaller, readInstalled, readUpdateState,
+  MAX_ATTEMPTS_PER_VERSION, UPDATE_PENDING_FILE, artifactFor, checkForUpdate, checkPublisher, compareVersions, decideUpdate, downloadInstaller, readAuthenticode, readInstalled, readUpdateState,
   recordFailure, resolveInstallRoot, setUpdatePolicy, settlePending, startInstaller, tooManyFailures, verifyMacDmgUpdate, verifyManifest,
 } from '../src/updater.js';
-import { PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from '../src/update-keys.js';
+import { PINNED_PUBLISHER_IDENTITIES, PINNED_PUBLISHERS, UPDATE_KEYS, type UpdateKey } from '../src/update-keys.js';
 
 const dirs: string[] = [];
 const folder = (): string => { const dir = mkdtempSync(join(tmpdir(), 'nas-update-')); dirs.push(dir); return dir; };
@@ -166,6 +166,31 @@ test('Windows reads a real signature, and a validly signed file from another pub
   const unsigned = join(folder(), 'plain.exe');
   writeFileSync(unsigned, 'not an executable');
   assert.equal(checkPublisher(unsigned).ok, false);
+});
+
+test('an identity pin accepts only a Valid chain with the pinned EKU and root; a thumbprint pin is unaffected', () => {
+  const eku = '1.3.6.1.4.1.311.97.123.456.789';
+  const identities = [{ eku, rootSubject: 'Microsoft Identity Verification Root Certificate Authority 2020', label: 'test account' }];
+  const root = 'CN=Microsoft Identity Verification Root Certificate Authority 2020, O=Microsoft Corporation, L=Redmond, S=Washington, C=US';
+  const read = (status: string, ekus: string[], rootSubject: string) => () => ({ status, thumbprint: 'C'.repeat(40), ekus, rootSubject });
+  assert.equal(checkPublisher('x', [], read('Valid', ['1.3.6.1.5.5.7.3.3', eku], root), identities).ok, true, 'a rotated leaf from the pinned account');
+  assert.equal(checkPublisher('x', [], read('UnknownError', [eku], root), identities).ok, false, 'an untrusted chain never passes by identity');
+  assert.equal(checkPublisher('x', [], read('Valid', ['1.3.6.1.4.1.311.97.999'], root), identities).ok, false, 'another account of the same service');
+  assert.equal(checkPublisher('x', [], read('Valid', [eku], 'CN=Some Other Root'), identities).ok, false, 'the EKU under another root');
+  assert.equal(checkPublisher('x', [], read('HashMismatch', [eku], root), identities).ok, false);
+  assert.equal(checkPublisher('x', [], read('Valid', [eku], root), [{ eku: '', rootSubject: '', label: 'blank' }]).ok, false, 'a blank entry matches nothing');
+  assert.equal(checkPublisher('x', [], read('Valid', [eku], root)).ok, false, 'the shipped identity list is empty');
+  assert.equal(PINNED_PUBLISHER_IDENTITIES.length, 0);
+});
+
+test('Windows reports a real signer EKU and chain root that an identity pin can match', { skip: process.platform !== 'win32' }, () => {
+  const signature = readAuthenticode(process.execPath);
+  assert.equal(signature.status, 'Valid');
+  assert.ok(signature.ekus?.includes('1.3.6.1.5.5.7.3.3'), `code-signing EKU read: ${String(signature.ekus)}`);
+  assert.ok((signature.rootSubject ?? '').length > 0, 'chain root read');
+  const pin = [{ eku: '1.3.6.1.5.5.7.3.3', rootSubject: String(signature.rootSubject), label: 'node.exe publisher root' }];
+  assert.equal(checkPublisher(process.execPath, [], readAuthenticode, pin).ok, true, 'the real reader feeds the identity form');
+  assert.equal(checkPublisher(process.execPath, [], readAuthenticode, [{ ...pin[0]!, rootSubject: 'CN=Not This Root' }]).ok, false);
 });
 
 test('failed attempts are counted per version, so a release that will not install is not tried for ever', () => {
