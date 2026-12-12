@@ -1,5 +1,21 @@
 # NAS Agent Pro — current status
 
+## 2026-12-12 (4) — Target: NAS Agent Pro v0.4.2 — Windows Final Edition (runbook; macOS excluded; NOT PUBLISHED)
+
+Owner decision: Windows ships on its own as v0.4.2; macOS commercial distribution deferred. No new features. Approved source: `release/0.4.2` (code `86372d8`, CI 48906869806 green; docs up to `e4b5ed1`). `v0.4.2` has no tag and no GitHub Release yet, so the number is free; the internal 86372d8 builds were never distributed.
+
+Blocked only on the owner (checked 2026-12-12): Windows Sandbox disabled (no WindowsSandbox.exe); the only code-signing certificate on the build PC is the internal self-signed EFF3F5D5; no Artifact Signing tooling. Publishing before both gates pass would breach RELEASE_POLICY line 174 and the owner's no-exception rule.
+
+Certificate migration facts: 0.4.1 accepts an update only if the PRIMARY Authenticode signer's thumbprint is EFF3F5D5 (`checkPublisher`). Every 0.4.1 copy refuses an installer signed by a new publisher; dual signing does not help. Paths: (A) bridge — one extra release signed with EFF3F5D5, delivered only through the signed update channel to existing installs, carrying the new publisher pin; it needs its own version number, so the Final Edition would then be the following one; (B) no bridge — 0.4.1 customers reinstall v0.4.2 manually; the commercial installer never carries the internal certificate. Owner decides A or B.
+
+Steps, in order:
+1. Owner: enable Sandbox as admin (`Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All -NoRestart`), restart. Rehearsal: `release\Sandbox-0.4.2-86372d8\Clean.wsb`, then `Upgrade.wsb` in a fresh sandbox (clean install, uninstall, signed auto-update 0.4.1→0.4.2; expected clean-PC status UnknownError).
+2. Owner: commercial certificate — Artifact Signing (account, identity validation, certificate profile; give endpoint, account and profile names, then the profile EKU OID from the first signed file) or OV/EV on a token (give the thumbprint).
+3. Pin the new publisher (keep EFF3F5D5): thumbprint in `PINNED_PUBLISHERS`, or EKU + "Microsoft Identity Verification Root Certificate Authority 2020" in `PINNED_PUBLISHER_IDENTITIES`. Tests, `node scripts/check-version-sync.mjs`, CI on one commit = the final commit.
+4. Final build from that commit: `node scripts/build-installer.mjs --rebuild-release --channel stable --sign-provider artifact --public-ca` (or `--public-ca --cert <thumbprint>`); sign.ps1 must print status=Valid; `node scripts/verify-release.mjs`; `node scripts/release-kit/sign-update.mjs --channel stable`; SHA256SUMS and SBOM.
+5. New Sandbox kit for that commit (copy `release\Sandbox-0.4.2-86372d8`, retarget commit and hash). Gate: Clean.txt reports Authenticode Valid on the clean guest; install, uninstall and signed update PASS.
+6. Owner approval, then: merge into `develop` and `main`, tag `v0.4.2`, GitHub Release "NAS Agent Pro v0.4.2 — Windows Final Edition" as Latest (installer, .sha256, SHA256SUMS.txt, SBOM; no macOS assets); upload channel-stable files; update `/downloads` and the Stable channel on agent.nascw.net; verify download, install and link on a machine other than the build PC.
+
 ## 2026-12-12 (3) — Claude on release/0.4.2 — internal Windows build 86372d8 and new Sandbox kit
 
 Windows build from clean `86372d8`, channel stable, INTERNAL ONLY (self-signed EFF3F5D5…): build/icon/content/package gates PASS; four binaries signed and timestamped; `release\NAS-Agent-Pro-Setup-0.4.2.exe` 210.1 MB, sha256 `78cd4212cadc1664f59ffcd44a931b6421764274e916098e5816da4ff10befd0`. Packaged engine `verify-release.mjs` 22/22 PASS. Local manifest signed (key 040ba426…, `release\channel-stable\`, not uploaded). Not for distribution.

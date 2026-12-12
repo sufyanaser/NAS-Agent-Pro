@@ -994,3 +994,8 @@ PASS locked installs and production audits (all three), lint, typecheck, engine 
 - `node scripts/release-kit/sign-update.mjs --channel stable`: manifest for 86372d8 written locally; nothing uploaded.
 - New kit `release\Sandbox-0.4.2-86372d8\`: 0.4.1 installer checked against the GitHub release digest; wsb hash and paths, guest and verify scripts retargeted; Clean step logs the clean guest's Authenticode status. XML and script syntax PASS. Execution waits for Windows Sandbox (still disabled).
 - CI 48906869806 on `86372d8`: PASS lint/typecheck/tests/security, package Windows x64, package macOS arm64 and x64; engine smoke (non-empty commit required) PASS on both macOS architectures with the full commit 86372d81f4ab….
+
+## 2026-12-12 (4) — Claude — release scope frozen; Windows v0.4.2 Final not published
+
+- Owner: Windows v0.4.2 Final Edition alone, macOS deferred, no new features, no gate bypass. Checked: Sandbox disabled (no WindowsSandbox.exe), only code-signing certificate is internal self-signed EFF3F5D5, no Artifact Signing tooling; `v0.4.2` has no tag and no release.
+- Not published: both mandatory gates (clean-machine install/upgrade/uninstall and trusted commercial signing) are open. Runbook and certificate-migration facts recorded in PROJECT_STATUS.md (4). No code changed.
