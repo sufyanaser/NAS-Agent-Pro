@@ -239,7 +239,10 @@ for (const doc of ['INTERACTIVE-TOOLS.md', 'PERMISSIONS.md']) {
 }
 if (!existsSync(join(root, 'PUBLIC_INSTALLATION_GUIDE.md'))) fail('a file on the package allow-list is missing', ['PUBLIC_INSTALLATION_GUIDE.md']);
 copyFileSync(join(root, 'PUBLIC_INSTALLATION_GUIDE.md'), join(daemon, 'docs', 'PUBLIC_INSTALLATION_GUIDE.md'));
-run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], daemon);
+// --no-bin-links: npm writes node_modules/.bin shims as relative symlinks, and @electron/packager copies
+// --extra-resource with fs-extra, which rewrites relative link targets to absolute paths in this staging folder.
+// Those links then point outside the .app and codesign rejects them. The daemon never runs a .bin shim.
+run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--no-bin-links'], daemon);
 
 const problems = findDeveloperData(daemon, buildContext(root));
 if (problems.length) fail('developer data in the daemon folder; the macOS package is not built', problems);

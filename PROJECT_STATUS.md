@@ -1,5 +1,11 @@
 # NAS Agent Pro — current status
 
+## 2026-12-12 — Claude on release/0.4.2 — macOS bundle symlink root cause
+
+CI 48902344205 (45f32d2): Windows package and checks PASS; macOS arm64 and x64 FAIL at the new symlink gate. Six `node_modules/.bin` links in `Contents/Resources/daemon` pointed to absolute paths in `release/.build-mac-*`. Cause: npm writes them as relative links and @electron/packager copies `--extra-resource` with fs-extra, which resolves link targets to absolute paths. Fix: `npm ci --no-bin-links` in `scripts/build-macos.mjs` (no runtime use of `.bin`; no install scripts in runtime dependencies). Gate and both `codesign --verify --deep --strict` unchanged. Windows build unchanged.
+
+Stable is BLOCKED by owner-only gates: (1) the repository has no secrets, variables or `production-macos` environment, so Developer ID signing and notarization cannot run (`release.yml` needs APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD); (2) clean-VM install and upgrade (policy line 174) needs Windows Sandbox, which is disabled (Containers-DisposableClientVM and Microsoft-Hyper-V-All = Disabled; hypervisor present). Enabling it needs the owner's UAC and a restart. Nothing merged, tagged, published or deployed.
+
 ## 2026-12-12 — Codex on release/0.4.2 — Identity change detection and CI diagnostics
 
 Run 48892362643 FAIL on Windows 2022 with the same shell timeouts. Returned gates to windows-latest, preflight native PowerShell and record failure-only timings without output or credentials. Fixed an additional CLI identity reset regression by checking file identity plus nanosecond modification time and size. Added an equal-time equal-size regression test. PASS actionlint, lint, typecheck, engine 328/328. Updated RELEASE_VALIDATION.md to distinguish 6656059 from later sources. Live verification still blocked because it halts the active queue. This commit is for CI on the test branch only. Check the next run before re-signing.

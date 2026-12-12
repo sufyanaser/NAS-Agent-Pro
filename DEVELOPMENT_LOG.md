@@ -961,3 +961,12 @@ PASS locked installs and production audits (all three), lint, typecheck, engine 
 - Side effect: the installed copy on this PC (a token install with the key still in its settings) logs a 403 for its registration attempt every 60 seconds. Its link is unaffected.
 - Not known: whether devices were registered with the key while it was public (no device listing on the live relay).
 - Remaining for the owner: the `v0.3.0` release asset; the relay deployment; a backup of the update key.
+
+## 2026-12-12 — Claude (Claude Code session) — macOS `.bin` symlinks outside the bundle
+
+- CI 48902344205 on `45f32d2`: lint/typecheck/tests/security PASS, package Windows x64 PASS, package macOS arm64 and x64 FAIL at `auditBundleSymlinks`: `daemon/node_modules/.bin/{playwright,playwright-core,playwright-mcp,node-which}` and two nested `.bin/playwright-core` pointed to absolute paths in `release/.build-mac-0.4.2-<arch>/daemon`. Framework links were all relative and inside.
+- Root cause: `npm ci` writes relative `.bin` links; `@electron/packager --extra-resource` copies with fs-extra, whose `copy` does `readlink` then `path.resolve` before `symlink`. The absolute targets leave the bundle and `codesign` rejects them.
+- Fix: `scripts/build-macos.mjs` runs `npm ci --omit=dev --no-audit --no-fund --no-bin-links`. Checked: no code in `src/`, `ui/` or scripts runs a `.bin` shim (Playwright MCP is launched from the owner's private config); no runtime dependency has an install script. The symlink gate and both strict codesign verifications are unchanged. `build-release.mjs` (Windows) unchanged.
+- Local: `node --check scripts/build-macos.mjs` PASS. The script only runs on macOS; verification is the next CI run on `release/0.4.2`.
+- Environment read without elevation: VirtualMachinePlatform Enabled; Microsoft-Hyper-V-All and Containers-DisposableClientVM Disabled; HypervisorPresent True. `release/Staging-0.4.2/{Clean,Upgrade}.wsb` exist but were made for 6656059 artifacts and must not be used for the final build.
+- Repository has no Actions secrets, variables or environments: Developer ID / notarization cannot run. Stable remains blocked on the owner.
