@@ -2,9 +2,11 @@
 // Runs on macOS (e.g. GitHub Actions macos-latest runner). Bundles the matching Node.js 24 darwin runtime, compiled daemon,
 // Electron UI, and official unmodified NASai icon (.icns generated via sips + iconutil).
 // Usage: node scripts/build-macos.mjs --arch arm64|x64 [--channel developer|beta|stable] [--out release] [--skip-build] [--allow-dirty]
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { FORBIDDEN_NAME, buildContext, findDeveloperData, needlesFor, scanText } from './release-kit/content-gate.mjs';
 
@@ -70,6 +72,45 @@ function auditBundleSymlinks(bundle) {
     }
   }
   if (problems.length) fail('invalid symbolic link destinations in Electron bundle', problems);
+}
+
+// Runs the engine shipped inside the signed .app on its bundled runtime, with no Node.js from this machine on PATH and a
+// throwaway profile, and checks it answers /health with this build's version and commit. Also resolves playwright-core from
+// the bundled daemon (the package whose .bin links are not installed). Read-only on the bundle; nothing is written inside it.
+async function smokeBundledEngine(bundle) {
+  const res = join(bundle, 'Contents', 'Resources');
+  const nodeBin = join(res, 'runtime', 'node');
+  const daemonDir = join(res, 'daemon');
+  const cli = join(daemonDir, 'dist', 'src', 'cli.js');
+  const scratch = mkdtempSync(join(tmpdir(), 'nas-mac-smoke-'));
+  const env = { PATH: '/usr/bin:/bin', HOME: scratch, TMPDIR: scratch, NAS_AGENT_INSTANCE_DIR: join(scratch, 'instance') };
+  const problems = [];
+  const resolved = spawnSync(nodeBin, ['--input-type=module', '-e', "await import('playwright-core'); console.log('ok')"], { cwd: daemonDir, env, encoding: 'utf8', timeout: 60_000 });
+  if (resolved.status !== 0 || !resolved.stdout.includes('ok')) problems.push(`bundled daemon cannot load playwright-core: ${(resolved.stderr || resolved.error?.message || '').slice(-300)}`);
+  const port = await new Promise((done) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => done(p)); }); });
+  for (const dir of ['state', 'in', 'out', 'instance']) mkdirSync(join(scratch, dir), { recursive: true });
+  const config = join(scratch, 'config.json');
+  writeFileSync(config, JSON.stringify({ stateDir: join(scratch, 'state'), readRoots: [join(scratch, 'in')], writeRoots: [join(scratch, 'out')], mcpHttpPort: port, pollMs: 250,
+    maxAttempts: 5, mcpServers: [], protectedPaths: [], shell: { enabled: false, timeoutMs: 120000 },
+    remote: { relayUrl: 'https://127.0.0.1:9', allowedKinds: ['verify_file'], interactive: { sessions: false, shell: false, commands: [], git: false, memory: false, browser: false, computer: false, bridge: false } } }));
+  let log = '';
+  const engine = spawn(nodeBin, [cli, 'daemon', '--config', config], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  engine.stdout.on('data', (c) => { log += c; }); engine.stderr.on('data', (c) => { log += c; });
+  let health = null;
+  for (const end = Date.now() + 60_000; Date.now() < end && engine.exitCode === null && !health;) {
+    try { const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3000) }); if (r.ok) health = await r.json(); } catch { /* not up yet */ }
+    if (!health) await new Promise((done) => setTimeout(done, 500));
+  }
+  engine.kill();
+  await new Promise((done) => { if (engine.exitCode !== null) done(); else { engine.once('exit', done); setTimeout(done, 8000); } });
+  if (!health) problems.push(`bundled engine did not answer /health (exit=${engine.exitCode}): ${log.slice(-400)}`);
+  else {
+    if (health.version !== pkg.version) problems.push(`bundled engine reports version ${health.version}, package.json is ${pkg.version}`);
+    if (!commitFull.startsWith(String(health.commit ?? 'x'))) problems.push(`bundled engine reports commit ${health.commit}, HEAD is ${commitFull}`);
+  }
+  rmSync(scratch, { recursive: true, force: true });
+  if (problems.length) fail('the engine inside the signed .app does not run', problems);
+  console.log(`engine smoke: bundled runtime ran the signed bundle's engine (v${health.version}, ${health.commit}); playwright-core resolves`);
 }
 
 // Before packaging: root package.json, ui/package.json, daemon and UI builds must all match HEAD and the same version.
@@ -308,6 +349,7 @@ if (identity) {
 }
 // Prove the code-signing seal is completely intact after all bundle contents are in place.
 run('codesign', ['--verify', '--deep', '--strict', appBundle]);
+await smokeBundledEngine(appBundle);
 
 // 6. Create .dmg with Applications symlink
 const dmgStage = join(work, 'dmg-stage');
