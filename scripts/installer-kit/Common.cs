@@ -210,6 +210,18 @@ namespace NasKit
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive); return; }
                 catch (Exception) { Thread.Sleep(450); }
             }
+            // .NET Framework stops at 260 characters; a deep install folder puts the deepest packaged files past it. rd with the \\?\ prefix
+            // does not, so a folder that can be moved can also be removed. Local drive paths only.
+            if (recursive && Directory.Exists(dir) && dir.Length > 2 && dir[1] == ':' && dir.IndexOf('"') < 0)
+            {
+                try
+                {
+                    ProcessStartInfo rd = new ProcessStartInfo("cmd.exe", "/d /c rd /s /q \"\\\\?\\" + Path.GetFullPath(dir) + "\"");
+                    rd.CreateNoWindow = true; rd.UseShellExecute = false;
+                    using (Process p = Process.Start(rd)) { p.WaitForExit(120000); }
+                }
+                catch (Exception ex) { Log("long-path delete failed for " + dir + ": " + ex.Message); }
+            }
             if (Directory.Exists(dir)) Log("could not delete " + dir);
         }
 
@@ -354,11 +366,12 @@ namespace NasKit
         public static void Run(InstallOptions o, Action<double, int> progress)
         {
             string dir = Normalize(o.Dir);
-            // A fresh name per run: a backup folder an earlier run could not delete (a file briefly held, e.g. by a virus scan) is removed
-            // when it can be, and never blocks this run by already holding app\ or runtime\.
-            try { if (Directory.Exists(dir)) foreach (string stale in Directory.GetDirectories(dir, ".rollback*")) Sys.DeleteDirRetry(stale, true); }
+            // A fresh name per run: a backup folder an earlier run could not delete is removed when it can be, and never blocks this run by
+            // already holding app\ or runtime\. The name is kept short: the deepest packaged file is about 150 characters below the install
+            // folder, and a longer backup name pushes it past the 260-character Windows limit, where the folder can be moved but not deleted.
+            try { if (Directory.Exists(dir)) foreach (string pattern in new string[] { ".rollback*", ".rb-*" }) foreach (string stale in Directory.GetDirectories(dir, pattern)) Sys.DeleteDirRetry(stale, true); }
             catch (Exception ex) { Sys.Log("could not clear earlier backup folders: " + ex.Message); }
-            string aside = Path.Combine(dir, ".rollback-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            string aside = Path.Combine(dir, ".rb-" + Guid.NewGuid().ToString("N").Substring(0, 6));
             string taskBefore = Sys.ExportTask(Ids.DaemonTask);
             if (taskBefore != null)
             {
