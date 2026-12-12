@@ -257,7 +257,10 @@ namespace NasKit
             dir = Path.GetFullPath(dir.Trim().TrimEnd('\\'));
             if (Directory.Exists(dir))
             {
-                bool ours = File.Exists(Path.Combine(dir, "Uninstall.exe")) || File.Exists(Path.Combine(dir, "NAS Agent Pro.exe"));
+                // An uninstall that keeps the owner's data leaves data\config.json and logs behind; that folder is still ours, so a reinstall
+                // goes back into it and keeps those settings instead of nesting a new copy with fresh defaults.
+                bool ours = File.Exists(Path.Combine(dir, "Uninstall.exe")) || File.Exists(Path.Combine(dir, "NAS Agent Pro.exe"))
+                    || (File.Exists(Path.Combine(dir, @"data\config.json")) && Directory.Exists(Path.Combine(dir, "logs")));
                 bool empty = Directory.GetFileSystemEntries(dir).Length == 0;
                 if (!ours && !empty) dir = Path.Combine(dir, "NAS Agent Pro");
             }
