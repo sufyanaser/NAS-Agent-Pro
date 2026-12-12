@@ -274,3 +274,32 @@ Consequences to know:
 - **Still published.** The `v0.3.0` installer asset holds the key. The key is useless on the relay now; removing the asset is the publisher's decision.
 
 Correction to "Old installs" above: the installed copy on this PC registered successfully at its last start, two minutes before the deletion, and its registration loop ended there. It logs nothing now. The 403 every 60 seconds starts at its next engine start (the engine log showed no 403 at the time of writing).
+
+## 2026-12-12 — Gap inventory for the Windows Final Edition brief (sections 2–7)
+
+Legend: WORKS (verified how), FIXED (this session, commit), BROKEN (reproduced, not fixed), MISSING (not in the product), OWNER (needs the owner or an external account). Code survey = read, not run.
+
+| Area | Item | Status | Evidence |
+|---|---|---|---|
+| Desktop Control | Engine exposes desktop tools and the orchestrator when apps are approved | WORKS | Throwaway profile on the 0.4.2 build: 19 desktop tools, orchestrator true, after approval + restart and after a second restart |
+| Desktop Control | Owner's PC shows it unavailable | OWNER | Approved policy has `desktopApps: []`; no app was ever granted. Granting apps is the owner's choice |
+| Desktop Control | Capabilities listed newly approved apps before they ran | FIXED fb41fe5 | `computerUse` now reflects what runs; `desktopRestartRequired` reported; test in workbench.test.ts |
+| Desktop Control | Reload after a new desktop policy | WORKS (restart) / MISSING (live reload) | Engine marks restart required and disables the orchestrator; window shows `permissions.restart`; no in-app restart button, no live reload |
+| Desktop Control | `tools.computer` in permissions status means the REMOTE switch only | BROKEN (wording) | Shows true with no apps on the owner's PC and false while local control works in the repro |
+| Desktop Control | Emergency stop, app limits, local approvals kept | WORKS (tests) | emergency-stop, desktop-guard, app-grants tests; not run on a desktop in this session |
+| Permissions | Pick folders, read/write, local and remote roots | WORKS (code survey) | Permissions.tsx local/remote read/write; pickFolder in ui/electron/permissions.ts |
+| Permissions | Apps and tiers: propose, edit, remove under digest approval | WORKS (code survey + tests) | app-grants.test.ts; Codex 0.4.2 entry |
+| Permissions | Approved settings survive update | WORKS | Local reinstall over kept data: permissions.json byte-identical, same digest live through 2NAS |
+| Smart approvals | Standing approval per kind of change (shell), credentials/elevation always asked | WORKS | shell_grants + classifier; live: deletion ran on a 2026-12-02 grant, credential script raised the native window |
+| Smart approvals | Manage rules from the window, time limit, revoke one rule | MISSING | Engine has listGrants and revokeGrants (all only); no expiry; no window screen for rules |
+| Smart approvals | Approval and execution history | WORKS (data) / MISSING (screen) | interactive_audit table; window monitor shows runs; no dedicated history view |
+| Pipeline | CI on every push with lint, typecheck, tests, security, packaging | WORKS | ci.yml; runs 48906869806, 48914009605 |
+| Pipeline | Developer-channel unsigned build from develop | WORKS (code survey) | build-installer.yml, manual, after ci.yml gates |
+| Pipeline | Signed Stable build, manifest and release in CI | OWNER | By design the code-signing and update keys stay on the owner's PC (update-keys.ts, build-installer.yml header). CI signing needs the commercial account (Artifact Signing works from CI) and an owner decision on where the update key lives |
+| Auto update | Discover, verify manifest signature, size, SHA-256, pinned publisher, refuse altered/unsigned/other channel | WORKS (tests + earlier fixture runs) | updater tests; verify.mjs cases |
+| Auto update | Real 0.4.1 → 0.4.2 update on a clean machine | NOT VERIFIED | Sandbox Upgrade not yet run on a build with the Git fix |
+| Auto update | 0.4.1 installs without Git | OWNER | Their engine does not start, so they cannot auto-update; manual install only |
+| Installer | Fresh, upgrade, reinstall over kept data, unrelated folder, no nesting, no duplicate task, long paths | FIXED + WORKS | Git optional 27ad936; kept-data folder cc814b4; backup folder 65bb14b; long paths f802451; scripts/verify-installer-folders.ps1 24/24 |
+| Release | Commercial trusted signing | OWNER | Only the internal self-signed certificate exists; clean-guest status UnknownError |
+| Connectivity | Claude connector live | WORKS | 2NAS get_capabilities answered 0.4.2 |
+| Connectivity | ChatGPT connector | OWNER | Needs a call from the owner's ChatGPT |
