@@ -300,7 +300,7 @@ export function Permissions(): ReactNode {
                           {rule.expired ? t('permissions.ruleExpired') : rule.expiresAt ? `${t('permissions.ruleExpires')}: ${dateTime(rule.expiresAt)}` : t('permissions.ruleNoLimit')}
                         </span>
                         <label htmlFor={limitId}>{t('permissions.ruleLimit')}</label>
-                        <select id={limitId} disabled={busy} value="" onChange={(event) => {
+                        <select id={limitId} className="input" disabled={busy} value="" onChange={(event) => {
                           const raw = event.target.value;
                           const limit = (RULE_LIMITS as readonly (number | string)[]).find((item) => String(item) === raw) as RuleLimit | undefined;
                           if (limit !== undefined) owner({ method: 'approval-rule-expiry', origin: rule.origin, reason: rule.reason, limit });
@@ -334,7 +334,7 @@ export function Permissions(): ReactNode {
                       <Badge tone={entry.tool.endsWith('refused') || entry.tool.includes('deny') ? 'bad' : entry.tool.includes('approv') || entry.tool.includes('standing') ? 'ok' : 'idle'}>
                         <bdi dir="ltr">{entry.tool}</bdi>
                       </Badge>
-                      <span className="muted">{entry.origin}</span>
+                      <span className="muted">{entry.origin === 'local' || entry.origin === 'remote' ? t(`permissions.ruleOrigin.${entry.origin}`) : entry.origin}</span>
                     </div>
                     <bdi dir="ltr" className="mono" style={{ overflowWrap: 'anywhere' }}>{entry.detail}</bdi>
                   </li>
