@@ -9,6 +9,7 @@ using System.Management;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 
@@ -257,14 +258,30 @@ namespace NasKit
             dir = Path.GetFullPath(dir.Trim().TrimEnd('\\'));
             if (Directory.Exists(dir))
             {
-                // An uninstall that keeps the owner's data leaves data\config.json and logs behind; that folder is still ours, so a reinstall
-                // goes back into it and keeps those settings instead of nesting a new copy with fresh defaults.
-                bool ours = File.Exists(Path.Combine(dir, "Uninstall.exe")) || File.Exists(Path.Combine(dir, "NAS Agent Pro.exe"))
-                    || (File.Exists(Path.Combine(dir, @"data\config.json")) && Directory.Exists(Path.Combine(dir, "logs")));
+                bool ours = File.Exists(Path.Combine(dir, "Uninstall.exe")) || File.Exists(Path.Combine(dir, "NAS Agent Pro.exe")) || RetainedOwnData(dir);
                 bool empty = Directory.GetFileSystemEntries(dir).Length == 0;
                 if (!ours && !empty) dir = Path.Combine(dir, "NAS Agent Pro");
             }
             return dir;
+        }
+
+        // What an uninstall that kept the owner's data leaves behind: data\config.json, the shipped data\config.example.json and logs\, with a
+        // config whose stateDir is this product's own state folder for this user (the value this installer writes). Then the folder is ours and a
+        // reinstall goes back into it, keeping those settings. Anything else is not claimed: the install goes into a new subfolder and touches nothing.
+        static bool RetainedOwnData(string dir)
+        {
+            try
+            {
+                string config = Path.Combine(dir, @"data\config.json");
+                if (!File.Exists(config) || !File.Exists(Path.Combine(dir, @"data\config.example.json")) || !Directory.Exists(Path.Combine(dir, "logs"))) return false;
+                Match m = Regex.Match(File.ReadAllText(config), "\"stateDir\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                if (!m.Success) return false;
+                string stateDir = Regex.Unescape(m.Groups[1].Value);
+                if (!Path.IsPathRooted(stateDir)) return false;
+                string own = Path.Combine(Ids.LocalApp, @"NAS Agent Pro\state");
+                return string.Equals(Path.GetFullPath(stateDir).TrimEnd('\\'), Path.GetFullPath(own).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
         }
 
         // Creates a folder and proves it exists. Some PCs refuse new folders inside Documents (Controlled Folder Access, sync filters),
