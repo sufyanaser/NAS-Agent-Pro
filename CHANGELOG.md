@@ -13,6 +13,15 @@
 - Coalesce last-read activity timestamps in the workbench, preserve visible ordering before flush and persist on orderly shutdown without changing SQLite durability or the authorization/audit paths.
 - Make the continuity test fixture's JSON publication atomic and assert terminal success before inspecting the single recorded effect.
 - Distinguish the remote desktop switch from locally configured app scope; invalidate stale desktop facades on policy change until a local restart; prevent base-config app grants from bypassing an active approved policy; fail closed on a present emergency-stop marker.
+- **The engine starts on PCs without Git.** Installers wrote `"gitExecutable": "git"` when Git was not in Program Files and the engine refused it at start. Git is optional: Git tools are off with a clear message; only an absolute `git.exe` under Program Files is used, never a PATH lookup; the legacy value is read as "not configured".
+- **Reinstall keeps your settings.** After an uninstall that kept data, a reinstall goes back into the same folder (claimed only when it holds this product's own settings) instead of nesting a new copy with defaults.
+- **Upgrades no longer leave or trip over backup copies:** a fresh, short backup folder per run, removed even past the 260-character path limit.
+- **Approval rules in Permissions & Access:** list the standing approval rules, withdraw one, or give it a time limit (1 hour to 30 days); an expired rule asks again and a new approval renews it. Credentials, elevation, disks, accounts and network changes are always asked.
+- **Approval and run history** in Permissions & Access, newest first.
+- **Restart the engine from the window** after approving a policy that applies at the next start; only the engine process is stopped, through your own start task.
+- **Local desktop control is shown as it runs** (allowed apps, running, waiting for restart), apart from the remote switch, now labelled "Remote desktop control"; capabilities no longer list apps before they run.
+- Opening the app again while it sits in the tray brings the window forward without an "already running" message.
+- Windows signing is ready for a public CA or Microsoft Artifact Signing; updates can recognise such a publisher by its account identity. Release command `scripts/release-kit/release-windows.mjs` enforces the release gates.
 - Release remains gated on installed-device validation, desktop-control persistence, plugin branding, and signed update verification.
 
 ## 0.4.1 — Production & Official Distribution (2026-12-11)
