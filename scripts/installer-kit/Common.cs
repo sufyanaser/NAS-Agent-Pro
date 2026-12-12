@@ -354,7 +354,11 @@ namespace NasKit
         public static void Run(InstallOptions o, Action<double, int> progress)
         {
             string dir = Normalize(o.Dir);
-            string aside = Path.Combine(dir, ".rollback");
+            // A fresh name per run: a backup folder an earlier run could not delete (a file briefly held, e.g. by a virus scan) is removed
+            // when it can be, and never blocks this run by already holding app\ or runtime\.
+            try { if (Directory.Exists(dir)) foreach (string stale in Directory.GetDirectories(dir, ".rollback*")) Sys.DeleteDirRetry(stale, true); }
+            catch (Exception ex) { Sys.Log("could not clear earlier backup folders: " + ex.Message); }
+            string aside = Path.Combine(dir, ".rollback-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
             string taskBefore = Sys.ExportTask(Ids.DaemonTask);
             if (taskBefore != null)
             {
