@@ -15,7 +15,7 @@ import { devModeSpec, ownerControlSpec, permissionsSpec, remoteLinkSpec } from '
 import { enableDeveloperMode } from './dev-mode.js';
 import { enableRemoteLink } from './remote-link.js';
 import { managePermissions, type PermissionsDeps } from './permissions.js';
-import { DUPLICATE_EXIT_CODE, duplicateNotice, logDuplicate, readInstance, userDataPath, writeInstance, type UiInstance } from './single-instance.js';
+import { DUPLICATE_EXIT_CODE, duplicateNotice, logDuplicate, readInstance, sameCopy, userDataPath, writeInstance, type UiInstance } from './single-instance.js';
 import { parsePendingApprovals, validateControl } from '../shared/desktop-api.js';
 import type { PermissionsControl } from '../shared/permissions.js';
 import { handleApi, mainWindowOnly } from './local-api.js';
@@ -48,7 +48,8 @@ else {
   const line = `second window refused: this v${self.version} (${self.commit}) pid ${self.pid} ${self.exe}; running ${running ? `v${running.version} (${running.commit}) pid ${running.pid} ${running.exe}` : 'unknown'}`;
   logDuplicate(duplicateLog, line);
   console.error(line);
-  if (process.env.NAS_AGENT_UI_NO_DIALOG !== '1') dialog.showErrorBox(notice.title, notice.message);
+  // The same copy opened again: the running window shows itself (second-instance below), so only a different copy gets the message.
+  if (process.env.NAS_AGENT_UI_NO_DIALOG !== '1' && !sameCopy(self, running)) dialog.showErrorBox(notice.title, notice.message);
   app.exit(DUPLICATE_EXIT_CODE);
 }
 

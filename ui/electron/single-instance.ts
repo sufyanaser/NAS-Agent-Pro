@@ -42,6 +42,14 @@ function describe(info: UiInstance | null, arabic: boolean): string {
   return `v${info.version} (${info.commit}), ${kind(info, arabic)}, PID ${info.pid}\n${info.exe}`;
 }
 
+/**
+ * The running window is this very copy (same program, version and commit): opening it again (the shortcut while it sits in the tray) only
+ * brings that window forward through Electron's second-instance event, so no message is needed. A different copy still gets the notice.
+ */
+export function sameCopy(self: UiInstance, running: UiInstance | null): boolean {
+  return running !== null && running.exe.toLowerCase() === self.exe.toLowerCase() && running.version === self.version && running.commit === self.commit;
+}
+
 /** What a refused second window shows: both windows by version, kind, PID and path, and what to do. */
 export function duplicateNotice(self: UiInstance, running: UiInstance | null, arabic: boolean): { title: string; message: string } {
   if (arabic) {
