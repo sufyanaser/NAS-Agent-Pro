@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5 - Shell approval policy (candidate)
+
+- Add owner-selected shell approval modes: ask, smart and project, without widening existing access boundaries.
+- Validate explicit approval IDs and display changes to the shell approval mode in the policy review.
+- Scope: shell operations only; other tool permission behavior is unchanged.
+
 ## 0.4.4 - Permissions and MCP discovery (unreleased)
 
 - Report running desktop tools, effective application tiers and pending restarts per connection.
