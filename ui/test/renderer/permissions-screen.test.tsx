@@ -162,7 +162,9 @@ describe('Permissions & Access screen', () => {
     await mount(() => out(status({ proposal: proposal({ errors: ['readRoots: G:\\ is a broad folder'], broad: ['G:\\'], acknowledged: [] }) })));
     expect(await screen.findByRole('button', { name: 'Review and approve…' })).toBeDisabled();
     expect(screen.getByText(/readRoots: G:\\ is a broad folder/)).toBeInTheDocument();
-    expect(screen.getByText(/Broad folder, not acknowledged: G:\\/)).toBeInTheDocument();
+    const warning = screen.getByText(/Broad folder, not acknowledged:/);
+    expect(warning).toHaveTextContent(/Broad folder, not acknowledged: G:\\/);
+    expect(warning.querySelector('bdi')).toHaveAttribute('dir', 'ltr');
   });
 
   it('a proposal can be discarded', async () => {

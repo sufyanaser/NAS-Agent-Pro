@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import type { Config } from './types.js';
@@ -87,6 +87,35 @@ export function developerFolderProblem(config: Config, path: string): string | u
   const real = realOf(full);
   if (!developerRoots(config).some((root) => within(real, realOf(root)))) return 'the folder is outside the folders the configuration allows';
   return undefined;
+}
+
+/**
+ * Eligible project folders inside the configured ceiling (`developerRoots`). Every returned folder already passes
+ * `developerFolderProblem` (exists, directory, depth >= 2, not homedir, not protected, realpath inside a root).
+ */
+export function eligibleDeveloperWorkspaces(config: Config): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (candidate: string): void => {
+    const full = resolve(candidate);
+    const key = lower(full);
+    if (seen.has(key)) return;
+    if (developerFolderProblem(config, full) !== undefined) return;
+    seen.add(key);
+    out.push(full);
+  };
+  for (const root of developerRoots(config)) {
+    add(root);
+    try {
+      if (!existsSync(root) || !statSync(root).isDirectory()) continue;
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith('.') || entry.name.toLowerCase() === 'node_modules') continue;
+        add(join(root, entry.name));
+      }
+    } catch { /* unreadable root: skip */ }
+  }
+  return out.sort((a, b) => a.localeCompare(b));
 }
 
 function readFile(config: Config): DeveloperModeFile | undefined {

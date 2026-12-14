@@ -100,6 +100,18 @@ export interface UpdateStatusReport {
   history: UpdateHistoryRow[];
 }
 export interface UpdateApplyResult { started: boolean; available: boolean; version: string | null; reason: string | null }
+export interface InstalledAppItem {
+  exe: string;
+  displayName: string;
+  version: string | null;
+  exePath: string | null;
+  iconPath: string | null;
+  iconDataUrl: string | null;
+  running: boolean;
+  denied: boolean;
+  notRequestable: boolean;
+}
+export interface InstalledAppsReport { apps: InstalledAppItem[]; error: string | null }
 export interface TaskTrigger { kind: string; enabled: boolean; interval: string | null }
 export type ScheduledTask =
   | { found: true; name: string; state: string; enabled: boolean; runLevel: string; triggers: TaskTrigger[]; lastRunTime: string | null; lastTaskResult: number | null; nextRunTime: string | null; multipleInstances: string }
@@ -139,7 +151,8 @@ export type WorkbenchRequest =
   | { method: 'update.status' }                                                                                 // cli.js update-status
   | { method: 'update.check' }                                                                                  // cli.js update-check
   | { method: 'update.policy'; policy: UpdatePolicyChoice }                                                     // cli.js update-policy <policy>
-  | { method: 'update.apply' };                                                                                 // cli.js update-apply
+  | { method: 'update.apply' }                                                                                  // cli.js update-apply
+  | { method: 'settings.installedApps' };                                                                       // cli.js desktop-installed-apps (src/app-probe.ts)
 
 export interface WorkbenchResults {
   'ws.sessions': SessionList; 'ws.session': SessionInfo; 'ws.open': SessionRecord; 'ws.close': SessionRecord; 'ws.list': DirListing; 'ws.read': FileText; 'ws.search': SearchResult;
@@ -150,10 +163,11 @@ export interface WorkbenchResults {
   'setup.testWorkspace': WorkspaceTestResult;
   'connector.approve': ConnectorApproval; 'connector.identity': ConnectorIdentity;
   'update.status': UpdateStatusReport; 'update.check': UpdateStatusReport; 'update.policy': { policy: UpdatePolicyChoice }; 'update.apply': UpdateApplyResult;
+  'settings.installedApps': InstalledAppsReport;
 }
 export const WORKBENCH_METHODS = ['ws.sessions', 'ws.session', 'ws.open', 'ws.close', 'ws.list', 'ws.read', 'ws.search', 'ws.write', 'ws.edit', 'ws.patch', 'ws.delete', 'ws.run', 'ws.verify',
   'ws.runStatus', 'ws.runCancel', 'ws.checkpoint', 'ws.rollback', 'ws.git', 'activity.list', 'activity.run', 'activity.close', 'setup.local', 'setup.config', 'setup.remote', 'setup.hub', 'setup.desktop', 'setup.task', 'setup.testWorkspace', 'connector.approve', 'connector.identity',
-  'update.status', 'update.check', 'update.policy', 'update.apply'] as const satisfies readonly (keyof WorkbenchResults)[];
+  'update.status', 'update.check', 'update.policy', 'update.apply', 'settings.installedApps'] as const satisfies readonly (keyof WorkbenchResults)[];
 
 // ---- parsing helpers ---------------------------------------------------------------------------------------------------
 
@@ -360,4 +374,26 @@ export function parseUpdateApply(output: string): UpdateApplyResult {
   if (!isObject(value)) return fail('update-apply');
   const release = isObject(value.release) ? value.release : null;
   return { started: value.started === true, available: value.available === true, version: strOrNull(release?.version), reason: strOrNull(value.reason) };
+}
+
+export function parseInstalledApps(output: string): InstalledAppsReport {
+  let value: unknown;
+  try { value = JSON.parse(output.trim().split(/\r?\n/).pop() ?? ''); } catch { return fail('desktop-installed-apps'); }
+  if (!isObject(value)) return fail('desktop-installed-apps');
+  const rawApps = Array.isArray(value.apps) ? value.apps : [];
+  const apps: InstalledAppItem[] = rawApps.flatMap((entry): InstalledAppItem[] => {
+    if (!isObject(entry) || typeof entry.exe !== 'string' || typeof entry.displayName !== 'string') return [];
+    return [{
+      exe: entry.exe.slice(0, 80),
+      displayName: entry.displayName.slice(0, 160),
+      version: strOrNull(entry.version)?.slice(0, 60) ?? null,
+      exePath: strOrNull(entry.exePath)?.slice(0, 400) ?? null,
+      iconPath: strOrNull(entry.iconPath)?.slice(0, 400) ?? null,
+      iconDataUrl: typeof entry.iconDataUrl === 'string' && entry.iconDataUrl.startsWith('data:image/') ? entry.iconDataUrl : null,
+      running: entry.running === true,
+      denied: entry.denied === true,
+      notRequestable: entry.notRequestable === true,
+    }];
+  });
+  return { apps, error: strOrNull(value.error) };
 }

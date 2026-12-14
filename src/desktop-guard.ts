@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type { Config, DesktopTier, JobOrigin } from './types.js';
+import { recordGrants } from './shell.js';
 import { recordAudit } from './store.js';
 
 /**
@@ -35,7 +36,7 @@ export interface Approval { id: string; origin: string; action: string; detail: 
 
 /** Thrown when an operation needs the owner's approval; the tool turns it into an approval_required answer. */
 export class ApprovalRequired extends Error {
-  constructor(readonly approval: Approval) { super('approval_required'); }
+  constructor(readonly approval: Approval, readonly reused = false) { super('approval_required'); }
 }
 
 export function deniedApps(config: Config): string[] {
@@ -103,8 +104,10 @@ const hash = (value: unknown): string => createHash('sha256').update(JSON.string
 export function ensureApprovalTable(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS desktop_approvals (
     id TEXT PRIMARY KEY, origin TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, args_sha TEXT NOT NULL,
-    status TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT
+    status TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, standing_reasons TEXT
   )`);
+  const columns = (db.prepare('PRAGMA table_info(desktop_approvals)').all() as { name: string }[]).map((column) => column.name);
+  if (!columns.includes('standing_reasons')) db.exec('ALTER TABLE desktop_approvals ADD COLUMN standing_reasons TEXT');
 }
 
 const toApproval = (row: Record<string, unknown>): Approval => {
@@ -133,23 +136,34 @@ export function decideApproval(db: DatabaseSync, id: string, approve: boolean): 
   const now = Date.now();
   const changed = db.prepare("UPDATE desktop_approvals SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending' AND created_at >= ?").run(approve ? 'approved' : 'denied', new Date(now).toISOString(), id, new Date(now - APPROVAL_TTL_MS).toISOString());
   if (Number(changed.changes) !== 1) throw new Error('The request was already decided or expired');
+  // Persist standing approval rules immediately on owner approval so they survive restarts and take effect even if the caller moved on.
+  if (approve && typeof row.standing_reasons === 'string' && row.standing_reasons.length > 0) {
+    try {
+      const parsed = JSON.parse(row.standing_reasons) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((item): item is string => typeof item === 'string' && item.length > 0)) {
+        recordGrants(db, current.origin, parsed, id);
+      }
+    } catch { /* ignore malformed metadata */ }
+  }
   recordAudit(db, 'local', 'desktop:approval', `${approve ? 'approved' : 'denied'} by the owner on the PC: ${id} (${current.action} ${current.detail})`);
   return toApproval(db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(id) as Record<string, unknown>);
 }
 
 /**
- * The owner's approval for one exact operation. Without an id it records a pending request and throws ApprovalRequired; with the id of a
- * request the owner approved for the same origin, action and arguments it uses that approval once and returns its id.
+ * The owner's approval for one exact operation. Without an id it reuses an unexpired approved request (consuming it once) or an
+ * unexpired pending request (preventing duplicate popups) for the same origin, action and arguments; otherwise it records a new pending
+ * request and throws ApprovalRequired. With an id it uses that approved request once and returns its id.
  */
-export function takeApproval(db: DatabaseSync, origin: string, action: string, detail: string, args: unknown, approvalId?: string, detailChars = 200): string {
+export function takeApproval(db: DatabaseSync, origin: string, action: string, detail: string, args: unknown, approvalId?: string, detailChars = 200, standingReasons?: readonly string[]): string {
   ensureApprovalTable(db);
   const argsSha = hash({ action, args });
+  const cutoff = new Date(Date.now() - APPROVAL_TTL_MS).toISOString();
   if (approvalId) {
     const row = db.prepare('SELECT * FROM desktop_approvals WHERE id = ?').get(approvalId) as Record<string, unknown> | undefined;
     if (!row) throw new Error('No such approval request');
     const approval = toApproval(row);
     if (row.origin !== origin || row.action !== action || row.args_sha !== argsSha) throw new Error('The approval was given for a different operation; ask again');
-    if (approval.status === 'pending') throw new ApprovalRequired(approval);
+    if (approval.status === 'pending') throw new ApprovalRequired(approval, true);
     if (approval.status === 'used') throw new Error('The approval was already used; ask again');
     if (approval.status !== 'approved') throw new Error(`The approval request is ${approval.status}`);
     // Single use: the row moves to used inside the same statement that checks it is still approved.
@@ -157,10 +171,25 @@ export function takeApproval(db: DatabaseSync, origin: string, action: string, d
     if (Number(taken.changes) !== 1) throw new Error('The approval was already used');
     return approvalId;
   }
+  // Consume an unexpired approved request for the exact same operation if the caller retried without passing approvalId.
+  const existingApproved = db.prepare("SELECT * FROM desktop_approvals WHERE origin = ? AND action = ? AND args_sha = ? AND status = 'approved' AND created_at >= ? ORDER BY created_at DESC LIMIT 1")
+    .get(origin, action, argsSha, cutoff) as Record<string, unknown> | undefined;
+  if (existingApproved) {
+    const existingId = String(existingApproved.id);
+    const taken = db.prepare("UPDATE desktop_approvals SET status = 'used' WHERE id = ? AND status = 'approved'").run(existingId);
+    if (Number(taken.changes) === 1) return existingId;
+  }
+  // Reuse an unexpired pending request for the exact same operation so retries never spawn duplicate approval popups.
+  const existingPending = db.prepare("SELECT * FROM desktop_approvals WHERE origin = ? AND action = ? AND args_sha = ? AND status = 'pending' AND created_at >= ? ORDER BY created_at DESC LIMIT 1")
+    .get(origin, action, argsSha, cutoff) as Record<string, unknown> | undefined;
+  if (existingPending) {
+    throw new ApprovalRequired(toApproval(existingPending), true);
+  }
   const approval: Approval = { id: randomUUID(), origin, action, detail: detail.slice(0, detailChars), status: 'pending', createdAt: new Date().toISOString() };
-  db.prepare('INSERT INTO desktop_approvals (id, origin, action, detail, args_sha, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(approval.id, origin, action, approval.detail, argsSha, 'pending', approval.createdAt);
-  throw new ApprovalRequired(approval);
+  const serializedStanding = standingReasons && standingReasons.length > 0 ? JSON.stringify(standingReasons) : null;
+  db.prepare('INSERT INTO desktop_approvals (id, origin, action, detail, args_sha, status, created_at, standing_reasons) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(approval.id, origin, action, approval.detail, argsSha, 'pending', approval.createdAt, serializedStanding);
+  throw new ApprovalRequired(approval, false);
 }
 
 /** The tier an origin has on an application; undefined means not at all. */

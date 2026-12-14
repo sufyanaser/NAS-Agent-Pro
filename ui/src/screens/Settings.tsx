@@ -12,6 +12,7 @@ import { SetupCard } from '../setup/Wizard';
 import { useApp } from '../state/app-state';
 import { useRemote } from '../state/remote';
 import { VoiceSettings } from '../voice/VoiceSettings';
+import { AppManager } from './AppManager';
 
 function UpdatesAndSupport(): ReactNode {
   const { request, state, t } = useApp();
@@ -186,6 +187,7 @@ export function Settings(): ReactNode {
           </div>
         </div>
       </section>
+      <AppManager />
       <SetupCard />
       <UpdatesAndSupport />
       <VoiceSettings />

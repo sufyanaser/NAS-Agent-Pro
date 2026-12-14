@@ -117,9 +117,8 @@ export function Permissions(): ReactNode {
   const isApproved = view?.source === 'approved';
   const isLockdown = view?.source === 'lockdown' || view?.lockdown === true || running?.source === 'lockdown' || running?.lockdown === true;
   const lockdownReason = view?.error ?? running?.error ?? '';
-  const syncedApproved = !!view && isApproved && (
-    (running?.source === 'approved' && running.digest === view.digest) ||
-    (view.runningDigest !== null && view.runningDigest === view.digest)
+  const syncedApproved = !!view && isApproved && state.link === 'online' && (
+    running ? running.source === 'approved' && running.digest === view.digest : view.runningDigest === view.digest
   );
   const restartPending = !!view && !isLockdown && (
     (isApproved && (state.link !== 'online' || (running !== undefined && !syncedApproved))) ||
@@ -148,7 +147,7 @@ export function Permissions(): ReactNode {
           <ul className="tool-list">
             {roots.map((folder) => (
               <li key={`${targetScope}-${kind}-${folder}`} className="row">
-                <bdi className="ltr mono grow">{folder}</bdi>
+                <bdi className="ltr mono grow" style={{ overflowWrap: 'anywhere' }}>{folder}</bdi>
                 <button
                   type="button"
                   className="btn btn-ghost"
@@ -217,14 +216,14 @@ export function Permissions(): ReactNode {
               <h2 id="perm-proposal">{t('permissions.proposal')}</h2>
               <p className="muted">{t('permissions.proposalFrom')}<bdi className="ltr mono">{view.proposal.source}</bdi>{view.proposal.createdAt ? ` · ${dateTime(view.proposal.createdAt)}` : ''}</p>
               {view.proposal.diff.length === 0 ? <p className="muted">{t('permissions.noChanges')}</p> : (
-                <ul className="tool-list">{view.proposal.diff.map((line) => <li key={line} dir="ltr" className="mono">{line}</li>)}</ul>
+                <ul className="tool-list">{view.proposal.diff.map((line) => <li key={line} dir="ltr" className="mono" style={{ overflowWrap: 'anywhere' }}>{line}</li>)}</ul>
               )}
               {view.proposal.errors.length > 0 || unackedBroad.length > 0 ? (
                 <div className="notice stack-top">
                   <strong>{t('permissions.problems')}</strong>
                   <ul>
                     {view.proposal.errors.map((error) => <li key={error} dir="ltr">{error}</li>)}
-                    {unackedBroad.map((folder) => <li key={`broad-${folder}`} dir="ltr">{`${t('permissions.broadUnacknowledged')}${folder}`}</li>)}
+                    {unackedBroad.map((folder) => <li key={`broad-${folder}`}>{t('permissions.broadUnacknowledged')}<bdi dir="ltr" style={{ overflowWrap: 'anywhere' }}>{folder}</bdi></li>)}
                   </ul>
                 </div>
               ) : null}

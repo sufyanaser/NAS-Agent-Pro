@@ -148,6 +148,9 @@ export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit): Permissi
   const next = clone(policy);
   if (edit.op === 'app') {
     const app = edit.name.toLowerCase();
+    if (!next.computerUse && edit.tier !== 'remove') {
+      next.computerUse = { enabled: true, allowedApps: [], manage: false, allowElevated: false };
+    }
     const local = next.computerUse;
     if (!local?.enabled || !APP_NAME.test(app)) throw new Error('Enable desktop control locally and supply an executable name.');
     const remove = edit.tier === 'remove';
@@ -367,6 +370,7 @@ export function diffPolicy(from: PermissionPolicy, to: PermissionPolicy): string
   };
   scopedRootDiff('read root', a.localReadRoots, b.localReadRoots, a.remoteReadRoots, b.remoteReadRoots);
   scopedRootDiff('write root', a.localWriteRoots, b.localWriteRoots, a.remoteWriteRoots, b.remoteWriteRoots);
+  if (a.desktopLocalConfigured !== b.desktopLocalConfigured) lines.push('local desktop control: ' + (b.desktopLocalConfigured ? 'on' : 'off'));
   listDiff('task kind', a.allowedKinds, b.allowedKinds);
   listDiff('command', a.commands, b.commands); listDiff('desktop app', a.desktopApps, b.desktopApps);
   for (const app of union(Object.keys(a.desktopTiers), Object.keys(b.desktopTiers))) if (a.desktopTiers[app] !== b.desktopTiers[app]) lines.push(`desktop tier ${app}: ${a.desktopTiers[app] ?? 'none'} → ${b.desktopTiers[app] ?? 'none'}`);

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { DEVELOPER_COVERED_REASONS, DEVELOPER_MODE_FILE, developerModeCovers, developerModeStatus, setDeveloperMode } from '../src/developer-mode.js';
+import { DEVELOPER_COVERED_REASONS, DEVELOPER_MODE_FILE, developerModeCovers, developerModeStatus, eligibleDeveloperWorkspaces, setDeveloperMode } from '../src/developer-mode.js';
 import { classifyScript } from '../src/shell.js';
 import { loadConfig } from '../src/config.js';
 import { SessionService } from '../src/sessions.js';
@@ -168,4 +168,17 @@ test('session shell under developer mode: runs without asking, says so, and asks
     await assert.rejects(sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1'), (error: unknown) => error instanceof ApprovalRequired, 'off again, at once');
     await sessions.idle();
   } finally { db.close(); fx.cleanup(); }
+});
+
+test('eligibleDeveloperWorkspaces lists only valid project folders inside roots and excludes protected/hidden folders', () => {
+  const fx = fixture(false);
+  try {
+    mkdirSync(join(fx.root, '.git'));
+    mkdirSync(join(fx.root, 'node_modules'));
+    const eligible = eligibleDeveloperWorkspaces(fx.config);
+    assert.ok(eligible.includes(resolve(fx.work)), 'includes eligible work project');
+    assert.ok(eligible.includes(resolve(fx.other)), 'includes eligible other project');
+    assert.equal(eligible.some((dir) => dir.toLowerCase() === resolve(fx.config.stateDir).toLowerCase()), false, 'excludes agent stateDir');
+    assert.equal(eligible.some((dir) => dir.endsWith('.git') || dir.endsWith('node_modules')), false, 'excludes hidden and node_modules');
+  } finally { fx.cleanup(); }
 });

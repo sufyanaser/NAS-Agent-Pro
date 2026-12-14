@@ -59,6 +59,8 @@ describe('permissionsSpec: the daemon command line for the permission words only
 
   it('builds each allowed command with --config first and a larger output limit', () => {
     expect(spec(['permissions', 'status'])).toEqual({ command: 'node', args: [cli, '--config', CONFIG, 'permissions', 'status'], timeoutMs: 15_000, maxOutput: 65_536 });
+    expect(spec(['permissions', 'app', 'notepad.exe', 'observe'])?.args).toEqual([cli, '--config', CONFIG, 'permissions', 'app', 'notepad.exe', 'observe']);
+    expect(spec(['permissions', 'app', 'notepad.exe', 'remove'])?.args).toEqual([cli, '--config', CONFIG, 'permissions', 'app', 'notepad.exe', 'remove']);
     expect(spec(['permissions', 'tool', 'git', 'on'])?.args).toEqual([cli, '--config', CONFIG, 'permissions', 'tool', 'git', 'on']);
     expect(spec(['permissions', 'root', 'read', 'add', 'G:\\work\\site'])?.args).toEqual([cli, '--config', CONFIG, 'permissions', 'root', 'read', 'add', 'G:\\work\\site']);
     expect(spec(['permissions', 'root', 'write', 'remove', 'G:\\work\\site'])?.args.slice(-4)).toEqual(['root', 'write', 'remove', 'G:\\work\\site']);
@@ -75,6 +77,7 @@ describe('permissionsSpec: the daemon command line for the permission words only
       ['permissions', 'root', 'read', 'add'], ['permissions', 'root', 'read', 'add', 'relative'], ['permissions', 'root', 'read', 'add', '--config'], ['permissions', 'root', 'admin', 'add', 'G:\\x'],
       ['permissions', 'import', 'G:\\old\\config.txt'], ['permissions', 'import', 'config.json'], ['permissions', 'approve', 'abc'], ['permissions', 'approve', DIGEST, 'extra'],
       ['permissions', 'revoke', 'now'], ['permissions', 'status', '--config', 'evil.json'], ['permissions', 'ack-broad', 'G:\\a\\..\\b'],
+      ['permissions', 'app', '../bad.exe', 'observe'], ['permissions', 'app', 'notepad.exe', 'manage'],
     ]) expect(spec(bad), JSON.stringify(bad)).toBeNull();
   });
 
@@ -158,7 +161,7 @@ describe('managePermissions: the owner flow in the main process', () => {
   it('adding a folder comes from the native folder dialog, never from the page', async () => {
     const f = fake({});
     await managePermissions({ method: 'permissions-root-add', kind: 'read' }, f.deps);
-    expect(f.runs[0]).toEqual(['permissions', 'root', 'add', 'read', 'G:\\work\\site', '--scope', 'both']);
+    expect(f.runs[1]).toEqual(['permissions', 'root', 'add', 'read', 'G:\\work\\site', '--scope', 'both']);
     expect(f.asks).toEqual([]);
     const closed = fake({}, { pickFolder: async () => undefined });
     expect(await managePermissions({ method: 'permissions-root-add', kind: 'write' }, closed.deps)).toEqual({ ok: true, value: { output: '', canceled: true } });
@@ -170,6 +173,7 @@ describe('managePermissions: the owner flow in the main process', () => {
     await managePermissions({ method: 'permissions-root-add', kind: 'read', scope: 'local' }, f.deps);
     await managePermissions({ method: 'permissions-root-remove', kind: 'write', scope: 'remote', folder: 'G:\\work\\site' }, f.deps);
     expect(f.runs).toEqual([
+      ['permissions', 'status'],
       ['permissions', 'root', 'add', 'read', 'G:\\work\\site', '--scope', 'local'],
       ['permissions', 'root', 'remove', 'write', 'G:\\work\\site', '--scope', 'remote'],
     ]);
@@ -177,17 +181,17 @@ describe('managePermissions: the owner flow in the main process', () => {
     expect(f.refreshed).toBe(0);
   });
 
-  it('a broad folder needs the owner to acknowledge it by name; saying no removes it again', async () => {
+  it('a broad folder needs the owner to acknowledge it by name; declining leaves the entire draft untouched', async () => {
     const broad = status({ proposal: proposal({ broad: ['G:\\'], acknowledged: [] }) });
     const no = fake({ 'permissions root add read': broad }, { pickFolder: async () => 'G:\\' }, false);
     const reply = await managePermissions({ method: 'permissions-root-add', kind: 'read' }, no.deps);
     expect(no.asks).toEqual([{ kind: 'broad', folder: 'G:\\' }]);
-    expect(no.runs.map((run) => run.join(' '))).toEqual(['permissions root add read G:\\ --scope both', 'permissions root remove read G:\\ --scope both']);
+    expect(no.runs.map((run) => run.join(' '))).toEqual(['permissions status']);
     expect(reply).toMatchObject({ ok: true, value: { canceled: true } });
 
     const yes = fake({ 'permissions root add read': broad, 'permissions ack-broad': status({ proposal: proposal({ broad: ['G:\\'], acknowledged: ['G:\\'] }) }) }, { pickFolder: async () => 'G:\\' });
     const accepted = await managePermissions({ method: 'permissions-root-add', kind: 'read' }, yes.deps);
-    expect(yes.runs.map((run) => run.join(' '))).toEqual(['permissions root add read G:\\ --scope both', 'permissions ack-broad G:\\']);
+    expect(yes.runs.map((run) => run.join(' '))).toEqual(['permissions status', 'permissions root add read G:\\ --scope both', 'permissions ack-broad G:\\']);
     expect(accepted).toMatchObject({ ok: true });
     expect(parsePermissionsStatus((accepted as { value: { output: string } }).value.output).proposal?.acknowledged).toEqual(['G:\\']);
   });
