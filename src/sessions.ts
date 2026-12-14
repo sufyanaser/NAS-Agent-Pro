@@ -9,7 +9,7 @@ import { runCommand } from './terminal.js';
 import { applyHunks, parsePatch } from './patch.js';
 import { assertSafeRegex } from './orchestrator.js';
 import { now, recordAudit } from './store.js';
-import { classifyScript, hasGrants, recordGrants, runShell, SHELL_SCRIPT_CHARS } from './shell.js';
+import { classifyScript, hasGrants, recordGrants, runShell, shellApprovalMode, SHELL_SCRIPT_CHARS } from './shell.js';
 import { developerModeCovers } from './developer-mode.js';
 import { ApprovalRequired, assertNotStopped, awaitDecision, listApprovals, takeApproval, type Approval } from './desktop-guard.js';
 import { EVENT_TEXT_CHARS, publish, type RunContext, type RunVia } from './events.js';
@@ -637,26 +637,29 @@ export class SessionService {
       recordAudit(this.db, this.origin, 'shell:refused', `${verdict.reasons.join('; ')}: ${script}`);
       throw new Error(`Protected: ${verdict.reasons.join('; ')}`);
     }
+    const mode = shellApprovalMode(this.config);
+    const reasons = verdict.reasons.length ? verdict.reasons : ['owner requires approval for this shell operation'];
+    const standing = mode !== 'ask' && verdict.standing;
     let tag = 'shell:run';
-    if (verdict.decision === 'approval') {
+    if (verdict.decision === 'approval' || mode === 'ask' || approvalId) {
       // An approval the owner already gave for these kinds of change stands; when an explicit approvalId is passed, validate it directly.
-      if (!approvalId && verdict.standing && hasGrants(this.db, this.origin, verdict.reasons)) tag = 'shell:run-standing';
+      if (!approvalId && standing && hasGrants(this.db, this.origin, reasons)) tag = 'shell:run-standing';
       // Developer Mode (owner-enabled, time-limited, only for the authorized folders and only for development reasons): no new approval.
-      else if (developerModeCovers(this.config, verdict.reasons, record.workspace, script)) tag = 'shell:run-developer';
+      else if (!approvalId && mode === 'project' && developerModeCovers(this.config, verdict.reasons, record.workspace, script)) tag = 'shell:run-developer';
       else {
         let used: string;
         try {
-          used = takeApproval(this.db, this.origin, 'shell', `[${verdict.reasons.join('; ')}${verdict.standing ? '; approving also allows later scripts of this kind' : ''}] in ${record.workspace}: ${script}`,
-            { workspace: record.workspace, script }, approvalId, SHELL_SCRIPT_CHARS + 600, verdict.standing ? verdict.reasons : undefined);
+          used = takeApproval(this.db, this.origin, 'shell', `[${reasons.join('; ')}${standing ? '; approving also allows later scripts of this kind' : ''}] in ${record.workspace}: ${script}`,
+            { workspace: record.workspace, script }, approvalId, SHELL_SCRIPT_CHARS + 600, standing ? reasons : undefined);
         } catch (error) {
           // A new request (not a repeat that is still waiting) is announced to the monitor so the owner sees it at once.
           if (error instanceof ApprovalRequired && !approvalId && !error.reused) {
             publish({ type: 'approval.requested', at: now(), id: error.approval.id, origin: this.origin, action: 'shell', detail: error.approval.detail.slice(0, EVENT_TEXT_CHARS),
-              sessionId: record.id, ...this.contextOf(record), reasons: verdict.reasons, standing: verdict.standing });
+              sessionId: record.id, ...this.contextOf(record), reasons, standing });
           }
           throw error;
         }
-        if (verdict.standing) recordGrants(this.db, this.origin, verdict.reasons, used);
+        if (standing) recordGrants(this.db, this.origin, reasons, used);
         tag = 'shell:run-approved';
       }
     }

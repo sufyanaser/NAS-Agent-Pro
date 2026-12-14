@@ -44,7 +44,7 @@ export interface PermissionPolicy {
   version: 1;
   readRoots?: string[];
   writeRoots?: string[];
-  shell?: { enabled?: boolean; timeoutMs?: number };
+  shell?: { enabled?: boolean; timeoutMs?: number; approvalMode?: 'ask' | 'smart' | 'project' };
   commands?: Json;
   computerUse?: Json;
   bridge?: Json;
@@ -297,6 +297,7 @@ export function policyProblems(policy: PermissionPolicy, ctx: PolicyContext): Po
 
 export interface PolicySummary {
   tools: Record<ToolName, boolean>;
+  shellApprovalMode?: 'ask' | 'smart' | 'project';
   readRoots: string[];
   writeRoots: string[];
   localReadRoots: string[];
@@ -328,6 +329,7 @@ export function summarizePolicy(policy: PermissionPolicy): PolicySummary {
   const remoteWriteRoots = union(strings(policy.remote?.writeRoots));
   return {
     tools,
+    ...(policy.shell?.approvalMode ? { shellApprovalMode: policy.shell.approvalMode } : {}),
     readRoots: union(localReadRoots, remoteReadRoots),
     writeRoots: union(localWriteRoots, remoteWriteRoots),
     localReadRoots,
@@ -346,6 +348,8 @@ export function summarizePolicy(policy: PermissionPolicy): PolicySummary {
 export function diffPolicy(from: PermissionPolicy, to: PermissionPolicy): string[] {
   const a = summarizePolicy(from); const b = summarizePolicy(to);
   const lines: string[] = [];
+  const fromMode = a.shellApprovalMode ?? 'project'; const toMode = b.shellApprovalMode ?? 'project';
+  if (fromMode !== toMode) lines.push(`shell approval mode: ${fromMode} → ${toMode}`);
   for (const name of TOOL_NAMES) if (a.tools[name] !== b.tools[name]) lines.push(`tool ${name}: ${a.tools[name] ? 'on' : 'off'} → ${b.tools[name] ? 'on' : 'off'}`);
   const has = (list: string[], entry: string): boolean => list.some((seen) => low(seen) === low(entry));
   const scopedRootDiff = (label: string, aLocal: string[], bLocal: string[], aRemote: string[], bRemote: string[]): void => {

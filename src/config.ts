@@ -290,7 +290,9 @@ export function parseConfig(raw: unknown, configPath: string, options: { allowEm
     if (item.enabled !== undefined && typeof item.enabled !== 'boolean') throw new Error('shell.enabled must be true or false');
     const timeoutMs = item.timeoutMs === undefined ? 120_000 : item.timeoutMs;
     if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 3_600_000) throw new Error('shell.timeoutMs must be 1000 to 3600000');
-    shell = { enabled: item.enabled === true, timeoutMs };
+    const approvalMode = item.approvalMode;
+    if (approvalMode !== undefined && approvalMode !== 'ask' && approvalMode !== 'smart' && approvalMode !== 'project') throw new Error('shell.approvalMode must be ask, smart or project');
+    shell = { enabled: item.enabled === true, timeoutMs, ...(approvalMode !== undefined ? { approvalMode } : {}) };
   }
   let developerMode: Config['developerMode'];
   if (value.developerMode !== undefined) {
