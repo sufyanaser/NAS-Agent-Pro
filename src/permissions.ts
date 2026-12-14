@@ -44,7 +44,7 @@ export interface PermissionPolicy {
   version: 1;
   readRoots?: string[];
   writeRoots?: string[];
-  shell?: { enabled?: boolean; timeoutMs?: number };
+  shell?: { enabled?: boolean; timeoutMs?: number; approvalMode?: 'ask' | 'smart' | 'project' };
   commands?: Json;
   computerUse?: Json;
   bridge?: Json;
@@ -148,6 +148,9 @@ export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit): Permissi
   const next = clone(policy);
   if (edit.op === 'app') {
     const app = edit.name.toLowerCase();
+    if (!next.computerUse && edit.tier !== 'remove') {
+      next.computerUse = { enabled: true, allowedApps: [], manage: false, allowElevated: false };
+    }
     const local = next.computerUse;
     if (!local?.enabled || !APP_NAME.test(app)) throw new Error('Enable desktop control locally and supply an executable name.');
     const remove = edit.tier === 'remove';
@@ -294,6 +297,7 @@ export function policyProblems(policy: PermissionPolicy, ctx: PolicyContext): Po
 
 export interface PolicySummary {
   tools: Record<ToolName, boolean>;
+  shellApprovalMode?: 'ask' | 'smart' | 'project';
   readRoots: string[];
   writeRoots: string[];
   localReadRoots: string[];
@@ -325,6 +329,7 @@ export function summarizePolicy(policy: PermissionPolicy): PolicySummary {
   const remoteWriteRoots = union(strings(policy.remote?.writeRoots));
   return {
     tools,
+    ...(policy.shell?.approvalMode ? { shellApprovalMode: policy.shell.approvalMode } : {}),
     readRoots: union(localReadRoots, remoteReadRoots),
     writeRoots: union(localWriteRoots, remoteWriteRoots),
     localReadRoots,
@@ -343,6 +348,8 @@ export function summarizePolicy(policy: PermissionPolicy): PolicySummary {
 export function diffPolicy(from: PermissionPolicy, to: PermissionPolicy): string[] {
   const a = summarizePolicy(from); const b = summarizePolicy(to);
   const lines: string[] = [];
+  const fromMode = a.shellApprovalMode ?? 'project'; const toMode = b.shellApprovalMode ?? 'project';
+  if (fromMode !== toMode) lines.push(`shell approval mode: ${fromMode} → ${toMode}`);
   for (const name of TOOL_NAMES) if (a.tools[name] !== b.tools[name]) lines.push(`tool ${name}: ${a.tools[name] ? 'on' : 'off'} → ${b.tools[name] ? 'on' : 'off'}`);
   const has = (list: string[], entry: string): boolean => list.some((seen) => low(seen) === low(entry));
   const scopedRootDiff = (label: string, aLocal: string[], bLocal: string[], aRemote: string[], bRemote: string[]): void => {
@@ -367,6 +374,7 @@ export function diffPolicy(from: PermissionPolicy, to: PermissionPolicy): string
   };
   scopedRootDiff('read root', a.localReadRoots, b.localReadRoots, a.remoteReadRoots, b.remoteReadRoots);
   scopedRootDiff('write root', a.localWriteRoots, b.localWriteRoots, a.remoteWriteRoots, b.remoteWriteRoots);
+  if (a.desktopLocalConfigured !== b.desktopLocalConfigured) lines.push('local desktop control: ' + (b.desktopLocalConfigured ? 'on' : 'off'));
   listDiff('task kind', a.allowedKinds, b.allowedKinds);
   listDiff('command', a.commands, b.commands); listDiff('desktop app', a.desktopApps, b.desktopApps);
   for (const app of union(Object.keys(a.desktopTiers), Object.keys(b.desktopTiers))) if (a.desktopTiers[app] !== b.desktopTiers[app]) lines.push(`desktop tier ${app}: ${a.desktopTiers[app] ?? 'none'} → ${b.desktopTiers[app] ?? 'none'}`);

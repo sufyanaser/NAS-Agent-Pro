@@ -275,7 +275,11 @@ test('desktop edits preserve local limits and require an enabled local host', ()
   assert.deepEqual(proposal.remote?.interactive?.desktop, { 'notes.exe': 'observe' });
   assert.deepEqual(base.computerUse?.allowedApps, []);
   assert.throws(() => editPolicy(proposal, { ...edit, tier: 'interact' }));
-  assert.throws(() => editPolicy({ version: 1 }, edit));
+  const first = editPolicy({ version: 1 }, edit);
+  assert.equal(first.computerUse?.enabled, true);
+  assert.equal(first.computerUse?.allowElevated, false);
+  assert.equal(first.remote?.interactive?.computer, undefined);
+  assert.throws(() => editPolicy({ version: 1, computerUse: { enabled: false } }, edit));
   for (const name of ['cmd.exe', 'vault.exe', '1password.exe', '../x.exe']) assert.throws(() => editPolicy(base, { ...edit, name }));
   const removed = editPolicy(proposal, { ...edit, tier: 'remove' });
   assert.deepEqual(removed.computerUse?.allowedApps, []);

@@ -444,3 +444,27 @@ test('capabilities report the desktop that runs, and say when an approved deskto
     await client.close(); await server.close(); await benches.close(); ledger.close(); fx.cleanup();
   }
 });
+
+test('remote capabilities follow the running desktop tier and invalidate on policy change', async () => {
+  const fx = fixture({ computerUse: { enabled: true, allowedApps: ['notes.exe'], apps: { 'notes.exe': 'observe' } },
+    remote: { relayUrl: 'https://relay.example', readRoots: [], writeRoots: [], allowedKinds: [],
+      interactive: { sessions: true, commands: [], git: false, memory: false, browser: false, computer: true, bridge: false, desktop: { 'notes.exe': 'interact' } } } });
+  const ledger = new Ledger(fx.config.stateDir);
+  const policy = remotePolicy(fx.config)!;
+  const benches = createWorkbenches(fx.config, new ExecutionPolicy(fx.config), policy);
+  const server = createNasMcpServer(ledger, policy, { origin: 'remote', workbench: benches.remote });
+  const client = new Client({ name: 'remote-caps', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(b); await client.connect(a);
+    const caps = async () => text(await client.callTool({ name: 'get_capabilities', arguments: {} }) as { content: unknown });
+    assert.deepEqual((await caps()).desktopTiers, { 'notes.exe': 'observe' });
+    assert.equal(benches.invalidateDesktopPolicy({ ...fx.config, computerUse: { enabled: false, allowedApps: [] } }), true);
+    const after = await caps();
+    assert.deepEqual(after.computerUse, []);
+    assert.equal(after.desktopRestartRequired, true);
+    assert.equal((after.interactive as { computer: boolean }).computer, false);
+  } finally {
+    await client.close(); await server.close(); await benches.close(); ledger.close(); fx.cleanup();
+  }
+});

@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { DEVELOPER_COVERED_REASONS, DEVELOPER_MODE_FILE, developerModeCovers, developerModeStatus, setDeveloperMode } from '../src/developer-mode.js';
+import { DEVELOPER_COVERED_REASONS, DEVELOPER_MODE_FILE, developerModeCovers, developerModeStatus, eligibleDeveloperWorkspaces, setDeveloperMode } from '../src/developer-mode.js';
 import { classifyScript } from '../src/shell.js';
 import { loadConfig } from '../src/config.js';
+import { diffPolicy } from '../src/permissions.js';
 import { SessionService } from '../src/sessions.js';
 import { ExecutionPolicy } from '../src/policy.js';
 import { openStore } from '../src/store.js';
@@ -168,4 +169,60 @@ test('session shell under developer mode: runs without asking, says so, and asks
     await assert.rejects(sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1'), (error: unknown) => error instanceof ApprovalRequired, 'off again, at once');
     await sessions.idle();
   } finally { db.close(); fx.cleanup(); }
+});
+
+test('owner shell approval modes enforce existing boundaries', { skip: process.platform !== 'win32' }, async () => {
+  const fx = fixture();
+  const db = openStore(fx.config.stateDir);
+  try {
+    const sessions = new SessionService({ db, stateDir: fx.config.stateDir, policy: new ExecutionPolicy(fx.config), config: fx.config, origin: 'remote', commands: [], shell: true });
+    const session = await sessions.open({ workspace: fx.work });
+    writeFileSync(join(fx.work, 'hello.ps1'), 'Write-Output mode');
+    await new Promise((done) => setTimeout(done, 20));
+    setDeveloperMode(fx.config, true, 1);
+    fx.config.shell!.approvalMode = 'ask';
+    await assert.rejects(sessions.shell(session.id, 'Write-Output ordinary'), (error: unknown) => error instanceof ApprovalRequired);
+    await assert.rejects(sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1'), (error: unknown) => error instanceof ApprovalRequired);
+    fx.config.shell!.approvalMode = 'smart';
+    await assert.rejects(sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1'), (error: unknown) => error instanceof ApprovalRequired);
+    fx.config.shell!.approvalMode = 'project';
+    await assert.rejects(sessions.shell(session.id, 'powershell -NoProfile -File hello.ps1', 0, '00000000-0000-4000-8000-000000000000'), /No such approval request/);
+    for (const mode of ['ask', 'smart', 'project'] as const) {
+      fx.config.shell!.approvalMode = mode;
+      await assert.rejects(sessions.shell(session.id, 'Get-Credential'), (error: unknown) => error instanceof ApprovalRequired);
+      await assert.rejects(sessions.shell(session.id, `Get-Content "${fx.config.stateDir}"`), /Protected/);
+    }
+    await sessions.idle();
+  } finally { db.close(); fx.cleanup(); }
+});
+
+test('a shell mode change is visible in the owner policy approval diff', () => {
+  assert.ok(diffPolicy({ version: 1 }, { version: 1, shell: { enabled: true, approvalMode: 'ask' } }).includes('shell approval mode: project → ask'));
+});
+
+test('config validates owner shell approval mode', () => {
+  const fx = fixture(false);
+  try {
+    const file = join(fx.root, 'config.json');
+    const base = { stateDir: fx.config.stateDir, readRoots: [fx.root], writeRoots: [fx.root] };
+    for (const mode of ['ask', 'smart', 'project'] as const) {
+      writeFileSync(file, JSON.stringify({ ...base, shell: { enabled: true, approvalMode: mode } }));
+      assert.equal(loadConfig(file).shell?.approvalMode, mode);
+    }
+    writeFileSync(file, JSON.stringify({ ...base, shell: { enabled: true, approvalMode: 'invalid' } }));
+    assert.throws(() => loadConfig(file), /shell.approvalMode/);
+  } finally { fx.cleanup(); }
+});
+
+test('eligibleDeveloperWorkspaces lists only valid project folders inside roots and excludes protected/hidden folders', () => {
+  const fx = fixture(false);
+  try {
+    mkdirSync(join(fx.root, '.git'));
+    mkdirSync(join(fx.root, 'node_modules'));
+    const eligible = eligibleDeveloperWorkspaces(fx.config);
+    assert.ok(eligible.includes(resolve(fx.work)), 'includes eligible work project');
+    assert.ok(eligible.includes(resolve(fx.other)), 'includes eligible other project');
+    assert.equal(eligible.some((dir) => dir.toLowerCase() === resolve(fx.config.stateDir).toLowerCase()), false, 'excludes agent stateDir');
+    assert.equal(eligible.some((dir) => dir.endsWith('.git') || dir.endsWith('node_modules')), false, 'excludes hidden and node_modules');
+  } finally { fx.cleanup(); }
 });

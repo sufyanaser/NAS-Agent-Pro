@@ -211,7 +211,7 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
 
   registerSearchTools(server, bench);
   bench.browser?.register(server, bench.origin);
-  bench.computer?.register(server, bench.origin);
+  if (bench.desktopPolicyCurrent?.() !== false) bench.computer?.register(server, bench.origin);
   bench.vision?.register(server, bench.origin);
   // The owner must be able to inspect the emergency stop even with no configured desktop host.
   // No desktop execution or remote inspection capability is granted by this fallback.
@@ -226,7 +226,7 @@ export function registerWorkbenchTools(server: McpServer, bench: Workbench, ledg
       } catch (error) { return failure(error); }
     });
   }
-  registerOrchestratorTools(server, bench);
+  if (bench.desktopPolicyCurrent?.() !== false) registerOrchestratorTools(server, bench);
   bench.bridge?.register(server, ledger);
   bench.integrations?.register(server);
   if (bench.origin === 'local') bench.skills?.register(server, () => registeredToolNames(server));

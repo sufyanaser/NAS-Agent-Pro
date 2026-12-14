@@ -54,7 +54,22 @@ else {
 }
 
 const settings = new SettingsStore(join(app.getPath('userData'), 'ui-settings.json'));
-const probes = createProbes(projectRoot, () => controlConfigPath());
+const iconCache = new Map<string, string | null>();
+const resolveAppIcon = async (filePath: string): Promise<string | null> => {
+  const key = filePath.toLowerCase();
+  if (iconCache.has(key)) return iconCache.get(key) ?? null;
+  if (!existsSync(filePath)) { iconCache.set(key, null); return null; }
+  try {
+    const img = await app.getFileIcon(filePath, { size: 'normal' });
+    const dataUrl = img.isEmpty() ? null : img.toDataURL();
+    iconCache.set(key, dataUrl);
+    return dataUrl;
+  } catch {
+    iconCache.set(key, null);
+    return null;
+  }
+};
+const probes = createProbes(projectRoot, () => controlConfigPath(), resolveAppIcon);
 let link: DaemonLink;
 let mainWindow: BrowserWindow | undefined;
 let companion: Companion;
@@ -88,6 +103,29 @@ function developerModeDeps(): Parameters<typeof enableDeveloperMode>[1] {
     run: (args) => {
       const spec = devModeSpec(args, projectRoot, controlConfigPath());
       return spec ? runControl(spec) : Promise.resolve({ ok: false as const, error: 'Refused' });
+    },
+    pickProject: async (projects) => {
+      if (projects.length === 1) return projects[0];
+      if (projects.length <= 8) {
+        const labels = projects.map((folder) => folder.split(/[\\/]/).filter(Boolean).pop() ?? folder);
+        const cancelId = labels.length;
+        const options = {
+          type: 'question' as const,
+          buttons: [...labels, arabic ? 'إلغاء' : 'Cancel'],
+          defaultId: cancelId,
+          cancelId,
+          noLink: true,
+          title: arabic ? 'اختر مشروعاً مؤهلاً لوضع المطوّر' : 'Choose an eligible project for Developer Mode',
+          message: arabic ? 'المشاريع المؤهلة داخل المجلدات المصرح بها فقط:' : 'Only eligible projects inside your authorized folders are shown:',
+          detail: projects.join('\n'),
+        };
+        const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+        return answer.response >= 0 && answer.response < projects.length ? projects[answer.response] : undefined;
+      }
+      const defaultPath = dirname(projects[0]!);
+      const options = { title: arabic ? 'اختر مجلد مشروع مؤهل لوضع المطوّر' : 'Choose an eligible project folder for Developer Mode', properties: ['openDirectory' as const], defaultPath };
+      const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+      return picked.canceled ? undefined : picked.filePaths[0];
     },
     pickFolder: async (defaultPath) => {
       const options = { title: arabic ? 'اختر مجلد المشروع لوضع المطوّر' : 'Choose the project folder for Developer Mode', properties: ['openDirectory' as const], ...(defaultPath ? { defaultPath } : {}) };
@@ -348,7 +386,7 @@ app.whenReady().then(() => {
   approvalRecovery = new ApprovalRecovery({
     online: () => link.state.link === 'online',
     popupEnabled: () => notificationsOf(settings.load()).popup,
-    readPending: async () => parsePendingApprovals(await link.callTool('approvals_pending', {})).pendingApprovals.length,
+    readPending: async () => parsePendingApprovals(await link.callTool('approvals_pending', {})).pendingApprovals.map((item) => item.id),
     showApproval: () => approval.show(),
     showMonitor: () => monitor.show(),
     warn: (error) => console.warn('Pending approval recovery failed:', error instanceof Error ? error.message : String(error)),
@@ -449,7 +487,11 @@ app.whenReady().then(() => {
   // (the monitor only when the owner switched that window off in the notification settings), so the monitor can stay hidden.
   link.on('event', (entry: FeedEntry) => {
     if (entry.event.type === 'run.started') monitor.show();
-    else if (entry.event.type === 'approval.requested') { if (notificationsOf(settings.load()).popup) approval.show(); else monitor.show(); }
+    else if (entry.event.type === 'approval.requested') {
+      if (approvalRecovery.hasSeen(entry.event.id)) return;
+      approvalRecovery.markShown(entry.event.id);
+      if (notificationsOf(settings.load()).popup) approval.show(); else monitor.show();
+    }
   });
   link.start();
   createMainWindow();

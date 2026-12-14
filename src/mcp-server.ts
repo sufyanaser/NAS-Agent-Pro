@@ -10,7 +10,7 @@ import { engineSpec } from './agent-adapters.js';
 import { parseComputerSteps } from './computer-use.js';
 import { remotePolicy } from './policy.js';
 import { GitOpSchema } from './git.js';
-import { assertNotEmergencyStopped } from './desktop-guard.js';
+import { appsAt, assertNotEmergencyStopped, tierFor } from './desktop-guard.js';
 import { createWorkbenches, featureNames, type Workbench } from './workbench.js';
 import { failure, registerWorkbenchTools, response, trackToolNames } from './mcp-workbench.js';
 
@@ -151,7 +151,10 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
     const roots = policy.roots();
     const currentKinds = liveKinds();
     // With a workbench, desktop control is available only when its facade exists and the policy it started with is still current.
-    const desktopRunning = options.workbench ? Boolean(options.workbench.computer) && options.workbench.desktopPolicyCurrent?.() !== false : true;
+    const desktopRequested = origin === 'local' || cfg?.remote?.interactive.computer === true;
+    const stale = options.workbench?.desktopPolicyCurrent?.() === false;
+    const desktopRunning = desktopRequested && !stale && Boolean(options.workbench?.computer);
+    const computerUse = cfg && desktopRunning ? appsAt(cfg, origin, 'observe') : [];
     return response({
       name: 'nas-agent', version: buildInfo().version, connection: origin, taskKinds: currentKinds,
       readRoots: roots.read, writeRoots: roots.write,
@@ -166,14 +169,14 @@ export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, opti
       browser: { maxSteps: 20, actions: ['click', 'fill', 'press', 'wait_for'], privateNetwork: origin === 'local' && cfg?.browserAllowPrivateNetwork === true },
       limits: { promptCharacters: 100_000, attemptsPerTask: ledger.attemptLimit(), listedTasks: 100 },
       // What runs now, not what the settings say: a desktop policy approved after the engine started applies after a local restart.
-      computerUse: origin === 'local' && cfg?.computerUse?.enabled && desktopRunning ? cfg.computerUse.allowedApps : [],
-      desktopRestartRequired: origin === 'local' && (options.workbench?.desktopPolicyCurrent?.() === false
-        || (cfg?.computerUse?.enabled === true && cfg.computerUse.allowedApps.length > 0 && !desktopRunning)),
+      computerUse,
+      desktopTiers: Object.fromEntries(computerUse.map(app => [app, tierFor(cfg!, origin, app)])),
+      desktopRestartRequired: desktopRequested && (stale || (Boolean(options.workbench) && cfg?.computerUse?.enabled === true && cfg.computerUse.allowedApps.length > 0 && !desktopRunning)),
       engineOrder: cfg?.engineOrder ?? [],
       commands: origin === 'local' ? Object.keys(cfg?.commands ?? {}) : [],
       codingModels: (cfg?.models ?? []).map((entry) => entry.name),
       hubServers: origin === 'local' ? options.hub?.names() ?? [] : [],
-      interactive: { sessions: Boolean(options.workbench?.sessions) && (origin === 'local' ? cfg?.permissions?.lockdown !== true : cfg?.permissions?.lockdown !== true && (cfg?.remote?.interactive.sessions ?? true)),
+      interactive: { computer: desktopRunning, computerRequested: desktopRequested, sessions: Boolean(options.workbench?.sessions) && (origin === 'local' ? cfg?.permissions?.lockdown !== true : cfg?.permissions?.lockdown !== true && (cfg?.remote?.interactive.sessions ?? true)),
         memory: Boolean(options.workbench?.memory), git: Boolean(options.workbench?.git),
         skills: Boolean(options.workbench?.skills), orchestrator: Boolean(options.workbench?.orchestrator) && options.workbench?.desktopPolicyCurrent?.() !== false, shell: options.workbench?.sessions?.shellAvailable() === true,
         commands: options.workbench?.sessions?.availableCommands() ?? [], features: featureNames(options.workbench) },

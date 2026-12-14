@@ -53,7 +53,7 @@ export interface Config {
   maxAttempts?: number;
   remote?: RemoteConfig;
   /** PowerShell for sessions (`shell_run`). Off unless enabled; risky scripts wait for the owner's approval on the PC (see src/shell.ts). */
-  shell?: { enabled: boolean; timeoutMs: number };
+  shell?: { enabled: boolean; timeoutMs: number; approvalMode?: 'ask' | 'smart' | 'project' };
   /** Developer Mode (src/developer-mode.ts): present means the owner may switch it on, for scripts in `workspaces` (default: the write roots). */
   developerMode?: { workspaces?: string[]; maxHours?: number };
   /** Named programs that command tasks and the coding harness may run. Nothing outside this map is executable. */

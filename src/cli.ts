@@ -18,7 +18,8 @@ import type { Config } from './types.js';
 import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
 import { openStore } from './store.js';
 import { listGrants, revokeGrant, revokeGrants, setGrantExpiry } from './shell.js';
-import { developerModeStatus, setDeveloperMode } from './developer-mode.js';
+import { developerModeStatus, eligibleDeveloperWorkspaces, setDeveloperMode } from './developer-mode.js';
+import { discoverInstalledApps, windowsProbe } from './app-probe.js';
 import { buildInfo } from './build-info.js';
 import { AGENT_EVENT_VERSION } from './events.js';
 import { stampLogLine } from './log-format.js';
@@ -380,6 +381,10 @@ async function main(): Promise<void> {
   if (command === 'mcp-server') { await runNasMcpServer(config); return; }
   if (command?.startsWith('remote-')) { await remoteCommand(command, rest, config); return; }
   if (command === 'update-check' || command === 'update-apply' || command === 'update-status' || command === 'update-policy') { await updateCommand(command, rest, config); return; }
+  if (command === 'desktop-installed-apps') {
+    console.log(JSON.stringify(await discoverInstalledApps(windowsProbe, config.computerUse?.deniedApps)));
+    return;
+  }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
   if (command === 'permissions') { permissionsCommand(rest, config); return; }
   if (command === 'dev-mode') {
@@ -395,7 +400,7 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(setDeveloperMode(config, true, hours, undefined, folders)));
     }
     else if (action === 'off') console.log(JSON.stringify(setDeveloperMode(config, false)));
-    else if (action === 'status') console.log(JSON.stringify(developerModeStatus(config)));
+    else if (action === 'status') console.log(JSON.stringify({ ...developerModeStatus(config), eligible: eligibleDeveloperWorkspaces(config) }));
     else throw new Error('Usage: dev-mode on [hours] [--workspace <folder>]... | off | status');
     return;
   }

@@ -1,11 +1,11 @@
 // Live check of the remote control plane. Usage after `npm run build`:
 //   node scripts/verify-remote.mjs <config.json> [--restart-task]
 // It registers a throwaway OAuth client, approves it with the local device token, exercises the
-// MCP tools through the public relay, then revokes every grant. No token or secret is printed.
+// MCP tools through the public relay, then revokes its own grant by default. No token or secret is printed.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { loadConfig } from '../dist/src/config.js';
@@ -31,7 +31,9 @@ const poll = async (read, done, timeoutMs) => {
 
 // 1. Public surface without credentials
 const health = await (await fetch(`${origin}/health`)).json();
-check('relay health and daemon tunnel connected', health.ok === true && health.deviceConnected === true, JSON.stringify(health));
+const device = JSON.parse(cli('remote-status'));
+check('relay health and enrolled daemon tunnel connected', health.ok === true && device.deviceConnected === true, JSON.stringify({ ok: health.ok, deviceConnected: device.deviceConnected }));
+if (device.deviceConnected !== true) throw new Error('The selected device is offline. Check the installation path before starting OAuth verification.');
 const anonymous = await fetch(`${origin}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
 check('MCP without a token is rejected with 401', anonymous.status === 401, `HTTP ${anonymous.status}`);
 const forged = await fetch(`${origin}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${randomBytes(32).toString('hex')}` }, body: '{}' });
@@ -91,13 +93,13 @@ try {
   await client.connect(transport);
   const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();
   check('tool list through the relay', ['cancel_task', 'get_capabilities', 'get_result', 'get_status', 'list_tasks', 'submit_task'].every((name) => tools.includes(name)), tools.join(','));
-  // Interactive session tools (fs_*, run_command, git...) are offered when the owner switched them on in `remote.interactive`;
-  // they work inside the remote roots only (see scripts/verify-workflow.mjs). What must never appear is a shell, the hub or desktop control.
-  check('no shell, hub or command-task tool is exposed', !tools.some((name) => /(^|_)(shell|exec)(_|$)|^hub_|^submit_command_task$|^submit_computer_task$|^read_file$|^write_file$/i.test(name)), tools.filter((name) => /shell|exec|hub_|submit_computer/.test(name)).join(','));
-  // Desktop tools reach a remote client exactly when the owner switched remote.interactive.computer on.
-  const remoteComputer = config.remote?.interactive?.computer === true;
-  check(`desktop tools are exposed only when remote.interactive.computer is on (it is ${remoteComputer ? 'on' : 'off'})`, tools.some((name) => name.startsWith('computer_')) === remoteComputer);
   const capabilities = (await call('get_capabilities')).value;
+  const switches = config.remote.interactive;
+  const scopedShell = switches.sessions && switches.shell === true && config.shell?.enabled === true;
+  check('session shell matches the approved switch', tools.includes('shell_run') === scopedShell && capabilities.interactive.shell === scopedShell);
+  check('no unrestricted shell, hub or command-task tool is exposed', !tools.some(name => name !== 'shell_run' && (/(^|_)(shell|exec)(_|$)|^hub_|^submit_command_task$|^submit_computer_task$|^read_file$|^write_file$/i.test(name))));
+  const expectedComputer = switches.computer && config.computerUse?.enabled === true && config.computerUse.allowedApps.length > 0 && !capabilities.desktopRestartRequired;
+  check('desktop discovery matches the enabled host and policy', tools.includes('computer_windows') === expectedComputer && capabilities.interactive.features.includes('computer') === expectedComputer);
   check('capability discovery reports the remote scope', capabilities.connection === 'remote' && JSON.stringify(capabilities.readRoots) === JSON.stringify(config.remote.readRoots), capabilities.taskKinds.join(','));
 
   const outside = await call('submit_task', { kind: 'verify_file', source: 'C:\\Windows\\win.ini' });
@@ -118,14 +120,16 @@ try {
   const again = await call('submit_task', { kind: 'copy_file', source, destination });
   check('existing destination is never overwritten', again.isError, again.value.error ?? '');
 
+  if (capabilities.halted) throw new Error('The owner has paused execution');
   cli('halt');
-  const held = await call('submit_task', { kind: 'verify_file', source });
-  const cancelled = (await call('cancel_task', { id: held.value.id })).value;
-  const heldStatus = (await call('get_status', { id: held.value.id })).value;
-  cli('resume');
-  check('cancellation through the relay', cancelled.cancelled === true && heldStatus.status === 'cancelled', heldStatus.status);
+  try {
+    const held = await call('submit_task', { kind: 'verify_file', source });
+    const cancelled = (await call('cancel_task', { id: held.value.id })).value;
+    const heldStatus = (await call('get_status', { id: held.value.id })).value;
+    check('cancellation through the relay', cancelled.cancelled === true && heldStatus.status === 'cancelled', heldStatus.status);
+  } finally { cli('resume'); }
 
-  const localId = JSON.parse(cli('submit', JSON.stringify({ kind: 'verify_file', source: join(dirname(configPath), '..', 'package.json') }))).id;
+  const localId = JSON.parse(cli('submit', JSON.stringify({ kind: 'verify_file', source }))).id;
   const hidden = (await call('get_status', { id: localId })).value;
   const listed = (await call('list_tasks')).value;
   check('tasks submitted on the PC are invisible remotely', hidden === null && !listed.some((job) => job.id === localId));
@@ -151,7 +155,7 @@ try {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
       check('daemon killed mid-task: ledger still shows the task running, relay answers offline', interrupted.status === 'running' && [503, 504].includes(offline.status), `ledger ${interrupted.status}, HTTP ${offline.status}`);
       ps("Start-ScheduledTask -TaskName 'NASAgentPro-Daemon'");
-      const back = await poll(async () => (await fetch(`${origin}/health`)).json(), (value) => value.deviceConnected === true, 30_000);
+      const back = await poll(async () => JSON.parse(cli('remote-status')), (value) => value.deviceConnected === true, 30_000);
       check('daemon restart reconnects the tunnel', back?.deviceConnected === true);
       const resumed = await poll(async () => (await call('get_status', { id: long.value.id })).value, (job) => !['queued', 'running'].includes(job.status), 60_000);
       const events = JSON.parse(cli('events', long.value.id)).map((event) => event.event);

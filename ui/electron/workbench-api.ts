@@ -1,7 +1,7 @@
 import type { ApiReply } from '../shared/api.js';
 import {
   type GitOperation, type UpdatePolicyChoice, UPDATE_POLICY_CHOICES, type WorkbenchRequest, type WorkbenchResults, WORKBENCH_METHODS, parseFileText, parseGit, parseListing, parseLocalCapabilities,
-  parseActivity, parseActivityRun, parseApproval, parseConnectorIdentity, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
+  parseActivity, parseActivityRun, parseApproval, parseConnectorIdentity, parseInstalledApps, parseRemoteStatus, parseRun, parseScheduledTask, parseSearch, parseSession, parseSessionInfo, parseSessionList,
   parseUpdateApply, parseUpdatePolicy, parseUpdateStatus,
 } from '../shared/api-workbench.js';
 import { readDesktopStatus, readHubHealth, readHubServers } from './daemon-reads.js';
@@ -138,6 +138,7 @@ export function validateWorkbenchRequest(value: unknown): WorkbenchRequest | nul
     case 'update.check': return { method: 'update.check' };
     case 'update.policy': return (UPDATE_POLICY_CHOICES as readonly unknown[]).includes(raw.policy) ? { method: 'update.policy', policy: raw.policy as UpdatePolicyChoice } : null;
     case 'update.apply': return { method: 'update.apply' };
+    case 'settings.installedApps': return { method: 'settings.installedApps' };
     default: return null;
   }
 }
@@ -253,6 +254,12 @@ export async function handleWorkbenchApi(request: WorkbenchRequest, call: CallTo
         const reply = await probes.updateApply();
         if (!reply.ok) return reply;
         return { ok: true, value: parseUpdateApply(reply.value.output) };
+      }
+      case 'settings.installedApps': {
+        if (!probes?.installedApps) throw new Error('Installed application detection is not available in this window.');
+        const reply = await probes.installedApps();
+        if (!reply.ok) return reply;
+        return { ok: true, value: parseInstalledApps(reply.value.output) };
       }
       case 'setup.testWorkspace': {
         let workspace: string | null = request.workspace ?? null;

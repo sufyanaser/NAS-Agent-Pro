@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.5 - Shell approval policy (candidate)
+
+- Add owner-selected shell approval modes: ask, smart and project, without widening existing access boundaries.
+- Validate explicit approval IDs and display changes to the shell approval mode in the policy review.
+- Scope: shell operations only; other tool permission behavior is unchanged.
+
+## 0.4.4 - Permissions and MCP discovery (unreleased)
+
+- Report running desktop tools, effective application tiers and pending restarts per connection.
+- Allow a first application proposal when no local desktop policy exists. Explicitly disabled policies stay disabled.
+- Confirm broad folders before staging changes and isolate paths in right-to-left warnings.
+- Explain Windows write failures and session capacity. Verify relay connectivity for the enrolled device.
+
+## 0.4.3 - Approval Rules UI (unreleased)
+
+- Show active and expired standing approval counts, refresh rules, and report unavailable or malformed engine responses without treating them as an empty list.
+- Add English and Arabic labels and regression tests. Existing authorization boundaries and approval requirements are unchanged.
+
+
 ## 0.4.2 — Recovery & Runtime Reliability (unreleased)
 
 - Propose desktop application access and removal locally, review changes before approval, and keep new grants within the approved tier.

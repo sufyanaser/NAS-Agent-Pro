@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { win32 } from 'node:path';
 import type { ApiReply } from '../shared/api.js';
 import { absoluteFolder, parsePermissionsStatus, type PermissionsControl, type PermissionsView } from '../shared/permissions.js';
 
@@ -80,16 +82,19 @@ export async function managePermissions(request: PermissionsControl, deps: Permi
       const folder = await deps.pickFolder(request.kind);
       if (!folder) return CANCELED;
       if (absoluteFolder(folder) !== folder) return { ok: false, error: 'Choose a folder with a full path.' };
+      const before = await run('status');
+      if (!before.ok) return before;
+      const view = viewOf(before.value.output);
+      if (!view) return { ok: false, error: 'Could not read folder permissions.' };
+      const depth = win32.relative(win32.parse(folder).root, folder).split('\\').filter(Boolean).length;
+      const broad = depth < 2 || key(folder) === key(homedir()) ||
+        view.protectedFolders.some(path => key(path) === key(folder) || key(path).startsWith(key(folder) + '\\'));
+      const acknowledged = view.proposal?.acknowledged.some(entry => key(entry) === key(folder));
+      if (broad && !acknowledged && !await deps.confirm({ kind: 'broad', folder })) return CANCELED;
       const added = await run('root', 'add', request.kind, folder, '--scope', scope);
-      if (!added.ok) return added;
+      if (!added.ok || !broad || acknowledged) return added;
       const proposal = viewOf(added.value.output)?.proposal;
-      const needsAck = proposal !== undefined && proposal !== null && proposal.broad.some((entry) => key(entry) === key(folder)) && !proposal.acknowledged.some((entry) => key(entry) === key(folder));
-      if (!needsAck) return added;
-      if (!await deps.confirm({ kind: 'broad', folder })) {
-        // Not acknowledged: the folder does not stay in the proposal.
-        await run('root', 'remove', request.kind, folder, '--scope', scope);
-        return CANCELED;
-      }
+      if (!proposal?.broad.some(entry => key(entry) === key(folder)) || proposal.acknowledged.some(entry => key(entry) === key(folder))) return added;
       return run('ack-broad', folder);
     }
 

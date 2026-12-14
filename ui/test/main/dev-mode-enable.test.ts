@@ -80,4 +80,41 @@ describe('enableDeveloperMode: the folder and the consent come from the owner, i
       expect(spy.runs).toEqual([]);
     }
   });
+
+  it('uses pickProject with only eligible projects when daemon reports them', async () => {
+    const pickedProjects: string[][] = [];
+    const statusWithEligible = { ok: true as const, value: { output: JSON.stringify({ available: true, active: false, workspaces: [], roots: ['G:\\PROJECTS'], eligible: ['G:\\PROJECTS\\app', 'G:\\PROJECTS\\site'] }) } };
+    const { deps: d, spy } = deps({
+      pickProject: async (projects) => { pickedProjects.push(projects); return projects[1]; },
+    }, { status: statusWithEligible });
+    const reply = await enableDeveloperMode(4, d);
+    expect(reply.ok).toBe(true);
+    expect(pickedProjects).toEqual([['G:\\PROJECTS\\app', 'G:\\PROJECTS\\site']]);
+    expect(spy.picked).toEqual([]);
+    expect(spy.confirmed).toEqual([{ folder: 'G:\\PROJECTS\\site', hours: 4 }]);
+    expect(spy.runs).toEqual([['dev-mode', 'status'], ['dev-mode', 'on', '4', '--workspace', 'G:\\PROJECTS\\site']]);
+  });
+
+  it('blocks invalid folder selections upfront before confirmation or calling dev-mode on', async () => {
+    // Empty eligible list fails before any picker is opened.
+    const emptyEligible = { ok: true as const, value: { output: JSON.stringify({ available: true, active: false, workspaces: [], roots: ['G:\\PROJECTS'], eligible: [] }) } };
+    const e1 = deps({}, { status: emptyEligible });
+    expect((await enableDeveloperMode(4, e1.deps)).ok).toBe(false);
+    expect(e1.spy.picked).toEqual([]);
+    expect(e1.spy.confirmed).toEqual([]);
+
+    // Top-level folder (depth < 2) rejected before confirmation.
+    const topLevel = deps({}, { folder: 'G:\\PROJECTS' });
+    const rTop = await enableDeveloperMode(4, topLevel.deps);
+    expect(rTop.ok).toBe(false);
+    expect(topLevel.spy.confirmed).toEqual([]);
+    expect(topLevel.spy.runs).toEqual([['dev-mode', 'status']]);
+
+    // Folder outside allowed roots rejected before confirmation.
+    const outside = deps({}, { folder: 'C:\\Other\\project' });
+    const rOut = await enableDeveloperMode(4, outside.deps);
+    expect(rOut.ok).toBe(false);
+    expect(outside.spy.confirmed).toEqual([]);
+    expect(outside.spy.runs).toEqual([['dev-mode', 'status']]);
+  });
 });

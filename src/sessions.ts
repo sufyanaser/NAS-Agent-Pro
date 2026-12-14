@@ -9,7 +9,7 @@ import { runCommand } from './terminal.js';
 import { applyHunks, parsePatch } from './patch.js';
 import { assertSafeRegex } from './orchestrator.js';
 import { now, recordAudit } from './store.js';
-import { classifyScript, hasGrants, recordGrants, runShell, SHELL_SCRIPT_CHARS } from './shell.js';
+import { classifyScript, hasGrants, recordGrants, runShell, shellApprovalMode, SHELL_SCRIPT_CHARS } from './shell.js';
 import { developerModeCovers } from './developer-mode.js';
 import { ApprovalRequired, assertNotStopped, awaitDecision, listApprovals, takeApproval, type Approval } from './desktop-guard.js';
 import { EVENT_TEXT_CHARS, publish, type RunContext, type RunVia } from './events.js';
@@ -127,7 +127,7 @@ export class SessionService {
     if (!this.sessionsEnabled) throw new Error('Interactive sessions are not enabled for this connection');
     const workspace = this.policy.workspace(input.workspace);
     const count = (this.db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE origin = ? AND status = 'open'").get(this.origin) as Row).n as number;
-    if (count >= MAX_OPEN_SESSIONS) throw new Error(`Too many open sessions (${MAX_OPEN_SESSIONS}); close one first`);
+    if (count >= MAX_OPEN_SESSIONS) throw new Error(`Too many open sessions (${MAX_OPEN_SESSIONS}); use session_info to find an open session for this workspace, or close an idle session with session_close`);
     if (input.workId && !this.db.prepare('SELECT 1 FROM work_items WHERE id = ? AND origin = ?').get(input.workId, this.origin)) throw new Error('Unknown work item');
     const id = randomUUID(); const at = now();
     this.db.prepare('INSERT INTO sessions (id, origin, workspace, label, work_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -423,7 +423,14 @@ export class SessionService {
     const before = existed ? readFileSync(path) : null;
     if (before && looksBinary(before)) throw new Error('Binary file: not changed');
     const after = Buffer.from(content, 'utf8');
-    writeFileSync(path, after);
+    try { writeFileSync(path, after); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform === 'win32' && (code === 'EACCES' || code === 'EPERM' || code === 'ENOENT') && existsSync(dirname(path))) {
+        throw new Error('Windows could not write the file (' + code + '). The parent exists. Check folder permissions, file locks and Windows Security protection history for Controlled Folder Access.', { cause: error });
+      }
+      throw error;
+    }
     return { seq: this.journal(record, path, existed ? op : 'create', before, after), sha256: sha(after), created: !existed };
   }
 
@@ -630,26 +637,29 @@ export class SessionService {
       recordAudit(this.db, this.origin, 'shell:refused', `${verdict.reasons.join('; ')}: ${script}`);
       throw new Error(`Protected: ${verdict.reasons.join('; ')}`);
     }
+    const mode = shellApprovalMode(this.config);
+    const reasons = verdict.reasons.length ? verdict.reasons : ['owner requires approval for this shell operation'];
+    const standing = mode !== 'ask' && verdict.standing;
     let tag = 'shell:run';
-    if (verdict.decision === 'approval') {
-      // An approval the owner already gave for these kinds of change stands; anything else is asked for this exact script.
-      if (verdict.standing && hasGrants(this.db, this.origin, verdict.reasons)) tag = 'shell:run-standing';
+    if (verdict.decision === 'approval' || mode === 'ask' || approvalId) {
+      // An approval the owner already gave for these kinds of change stands; when an explicit approvalId is passed, validate it directly.
+      if (!approvalId && standing && hasGrants(this.db, this.origin, reasons)) tag = 'shell:run-standing';
       // Developer Mode (owner-enabled, time-limited, only for the authorized folders and only for development reasons): no new approval.
-      else if (developerModeCovers(this.config, verdict.reasons, record.workspace, script)) tag = 'shell:run-developer';
+      else if (!approvalId && mode === 'project' && developerModeCovers(this.config, verdict.reasons, record.workspace, script)) tag = 'shell:run-developer';
       else {
         let used: string;
         try {
-          used = takeApproval(this.db, this.origin, 'shell', `[${verdict.reasons.join('; ')}${verdict.standing ? '; approving also allows later scripts of this kind' : ''}] in ${record.workspace}: ${script}`,
-            { workspace: record.workspace, script }, approvalId, SHELL_SCRIPT_CHARS + 600);
+          used = takeApproval(this.db, this.origin, 'shell', `[${reasons.join('; ')}${standing ? '; approving also allows later scripts of this kind' : ''}] in ${record.workspace}: ${script}`,
+            { workspace: record.workspace, script }, approvalId, SHELL_SCRIPT_CHARS + 600, standing ? reasons : undefined);
         } catch (error) {
           // A new request (not a repeat that is still waiting) is announced to the monitor so the owner sees it at once.
-          if (error instanceof ApprovalRequired && !approvalId) {
+          if (error instanceof ApprovalRequired && !approvalId && !error.reused) {
             publish({ type: 'approval.requested', at: now(), id: error.approval.id, origin: this.origin, action: 'shell', detail: error.approval.detail.slice(0, EVENT_TEXT_CHARS),
-              sessionId: record.id, ...this.contextOf(record), reasons: verdict.reasons, standing: verdict.standing });
+              sessionId: record.id, ...this.contextOf(record), reasons, standing });
           }
           throw error;
         }
-        if (verdict.standing) recordGrants(this.db, this.origin, verdict.reasons, used);
+        if (standing) recordGrants(this.db, this.origin, reasons, used);
         tag = 'shell:run-approved';
       }
     }

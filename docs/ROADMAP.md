@@ -28,6 +28,29 @@ ChatGPT is the primary intelligence and orchestration engine. NAS Agent Pro is i
 
 Tracks C and D start only after the core is stable. "Stable" means: the event interface in this file exists and is tested, a real ChatGPT conversation has driven a task through the relay, reboot recovery of the scheduled task is verified, and typecheck, lint, build and tests pass on `develop`. UI work must not change daemon behaviour or block core tasks.
 
+## Release map (owner, 2026-12-11)
+
+| Version | Scope |
+|---|---|
+| `v0.4.2` | Stability: device permissions and first-run wizard, desktop control, native approval window, emergency stop, ChatGPT plugin identity, signed updates, website. |
+| `v0.5.0` | Smart Permissions & Approval Center (below). An architectural change to the approval system, so it ships separately and only after `v0.4.2` is stable. |
+| `v0.5.x` | Fixes and refinements. |
+
+## Track E — Smart Permissions & Approval Center (target `v0.5.0`, not started; owner brief of 2026-12-11)
+
+Goal: fewer needless approval prompts without weakening local control. Not a switch that removes approvals or protections. A PowerShell call that only reads reference files must not raise the same prompt as one that changes the system, so risk is classified from the operation itself (arguments, target paths, scope), never from the tool name alone.
+
+Approval modes: **Strict** (ask for everything that needs authorization), **Trusted Workspace** (low-risk operations inside approved folders run automatically), **Smart Approval** (recommended default: safe operations run, sensitive ones ask), **Session Trust** (named operations trusted for one approved work session).
+
+Work items:
+1. **Permission Center screen**: effective permissions as the engine enforces them (not form settings) for file read, write inside approved folders, projects, Git, terminal, applications, desktop control, and each connected MCP client.
+2. **Smart Approval engine**: classifies by nature, scope and risk. Always explicit: sensitive operations, permission changes, secret access, system-affecting changes.
+3. **Approval window**: Allow Once, Deny, Remember Decision, Allow for This Session, Manage Permissions, each only where it fits the operation. Remembered decisions are narrowly scoped, listed in the app, and revocable.
+4. **Trust management** by device, user, MCP client, project, folder, operation type and duration. Trust never moves between devices; a remote client cannot grant itself more.
+5. **Safety and audit** unchanged: Emergency Stop, immediate revocation, activity log, sensitive-path protection, device isolation, deny on timeout. Every automatic execution is logged with the reason and the policy that allowed it.
+
+Acceptance: fewer needless prompts; repeated safe operations run without interruption; approved permissions apply at once; trust can be revoked; sensitive operations never run without the required approval; engine, UI and integration tests pass; no regression in the approval window or the emergency stop. Ships under `RELEASE_POLICY.md` as its own SemVer release.
+
 ## Track B — open-source evolution (owner brief of 2026-11-24)
 
 Original goal (superseded on 2026-11-24 by the direction at the top of this file): an independent agent platform that can stand in for Codex and Claude Code. What remains valid: reuse proven open-source parts for execution capabilities instead of rewriting them. Status after the direction change — Goose, OpenHands: cancelled. Cline, Eigent, Hermes Agent, AionUi, Agent TARS, Agent S, Open Interpreter: not pursued as engines; ideas only. OpenCode: integrated, frozen. Playwright MCP: integrated. UFO, Cua: computer control only. OpenClaw: its installed llama-server and model are reused for the optional local provider; OpenClaw itself is not modified.

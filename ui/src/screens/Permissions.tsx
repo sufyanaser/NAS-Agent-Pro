@@ -17,8 +17,9 @@ type HistoryEntry = { at: string; origin: string; tool: string; detail: string }
 
 /** The engine's standing approval rules (cli.js desktop-grants); anything malformed is left out. */
 function parseRules(output: string): Rule[] {
-  const value: unknown = JSON.parse(output || '[]');
-  return (Array.isArray(value) ? value : []).flatMap((row): Rule[] => {
+  const value: unknown = JSON.parse(output);
+  if (!Array.isArray(value)) throw new Error('Invalid approval rules response');
+  return value.flatMap((row): Rule[] => {
     if (row === null || typeof row !== 'object') return [];
     const r = row as Record<string, unknown>;
     if ((r.origin !== 'local' && r.origin !== 'remote') || typeof r.reason !== 'string' || typeof r.grantedAt !== 'string') return [];
@@ -79,13 +80,16 @@ export function Permissions(): ReactNode {
   };
 
   const [rules, setRules] = useState<Rule[] | null>(null);
+  const [rulesError, setRulesError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[] | null>(null);
   const loadRules = useCallback((): void => {
     if (!bridge) return;
+    const fail = (message: string): void => { setRules(null); setRulesError(message); };
     void bridge.control({ method: 'approval-rules' }).then((reply) => {
-      if (!reply.ok) { setNote({ kind: 'error', text: reply.error }); return; }
-      try { setRules(parseRules(reply.value.output)); } catch { setRules([]); }
-    });
+      if (!reply.ok) { fail(reply.error); return; }
+      try { setRules(parseRules(reply.value.output)); setRulesError(null); }
+      catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+    }).catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
   }, [bridge]);
   useEffect(() => { loadRules(); }, [loadRules]);
   const loadHistory = (): void => {
@@ -113,9 +117,8 @@ export function Permissions(): ReactNode {
   const isApproved = view?.source === 'approved';
   const isLockdown = view?.source === 'lockdown' || view?.lockdown === true || running?.source === 'lockdown' || running?.lockdown === true;
   const lockdownReason = view?.error ?? running?.error ?? '';
-  const syncedApproved = !!view && isApproved && (
-    (running?.source === 'approved' && running.digest === view.digest) ||
-    (view.runningDigest !== null && view.runningDigest === view.digest)
+  const syncedApproved = !!view && isApproved && state.link === 'online' && (
+    running ? running.source === 'approved' && running.digest === view.digest : view.runningDigest === view.digest
   );
   const restartPending = !!view && !isLockdown && (
     (isApproved && (state.link !== 'online' || (running !== undefined && !syncedApproved))) ||
@@ -144,7 +147,7 @@ export function Permissions(): ReactNode {
           <ul className="tool-list">
             {roots.map((folder) => (
               <li key={`${targetScope}-${kind}-${folder}`} className="row">
-                <bdi className="ltr mono grow">{folder}</bdi>
+                <bdi className="ltr mono grow" style={{ overflowWrap: 'anywhere' }}>{folder}</bdi>
                 <button
                   type="button"
                   className="btn btn-ghost"
@@ -213,14 +216,14 @@ export function Permissions(): ReactNode {
               <h2 id="perm-proposal">{t('permissions.proposal')}</h2>
               <p className="muted">{t('permissions.proposalFrom')}<bdi className="ltr mono">{view.proposal.source}</bdi>{view.proposal.createdAt ? ` · ${dateTime(view.proposal.createdAt)}` : ''}</p>
               {view.proposal.diff.length === 0 ? <p className="muted">{t('permissions.noChanges')}</p> : (
-                <ul className="tool-list">{view.proposal.diff.map((line) => <li key={line} dir="ltr" className="mono">{line}</li>)}</ul>
+                <ul className="tool-list">{view.proposal.diff.map((line) => <li key={line} dir="ltr" className="mono" style={{ overflowWrap: 'anywhere' }}>{line}</li>)}</ul>
               )}
               {view.proposal.errors.length > 0 || unackedBroad.length > 0 ? (
                 <div className="notice stack-top">
                   <strong>{t('permissions.problems')}</strong>
                   <ul>
                     {view.proposal.errors.map((error) => <li key={error} dir="ltr">{error}</li>)}
-                    {unackedBroad.map((folder) => <li key={`broad-${folder}`} dir="ltr">{`${t('permissions.broadUnacknowledged')}${folder}`}</li>)}
+                    {unackedBroad.map((folder) => <li key={`broad-${folder}`}>{t('permissions.broadUnacknowledged')}<bdi dir="ltr" style={{ overflowWrap: 'anywhere' }}>{folder}</bdi></li>)}
                   </ul>
                 </div>
               ) : null}
@@ -281,9 +284,18 @@ export function Permissions(): ReactNode {
           </section>
 
           <section className="card" aria-labelledby="perm-rules">
-            <h2 id="perm-rules">{t('permissions.rules')}</h2>
+            <div className="row">
+              <h2 id="perm-rules" className="grow">{t('permissions.rules')}</h2>
+              <button type="button" className="btn btn-ghost" disabled={busy || (rules === null && rulesError === null)} onClick={() => { setRules(null); setRulesError(null); loadRules(); }}>{t('permissions.rulesRefresh')}</button>
+            </div>
             <p className="muted">{t('permissions.rulesHint')}</p>
-            {rules === null ? <p className="muted" role="status">{t('permissions.loading')}</p> : rules.length === 0 ? <p className="muted">{t('permissions.rulesNone')}</p> : (
+            {rulesError !== null ? <p className="notice" role="status">{t('permissions.rulesUnavailable')}: {rulesError}</p> : rules === null ? <p className="muted" role="status">{t('permissions.loading')}</p> : (
+              <div className="row" aria-live="polite">
+                <Badge tone={rules.some((rule) => !rule.expired) ? 'ok' : 'idle'}>{t('permissions.rulesActive')}: {rules.filter((rule) => !rule.expired).length}</Badge>
+                <Badge tone="idle">{t('permissions.rulesExpired')}: {rules.filter((rule) => rule.expired).length}</Badge>
+              </div>
+            )}
+            {rulesError === null && rules !== null && (rules.length === 0 ? <p className="muted">{t('permissions.rulesNone')}</p> : (
               <ul className="tool-list">
                 {rules.map((rule) => {
                   const key = `${rule.origin}-${rule.reason}`;
@@ -316,7 +328,7 @@ export function Permissions(): ReactNode {
                   );
                 })}
               </ul>
-            )}
+            ))}
           </section>
 
           <section className="card" aria-labelledby="perm-history">

@@ -63,10 +63,14 @@ export function updateSpec(projectRoot: string, configPath: string, command: 'up
   return { command: node, args: [cliPathOf(projectRoot), command, ...extra, '--config', configPath], timeoutMs: command === 'update-apply' ? 120_000 : 30_000 };
 }
 
+export function installedAppsSpec(projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec {
+  return { command: node, args: [cliPathOf(projectRoot), 'desktop-installed-apps', '--config', configPath], timeoutMs: 45_000 };
+}
+
 /** Runs one fixed program and returns its standard output (bounded), or what it reported on failure. */
 export function runFixed(spec: ControlSpec, maxChars = 8_000): Promise<ApiReply<{ output: string }>> {
   return new Promise((resolve) => {
-    execFile(spec.command, spec.args, { timeout: spec.timeoutMs ?? 15_000, windowsHide: true, maxBuffer: 256 * 1024 }, (error, stdout, stderr) => {
+    execFile(spec.command, spec.args, { timeout: spec.timeoutMs ?? 15_000, windowsHide: true, maxBuffer: Math.max(256 * 1024, maxChars * 2) }, (error, stdout, stderr) => {
       if (error) resolve({ ok: false, error: (String(stderr).trim() || error.message).replace(/^Error: /, '').slice(0, 400) });
       else resolve({ ok: true, value: { output: String(stdout).trim().slice(0, maxChars) } });
     });
@@ -165,9 +169,12 @@ export interface SetupProbes {
   updateCheck?(): Promise<ApiReply<{ output: string }>>;
   updatePolicy?(policy: string): Promise<ApiReply<{ output: string }>>;
   updateApply?(): Promise<ApiReply<{ output: string }>>;
+  installedApps?(): Promise<ApiReply<{ output: string }>>;
 }
 
-export function createProbes(projectRoot: string, configPath: () => string): SetupProbes {
+export type IconResolver = (filePath: string) => Promise<string | null>;
+
+export function createProbes(projectRoot: string, configPath: () => string, resolveIcon?: IconResolver): SetupProbes {
   return {
     config: () => readConfigFlags(configPath(), projectRoot),
     remoteStatus: () => {
@@ -204,6 +211,28 @@ export function createProbes(projectRoot: string, configPath: () => string): Set
       const cli = cliPathOf(projectRoot);
       if (!existsSync(cli)) return Promise.resolve({ ok: false, error: `The daemon command line was not found at ${cli}.` });
       return runFixed(updateSpec(projectRoot, configPath(), 'update-apply'));
+    },
+    installedApps: async () => {
+      const cli = cliPathOf(projectRoot);
+      if (!existsSync(cli)) return { ok: false, error: `The daemon command line was not found at ${cli}.` };
+      const reply = await runFixed(installedAppsSpec(projectRoot, configPath()), 2 * 1024 * 1024);
+      if (!reply.ok || !resolveIcon) return reply;
+      try {
+        const parsed = JSON.parse(reply.value.output) as { apps?: Array<Record<string, unknown>>; error?: string };
+        if (Array.isArray(parsed.apps)) {
+          const limit = Math.min(parsed.apps.length, 150);
+          await Promise.all(parsed.apps.slice(0, limit).map(async (item) => {
+            const target = typeof item.iconPath === 'string' ? item.iconPath : (typeof item.exePath === 'string' ? item.exePath : null);
+            if (!target) return;
+            try {
+              const dataUrl = await resolveIcon(target);
+              if (dataUrl) item.iconDataUrl = dataUrl;
+            } catch { /* fallback icon in UI */ }
+          }));
+          return { ok: true, value: { output: JSON.stringify(parsed) } };
+        }
+      } catch { /* return raw output for parser error reporting */ }
+      return reply;
     },
     scheduledTask: () => (process.platform === 'win32' ? runFixed(scheduledTaskSpec()) : Promise.resolve({ ok: false, error: 'The Windows task scheduler exists on Windows only.' })),
   };

@@ -1,9 +1,14 @@
 // Standing approval rules: one rule can be withdrawn, a rule can carry a time limit, an expired rule asks again, a new approval renews it,
 // and rules saved before time limits existed keep standing.
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { ApprovalRequired, decideApproval, listApprovals, takeApproval } from '../src/desktop-guard.js';
 import { hasGrants, listGrants, recordGrants, revokeGrant, revokeGrants, setGrantExpiry } from '../src/shell.js';
+import { openStore } from '../src/store.js';
 
 const DELETE = 'deletes recursively, by force or by wildcard';
 const REGISTRY = 'changes the registry';
@@ -48,4 +53,68 @@ test('only a sensible time limit is accepted', () => {
   recordGrants(db, 'remote', [DELETE], 'a');
   for (const hours of [0, -1, 1.5, 24 * 365 + 1]) assert.throws(() => setGrantExpiry(db, 'remote', DELETE, hours), /time limit/);
   assert.equal(setGrantExpiry(db, 'remote', 'no such rule', 24), 0);
+});
+
+test('takeApproval deduplicates pending requests for the same operation and consumes an existing approved request once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nas-approval-dedup-'));
+  const db = openStore(dir);
+  try {
+    let firstId = '';
+    try {
+      takeApproval(db, 'remote', 'shell', 'delete dist', { workspace: 'G:\\proj\\a', script: 'rm -rf dist' }, undefined, 200, [DELETE]);
+      assert.fail('expected ApprovalRequired');
+    } catch (error) {
+      assert.ok(error instanceof ApprovalRequired);
+      assert.equal(error.reused, false);
+      firstId = error.approval.id;
+    }
+    // Retrying the exact same request while pending reuses the same approval ID and never inserts a duplicate row.
+    try {
+      takeApproval(db, 'remote', 'shell', 'delete dist', { workspace: 'G:\\proj\\a', script: 'rm -rf dist' }, undefined, 200, [DELETE]);
+      assert.fail('expected ApprovalRequired');
+    } catch (error) {
+      assert.ok(error instanceof ApprovalRequired);
+      assert.equal(error.reused, true);
+      assert.equal(error.approval.id, firstId);
+    }
+    assert.equal(listApprovals(db, true).length, 1);
+
+    // Approving immediately records the standing rule and lets a retry without approvalId consume the approved row once.
+    decideApproval(db, firstId, true);
+    assert.equal(hasGrants(db, 'remote', [DELETE]), true, 'standing rule saved immediately on approval');
+    const consumed = takeApproval(db, 'remote', 'shell', 'delete dist', { workspace: 'G:\\proj\\a', script: 'rm -rf dist' });
+    assert.equal(consumed, firstId);
+  } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('standing rules persist across database reopen (restart) while sensitive approvals never become standing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nas-approval-persist-'));
+  try {
+    const db1 = openStore(dir);
+    let standingId = '';
+    let sensitiveId = '';
+    try {
+      takeApproval(db1, 'remote', 'shell', 'delete dist', { script: 'rm -rf dist' }, undefined, 200, [DELETE]);
+    } catch (error) {
+      assert.ok(error instanceof ApprovalRequired);
+      standingId = error.approval.id;
+    }
+    try {
+      takeApproval(db1, 'remote', 'shell', 'read .env', { script: 'Get-Content .env' }, undefined, 200, undefined);
+    } catch (error) {
+      assert.ok(error instanceof ApprovalRequired);
+      sensitiveId = error.approval.id;
+    }
+    decideApproval(db1, standingId, true);
+    decideApproval(db1, sensitiveId, true);
+    db1.close();
+
+    // Simulate daemon restart by reopening the SQLite store from disk.
+    const db2 = openStore(dir);
+    try {
+      assert.equal(hasGrants(db2, 'remote', [DELETE]), true, 'standing rule restored after restart');
+      assert.equal(hasGrants(db2, 'local', [DELETE]), false, 'origin scope respected');
+      assert.equal(listGrants(db2).length, 1, 'sensitive approval never became a standing rule');
+    } finally { db2.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

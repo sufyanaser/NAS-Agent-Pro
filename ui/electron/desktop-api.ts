@@ -55,7 +55,7 @@ export async function handleDesktopRequest(request: DesktopRequest, call: CallTo
 /** The daemon command line for Developer Mode's own two words only (status, on), with --config first. Used by the main process after the owner chose the folder. */
 export function devModeSpec(args: string[], projectRoot: string, configPath: string, node = process.env.NAS_AGENT_NODE ?? 'node'): ControlSpec | null {
   if (args[0] !== 'dev-mode' || (args[1] !== 'status' && args[1] !== 'on')) return null;
-  return { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000 };
+  return { command: node, args: [daemonCliOf(projectRoot), '--config', configPath, ...args], timeoutMs: 15_000, maxOutput: 64 * 1024 };
 }
 
 /**
@@ -83,6 +83,9 @@ export function permissionsSpec(args: string[], projectRoot: string, configPath:
   let ok = false;
   switch (action) {
     case 'status': case 'discard': case 'revoke': ok = rest.length === 0; break;
+    case 'app':
+      ok = rest.length === 2 && /^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i.test(rest[0] ?? '') && (rest[1] === 'observe' || rest[1] === 'interact' || rest[1] === 'remove');
+      break;
     case 'tool': ok = rest.length === 2 && TOOLS_ARG.includes(rest[0] ?? '') && (rest[1] === 'on' || rest[1] === 'off'); break;
     case 'root': {
       const [first, second, folder, flag, scope] = rest;

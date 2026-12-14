@@ -43,6 +43,11 @@ const NEEDS_APPROVAL: readonly (readonly [RegExp, string, boolean])[] = [
 
 const normalise = (value: string): string => value.toLowerCase().replace(/\//g, '\\').replace(/\\+/g, '\\');
 
+/** Owner-selected mode can only restrict existing authorization; it never widens paths, tools or protected operations. */
+export function shellApprovalMode(config: Config): NonNullable<NonNullable<Config['shell']>['approvalMode']> {
+  return config.shell?.approvalMode ?? 'project'; // preserve existing installations
+}
+
 /** Decides what happens to a script before anything runs. */
 export function classifyScript(config: Config, script: string): ShellVerdict {
   const flat = normalise(script);

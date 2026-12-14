@@ -1,3 +1,7 @@
+# NAS Agent Pro 0.4.4 candidate | 2026-12-14
+
+C1 develop integration pending commit. C2 PASS. C3 fresh install pending. C4 PASS audits and scan. C5 PASS locally. C6-C13 NOT VERIFIED on this candidate. C14 in progress. Do not reuse earlier release evidence for this build.
+
 # NAS Agent Pro 0.4.2 — 2026-12-12 release branch
 
 - C1 release/0.4.2 cut from local develop 6656059. Only the test branch was pushed.
