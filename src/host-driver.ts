@@ -81,12 +81,15 @@ function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
 type Target = { name?: string; automationId?: string; controlType?: string };
 
 /** The ComputerDriver on the persistent desktop host. One host serves this driver and the desktop tools; its queue keeps their calls apart. */
-export function hostDriver(host: HostLike, config: Config): ComputerDriver {
-  const input = new InputControl(host, config);
-  const stop = stopFile(config.stateDir);
+export function hostDriver(host: HostLike, configOrGetter: Config | (() => Config)): ComputerDriver {
+  const getConfig = typeof configOrGetter === 'function' ? configOrGetter : () => configOrGetter;
+  const input = new InputControl(host, getConfig());
 
   return {
     async run(step: ComputerAction, allowedApps: string[], signal: AbortSignal): Promise<Record<string, unknown>> {
+      const config = getConfig();
+      input.updateConfig(config);
+      const stop = stopFile(config.stateDir);
       /** Every host call: the stop and the cancellation first, then the call itself. */
       const call = <T>(work: () => Promise<T>): Promise<T> => {
         signal.throwIfAborted();

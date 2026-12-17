@@ -1,3 +1,9 @@
+# NAS Agent Pro v0.4.7 — Release Validation | 2026-12-17
+
+- Branch: `develop`.
+- Code gates: PASS (`npm run typecheck`, `npm run lint`, `npm test` 353/353, `npm --prefix ui run verify` 575/575 + build, `check-version-sync.mjs --require-build-info`).
+- Live Windows 11 acceptance (11/11): PASS — `Correct Executable Detection` (`Adobe Creative Cloud` -> `creative cloud.exe`, `Adobe Photoshop` -> `photoshop.exe`, `Brave` -> `brave.exe`, `Google Chrome` -> `chrome.exe`, `Visual Studio Code` -> `code.exe`), `No Secondary Approval Required`, `None -> View`, `None -> Interact`, `View -> Interact`, `Interact -> View`, `Interact -> None`, `Live Permission Reload`, `MCP Capabilities Synchronization`, `Immediate Access Revocation`, and `Persistence After Restart`.
+
 # NAS Agent Pro v0.4.6 — Release Validation | 2026-12-17
 
 - Branch: `develop` (fast-forwarded from v0.4.5 `509b628`).

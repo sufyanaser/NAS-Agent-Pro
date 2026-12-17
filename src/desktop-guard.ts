@@ -232,7 +232,9 @@ export function tierOfStep(action: string): DesktopTier {
 }
 
 export class DesktopGuard {
-  constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly isHalted?: () => boolean) { ensureApprovalTable(db); }
+  constructor(private config: Config, private readonly db: DatabaseSync, private readonly isHalted?: () => boolean) { ensureApprovalTable(db); }
+
+  updateConfig(next: Config): void { this.config = next; }
 
   get stateDir(): string { return this.config.stateDir; }
   stop(): StopState { return readStop(this.config.stateDir); }

@@ -38,7 +38,9 @@ export function rectOnDisplay(size: { width: number; height: number }, display: 
 }
 
 export class WindowManager {
-  constructor(private readonly host: HostLike, private readonly config: Config) {}
+  constructor(private readonly host: HostLike, private config: Config) {}
+
+  updateConfig(next: Config): void { this.config = next; }
 
   private get allowedApps(): string[] { return this.config.computerUse?.enabled ? this.config.computerUse.allowedApps : []; }
   private get launchPaths(): Record<string, string> { return this.config.computerUse?.launchPaths ?? {}; }

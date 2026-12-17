@@ -9,7 +9,7 @@ import { loadConfig } from '../src/config.js';
 import { Ledger } from '../src/ledger.js';
 import { createNasMcpServer } from '../src/mcp-server.js';
 import { ExecutionPolicy, remotePolicy } from '../src/policy.js';
-import { approveProposal, editPolicy, extractPolicy, stageProposal } from '../src/permissions.js';
+import { applyAppPermissionDirect, approveProposal, editPolicy, extractPolicy, stageProposal } from '../src/permissions.js';
 import { createWorkbenches, featureNames } from '../src/workbench.js';
 import { McpHub } from '../src/mcp-hub.js';
 import { builtinPlaywrightConfig } from '../src/builtin-browser.js';
@@ -142,6 +142,76 @@ test('approved desktop apps + interactive.computer expose interactive.computer=t
       assert.deepEqual(caps.computerUse, ['notepad.exe', 'chrome.exe']);
       assert.deepEqual(caps.desktopTiers, { 'notepad.exe': 'interact', 'chrome.exe': 'observe' });
       assert.ok(featureNames(benches.remote).includes('computer'));
+    } finally {
+      await client.close();
+      await server.close();
+      await benches.close();
+      ledger.close();
+    }
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('one-click applyAppPermissionDirect + syncDesktopPolicy transitions None -> View -> Interact -> View -> None live without restart', async () => {
+  const fx = makeFixture();
+  try {
+    const ctx = { stateDir: fx.state, configPath: fx.configPath, protectedPaths: [] };
+    let live = loadConfig(fx.configPath);
+    const ledger = new Ledger(live.stateDir);
+    const localPol = new ExecutionPolicy(live, 'local');
+    const remPol = remotePolicy(live);
+    const benches = createWorkbenches(live, localPol, remPol);
+    const server = createNasMcpServer(ledger, remPol, { origin: 'remote', config: live, getConfig: () => live, workbench: benches.remote });
+    const client = new Client({ name: 'test-live-sync', version: '1.0.0' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const readCaps = async () => JSON.parse(((await client.callTool({ name: 'get_capabilities', arguments: {} })).content as { text: string }[])[0]!.text) as {
+      computerUse: string[];
+      desktopTiers: Record<string, string>;
+      desktopRestartRequired: boolean;
+      interactive: { computer: boolean; orchestrator: boolean };
+    };
+    try {
+      // Initially None
+      let caps = await readCaps();
+      assert.equal(caps.interactive.computer, false);
+      assert.deepEqual(caps.computerUse, []);
+
+      // None -> Observe
+      applyAppPermissionDirect(ctx, fx.baseRaw, 'photoshop.exe', 'observe', 'ui');
+      live = loadConfig(fx.configPath);
+      assert.equal(benches.syncDesktopPolicy(live), true);
+      caps = await readCaps();
+      assert.equal(caps.interactive.computer, true);
+      assert.equal(caps.desktopRestartRequired, false);
+      assert.deepEqual(caps.computerUse, ['photoshop.exe']);
+      assert.deepEqual(caps.desktopTiers, { 'photoshop.exe': 'observe' });
+
+      // Observe -> Interact (direct upgrade, no remove-first!)
+      applyAppPermissionDirect(ctx, fx.baseRaw, 'photoshop.exe', 'interact', 'ui');
+      live = loadConfig(fx.configPath);
+      assert.equal(benches.syncDesktopPolicy(live), true);
+      caps = await readCaps();
+      assert.equal(caps.interactive.computer, true);
+      assert.equal(caps.desktopRestartRequired, false);
+      assert.deepEqual(caps.desktopTiers, { 'photoshop.exe': 'interact' });
+
+      // Interact -> Observe
+      applyAppPermissionDirect(ctx, fx.baseRaw, 'photoshop.exe', 'observe', 'ui');
+      live = loadConfig(fx.configPath);
+      assert.equal(benches.syncDesktopPolicy(live), true);
+      caps = await readCaps();
+      assert.deepEqual(caps.desktopTiers, { 'photoshop.exe': 'observe' });
+
+      // Observe -> None (immediate revocation)
+      applyAppPermissionDirect(ctx, fx.baseRaw, 'photoshop.exe', 'remove', 'ui');
+      live = loadConfig(fx.configPath);
+      assert.equal(benches.syncDesktopPolicy(live), true);
+      caps = await readCaps();
+      assert.equal(caps.interactive.computer, false);
+      assert.equal(caps.desktopRestartRequired, false);
+      assert.deepEqual(caps.computerUse, []);
     } finally {
       await client.close();
       await server.close();

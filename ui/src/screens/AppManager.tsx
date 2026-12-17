@@ -17,14 +17,6 @@ function effectiveTierOf(view: PermissionsView | null, exe: string): string | nu
   return view.effective.desktopTiers[low] ?? 'observe';
 }
 
-function stagedTierOf(view: PermissionsView | null, exe: string): string | null | undefined {
-  if (!view?.proposal) return undefined;
-  const low = exe.toLowerCase();
-  const allowed = view.proposal.summary.desktopApps.some((item) => item.toLowerCase() === low);
-  if (!allowed) return null;
-  return view.proposal.summary.desktopTiers[low] ?? 'observe';
-}
-
 export function AppManager(): ReactNode {
   const { request, bridge, state, t } = useApp();
   const [report, setReport] = useState<InstalledAppsReport | null>(null);
@@ -112,28 +104,10 @@ export function AppManager(): ReactNode {
   const remoteDesktopEnabled = working?.tools.computer === true;
   const remoteDesktopActive = remoteDesktopEnabled && localDesktopReady;
 
-  const stageApp = (exe: string, tier: AppTierAction): void => {
+  const applyApp = (exe: string, tier: AppTierAction): void => {
     if (!bridge || busy) return;
     setBusy(true); setNote(null);
-    void bridge.control({ method: 'permissions-app', name: exe, tier }).then((reply) => {
-      setBusy(false);
-      takePermissions(reply);
-    });
-  };
-
-  const approveProposal = (): void => {
-    if (!bridge || busy || !view?.proposal) return;
-    setBusy(true); setNote(null);
-    void bridge.control({ method: 'permissions-approve', digest: view.proposal.digest }).then((reply) => {
-      setBusy(false);
-      takePermissions(reply);
-    });
-  };
-
-  const discardProposal = (): void => {
-    if (!bridge || busy) return;
-    setBusy(true); setNote(null);
-    void bridge.control({ method: 'permissions-discard' }).then((reply) => {
+    void bridge.control({ method: 'permissions-app-apply', name: exe, tier }).then((reply) => {
       setBusy(false);
       takePermissions(reply);
     });
@@ -153,23 +127,13 @@ export function AppManager(): ReactNode {
   const statusBadge = (item: InstalledAppItem): ReactNode => {
     if (item.denied || item.notRequestable) return <Badge tone="bad">{t('settings.appManager.restricted')}</Badge>;
     const effective = effectiveTierOf(view, item.exe);
-    const staged = stagedTierOf(view, item.exe);
-    if (staged !== undefined && staged !== effective) {
-      return (
-        <Badge tone="warn">
-          {staged === null ? t('settings.appManager.pendingRemove') : t(`settings.appManager.pending.${staged}` as 'settings.appManager.pending.observe')}
-        </Badge>
-      );
-    }
-    if (effective) return <Badge tone="ok">{t(`settings.appManager.tier.${effective}` as 'settings.appManager.tier.observe')}</Badge>;
+    if (effective === 'observe') return <Badge tone="info">{t('settings.appManager.tier.observe')}</Badge>;
+    if (effective) return <Badge tone="ok">{t(`settings.appManager.tier.${effective}` as 'settings.appManager.tier.interact')}</Badge>;
     return <Badge tone="idle">{t('settings.appManager.notAllowed')}</Badge>;
   };
 
   const selectedEffective = selected ? effectiveTierOf(view, selected.exe) : null;
-  const selectedStaged = selected ? stagedTierOf(view, selected.exe) : undefined;
-  const selectedCurrent = selectedStaged !== undefined ? selectedStaged : selectedEffective;
   const restrictedSelected = selected ? (selected.denied || selected.notRequestable) : false;
-  const observeLocked = selectedCurrent === 'observe';
 
   return (
     <section className="card" aria-labelledby="set-app-manager">
@@ -211,6 +175,7 @@ export function AppManager(): ReactNode {
           </button>
         </div>
       ) : null}
+      {busy ? <p className="muted stack-top" role="status">{t('permissions.working')}</p> : null}
       {note ? <p className="notice stack-top" role={note.kind === 'error' ? 'alert' : 'status'}>{note.text}</p> : null}
       {appsError ? <p className="notice stack-top" data-tone="warn" role="alert">{appsError}</p> : null}
 
@@ -276,56 +241,33 @@ export function AppManager(): ReactNode {
           {restrictedSelected ? (
             <p className="muted">{t('settings.appManager.restrictedHint')}</p>
           ) : (
-            <>
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy || !bridge || !view || isLockdown}
-                  onClick={() => stageApp(selected.exe, 'observe')}
-                >
-                  {t('permissions.appObserve')}
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy || !bridge || !view || isLockdown || observeLocked}
-                  title={observeLocked ? t('settings.appManager.removeFirstHint') : undefined}
-                  onClick={() => stageApp(selected.exe, 'interact')}
-                >
-                  {t('permissions.appInteract')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={busy || !bridge || !view || isLockdown || selectedCurrent === null}
-                  onClick={() => stageApp(selected.exe, 'remove')}
-                >
-                  {t('settings.appManager.revoke')}
-                </button>
-              </div>
-              {observeLocked ? <p className="muted">{t('settings.appManager.removeFirstHint')}</p> : null}
-            </>
+            <div className="row">
+              <button
+                type="button"
+                className={selectedEffective === 'observe' ? 'btn btn-primary' : 'btn'}
+                disabled={busy || !bridge || !view || isLockdown}
+                onClick={() => applyApp(selected.exe, 'observe')}
+              >
+                {t('permissions.appObserve')}
+              </button>
+              <button
+                type="button"
+                className={selectedEffective === 'interact' || selectedEffective === 'manage' ? 'btn btn-primary' : 'btn'}
+                disabled={busy || !bridge || !view || isLockdown}
+                onClick={() => applyApp(selected.exe, 'interact')}
+              >
+                {t('permissions.appInteract')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy || !bridge || !view || isLockdown || selectedEffective === null}
+                onClick={() => applyApp(selected.exe, 'remove')}
+              >
+                {t('settings.appManager.revoke')}
+              </button>
+            </div>
           )}
-        </div>
-      ) : null}
-
-      {view?.proposal ? (
-        <div className="notice stack stack-top" role="status">
-          <strong>{t('permissions.proposal')}</strong>
-          {view.proposal.diff.length > 0 ? (
-            <ul className="tool-list">{view.proposal.diff.map((line) => <li key={line} dir="ltr" className="mono">{line}</li>)}</ul>
-          ) : (
-            <p className="muted">{t('permissions.noChanges')}</p>
-          )}
-          <div className="row">
-            <button type="button" className="btn btn-primary" disabled={busy || view.proposal.errors.length > 0} onClick={approveProposal}>
-              {t('permissions.approve')}
-            </button>
-            <button type="button" className="btn btn-ghost" disabled={busy} onClick={discardProposal}>
-              {t('permissions.discard')}
-            </button>
-          </div>
         </div>
       ) : null}
     </section>

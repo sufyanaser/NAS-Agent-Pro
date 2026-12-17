@@ -198,9 +198,16 @@ export class ComputerFacade implements DesktopGate {
   private generation = 0;
   private readonly activeRuns = new Set<AbortController>();
   private readonly guard: DesktopGuard;
-  constructor(private readonly config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision,
+  constructor(private config: Config, private readonly db: DatabaseSync, private readonly driver: ComputerDriver = windowsDriver, private readonly vision?: Vision,
     private readonly windows?: WindowManager, private readonly input?: InputControl, private readonly host?: HostLike,
     private readonly options?: ComputerFacadeOptions) { this.guard = new DesktopGuard(config, db, options?.isHalted); }
+
+  updateConfig(next: Config): void {
+    this.config = next;
+    this.guard.updateConfig(next);
+    this.windows?.updateConfig(next);
+    this.input?.updateConfig(next);
+  }
 
   cancelActive(): void {
     this.generation += 1;
@@ -492,7 +499,9 @@ export class ComputerFacade implements DesktopGate {
 
 /** Tools over captures from any source (desktop or browser); registered once per connection that has either. */
 export class VisionFacade {
-  constructor(readonly vision: Vision, readonly host: HostLike, private readonly db: DatabaseSync, private readonly config?: Config, private readonly isHalted?: () => boolean, private readonly isPolicyCurrent?: () => boolean) {}
+  constructor(readonly vision: Vision, readonly host: HostLike, private readonly db: DatabaseSync, private config?: Config, private readonly isHalted?: () => boolean, private readonly isPolicyCurrent?: () => boolean) {}
+
+  updateConfig(next: Config): void { this.config = next; }
 
   register(server: McpServer, origin: JobOrigin): void {
     server.registerTool('vision_view', {

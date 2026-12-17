@@ -143,13 +143,20 @@ function allPolicyRoots(policy: PermissionPolicy): string[] {
   ].filter((entry) => isAbsolute(entry));
 }
 
+export interface EditPolicyOptions {
+  /** True only for explicit local owner one-click app changes from trusted local UI/CLI. */
+  allowLocalUpgrade?: boolean;
+}
+
 /** One change to a copy of the policy. The window and the CLI build every proposal from these edits, never from free text. */
-export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit): PermissionPolicy {
+export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit, options: EditPolicyOptions = {}): PermissionPolicy {
   const next = clone(policy);
   if (edit.op === 'app') {
     const app = edit.name.toLowerCase();
     if (!next.computerUse && edit.tier !== 'remove') {
       next.computerUse = { enabled: true, allowedApps: [], manage: false, allowElevated: false };
+    } else if (next.computerUse && !next.computerUse.enabled && options.allowLocalUpgrade && edit.tier !== 'remove') {
+      next.computerUse.enabled = true;
     }
     const local = next.computerUse;
     if (!local?.enabled || !APP_NAME.test(app)) throw new Error('Enable desktop control locally and supply an executable name.');
@@ -168,10 +175,13 @@ export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit): Permissi
       if (apps.length === remaining.length) {
         local.allowedApps = [...apps, app];
         local.apps = { ...others(local.apps), [app]: edit.tier };
+      } else if (options.allowLocalUpgrade) {
+        local.apps = { ...others(local.apps), [app]: edit.tier };
       } else if (edit.tier === 'interact' && isObject(local.apps) && Object.entries(local.apps).some(([k,v]) => k.toLowerCase() === app && v === 'observe')) {
         throw new Error('The local application is limited to observation.');
       }
       desktop[app] = edit.tier;
+      if (options.allowLocalUpgrade) interactive.computer = true;
     }
     interactive.desktop = desktop;
     return next;
@@ -500,6 +510,42 @@ export function approveProposal(ctx: PolicyContext, base: unknown, digest: strin
   keepHistory(ctx.stateDir, record, now);
   writeJson(join(ctx.stateDir, PERMISSIONS_FILE), record);
   discardProposal(ctx.stateDir);
+  return record;
+}
+
+/**
+ * Immediate owner-authorized desktop application permission update from the trusted local PC UI/CLI.
+ * Validates the resulting policy, records audit history, and writes permissions.json atomically with
+ * no intermediate proposal or secondary confirmation step. Remote clients can never invoke this path.
+ */
+export function applyAppPermissionDirect(
+  ctx: PolicyContext,
+  base: unknown,
+  name: string,
+  tier: 'observe' | 'interact' | 'remove',
+  via: 'ui' | 'cli',
+  now = Date.now(),
+): ApprovedRecord {
+  const previous = readApproved(ctx.stateDir);
+  if (previous && 'error' in previous) {
+    throw new Error(`Permissions are in lockdown (${previous.error}). Review or reset permissions before changing app access.`);
+  }
+  const current = previous ? previous.policy : extractPolicy(base);
+  const next = editPolicy(current, { op: 'app', name, tier }, { allowLocalUpgrade: true });
+  const problems = policyProblems(next, { ...ctx, base });
+  if (problems.errors.length > 0) {
+    throw new Error(`Cannot apply application permission: ${problems.errors.join('; ')}`);
+  }
+  const record: ApprovedRecord = {
+    version: 1,
+    approvedAt: new Date(now).toISOString(),
+    approvedVia: via,
+    digest: policyDigest(next),
+    policy: next,
+  };
+  if (previous) keepHistory(ctx.stateDir, previous, now - 1);
+  keepHistory(ctx.stateDir, record, now);
+  writeJson(join(ctx.stateDir, PERMISSIONS_FILE), record);
   return record;
 }
 

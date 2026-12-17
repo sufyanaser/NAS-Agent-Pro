@@ -2,6 +2,12 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-17 | Antigravity | develop | v0.4.7 Immediate Desktop App Permission Activation
+
+- **Changed area:** `src/permissions.ts`, `src/cli.ts`, `src/desktop-guard.ts`, `src/window-manager.ts`, `src/input-control.ts`, `src/host-driver.ts`, `src/interactive.ts`, `src/workbench.ts`, `src/daemon.ts`, `src/app-probe.ts`, `ui/shared/permissions.ts`, `ui/electron/desktop-api.ts`, `ui/electron/permissions.ts`, `ui/src/components/Badge.tsx`, `ui/src/design/components.css`, `ui/src/screens/AppManager.tsx`, `test/app-manager.test.ts`, `test/browser-desktop-sync.test.ts`, `ui/test/renderer/app-manager.test.tsx`, version/changelog/status docs (`0.4.7`).
+- **Why:** App Manager required a redundant second "Review and approve" confirmation plus engine restart for local owner app permission clicks, blocked direct `Observe -> Interact` upgrades, and matched `Adobe Creative Cloud` to `creative cloud uninstaller.exe`.
+- **Checks:** PASS root typecheck, lint, `npm test` (353/353), UI verify (575/575 + build), live Windows 11 acceptance (11/11 scenarios across Brave, Google Chrome, Adobe Photoshop, Adobe Creative Cloud, Visual Studio Code).
+
 ## 2026-12-17 | Antigravity | develop | v0.4.6 Browser & Desktop Control Fix
 
 - **Changed area:** `src/builtin-browser.ts` (new), `src/permissions.ts`, `src/mcp-server.ts`, `src/workbench.ts`, `src/daemon.ts`, `ui/src/screens/AppManager.tsx`, `ui/src/screens/Permissions.tsx`, `test/browser-desktop-sync.test.ts` (new), version/changelog/status docs (`0.4.6`).

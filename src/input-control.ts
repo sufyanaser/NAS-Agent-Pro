@@ -116,7 +116,9 @@ export function checkInput(request: InputRequest): Record<string, unknown> {
 
 /** Client for the host's uia_find, uia_act and input actions. Every call names the applications permitted at the tier it needs. */
 export class InputControl {
-  constructor(private readonly host: HostLike, private readonly config: Config) {}
+  constructor(private readonly host: HostLike, private config: Config) {}
+
+  updateConfig(next: Config): void { this.config = next; }
 
   private get stopFile(): string { return stopFile(this.config.stateDir); }
 

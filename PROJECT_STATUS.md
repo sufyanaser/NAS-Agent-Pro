@@ -1,5 +1,12 @@
 # NAS Agent Pro — current status
 
+## 2026-12-17 | Antigravity | develop | v0.4.7 Immediate Desktop App Permission Activation
+
+- Implemented one-click immediate desktop application permission activation (`Observe`, `Interact`, `Revoke`) from the trusted local App Manager UI with zero secondary approval step (`applyAppPermissionDirect`, CLI `permissions app-apply`, Electron IPC `permissions-app-apply`, direct `Observe` ↔ `Interact` transitions).
+- Implemented zero-restart live desktop policy synchronization (`Workbenches.syncDesktopPolicy` + `updateConfig` on `DesktopGuard`, `WindowManager`, `InputControl`, `hostDriver`, `ComputerFacade`, `VisionFacade`) so approved apps become immediately controllable via Desktop Host, `get_capabilities`, `desktop_status`, and active 2NAS sessions.
+- Fixed Windows installed-app discovery (`src/app-probe.ts`) to exclude suffixed uninstallers/updaters/helpers and resolve real executables (`Adobe Creative Cloud` -> `creative cloud.exe` instead of `creative cloud uninstaller.exe`).
+- PASS: root typecheck, lint, `npm test` (353/353), UI verify (lint, typecheck, 575/575 vitest, build), live Windows 11 acceptance (11/11 across Brave, Chrome, Adobe Photoshop, Adobe Creative Cloud, and Visual Studio Code).
+
 ## 2026-12-17 | Antigravity | develop | v0.4.6 Browser & Desktop Control Fix
 
 Fixed browser and desktop control capability synchronization on installed copies:

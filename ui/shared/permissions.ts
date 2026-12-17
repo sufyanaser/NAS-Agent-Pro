@@ -16,6 +16,7 @@ export type PermissionsControl =
   | { method: 'permissions-status' }
   | { method: 'permissions-import' }                                                      // native file dialog for the earlier config.json
   | { method: 'permissions-app'; name: string; tier: 'observe' | 'interact' | 'remove' }
+  | { method: 'permissions-app-apply'; name: string; tier: 'observe' | 'interact' | 'remove' }
   | { method: 'permissions-tool'; name: PermissionTool; on: boolean }
   | { method: 'permissions-root-add'; kind: RootKind; scope?: RootScope }                 // native folder dialog; a broad folder needs a native acknowledgement
   | { method: 'permissions-root-remove'; kind: RootKind; folder: string; scope?: RootScope }
@@ -23,7 +24,7 @@ export type PermissionsControl =
   | { method: 'permissions-approve'; digest: string }                                     // native confirmation showing the difference
   | { method: 'permissions-revoke' };                                                     // native confirmation
 
-export const PERMISSIONS_METHODS = ['permissions-status', 'permissions-import', 'permissions-app', 'permissions-tool', 'permissions-root-add', 'permissions-root-remove', 'permissions-discard', 'permissions-approve', 'permissions-revoke'] as const;
+export const PERMISSIONS_METHODS = ['permissions-status', 'permissions-import', 'permissions-app', 'permissions-app-apply', 'permissions-tool', 'permissions-root-add', 'permissions-root-remove', 'permissions-discard', 'permissions-approve', 'permissions-revoke'] as const;
 
 export const MAX_FOLDER_PATH = 500;
 // eslint-disable-next-line no-control-regex -- the point is to refuse control characters in a path
@@ -57,9 +58,10 @@ export function validatePermissionsControl(value: unknown): PermissionsControl |
     case 'permissions-discard': return { method: 'permissions-discard' };
     case 'permissions-revoke': return { method: 'permissions-revoke' };
     case 'permissions-app':
+    case 'permissions-app-apply':
       return typeof raw.name === 'string' && /^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i.test(raw.name) &&
         (raw.tier === 'observe' || raw.tier === 'interact' || raw.tier === 'remove')
-        ? { method: 'permissions-app', name: raw.name, tier: raw.tier } : null;
+        ? { method: raw.method, name: raw.name, tier: raw.tier } : null;
     case 'permissions-tool':
       return (PERMISSION_TOOLS as readonly unknown[]).includes(raw.name) && typeof raw.on === 'boolean' ? { method: 'permissions-tool', name: raw.name as PermissionTool, on: raw.on } : null;
     case 'permissions-root-add': {

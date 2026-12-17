@@ -113,8 +113,9 @@ export class Daemon {
       this.options.log?.(`permissions reload skipped (config unreadable): ${error instanceof Error ? error.message : String(error)}`);
       return false;
     }
-    if (this.benches.invalidateDesktopPolicy(next)) {
-      this.options.log?.('Desktop policy changed; existing desktop facades are blocked until local daemon restart.');
+    if (this.benches.syncDesktopPolicy(next)) {
+      const apps = next.computerUse?.enabled ? next.computerUse.allowedApps.length : 0;
+      this.options.log?.(`Desktop policy synchronized live (apps=${apps}, remote=${next.remote?.interactive.computer === true ? 'on' : 'off'})`);
     }
     this.policy.applyConfig(next, 'local');
     if (this.remote) {

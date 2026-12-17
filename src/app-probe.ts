@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { APP_NAME, NOT_REQUESTABLE } from './app-grants.js';
 import { BUILT_IN_DENIED } from './desktop-guard.js';
 
@@ -102,7 +102,7 @@ export interface InstalledAppsSnapshot {
   error?: string;
 }
 
-const SKIP_EXE = /^(?:unins\d*|uninstall.*|setup.*|update.*|updater|squirrel|elevat.*|crash.*|helper.*|vc_redist.*|msiexec)\.exe$/i;
+const SKIP_EXE = /(?:^|[\s._-])(?:unins\d*|uninstall(?:er)?|installer|setup|updater|update|squirrel|elevat(?:e|or)|crash(?:pad|reporter|processor)?|helper|diagnostics|customhook|vc_redist|msiexec|repair|remover)(?:[\s._-]|\.exe$)|(?:uninstaller|logtransport|clientservice|crashhandler|crashreporter)\.exe$/i;
 
 function stripIconPath(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
@@ -110,7 +110,44 @@ function stripIconPath(raw: string | undefined): string | undefined {
   return cleaned || undefined;
 }
 
-function resolveExeFromEntry(item: InstalledEntry, probe: SystemProbe): { exe?: string; exePath?: string; iconPath?: string } {
+function candidateDirs(location: string | undefined, iconPath: string | undefined): string[] {
+  const raw: string[] = [];
+  if (location) raw.push(location);
+  if (iconPath) {
+    const dir = dirname(iconPath);
+    if (dir && dir !== '.' && dir !== iconPath) raw.push(dir);
+  }
+  const expanded: string[] = [];
+  const seen = new Set<string>();
+  const add = (dir: string): void => {
+    const key = dir.replace(/[\\/]+$/, '').toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    expanded.push(dir);
+  };
+  for (const dir of raw) {
+    add(dir);
+    if (/\\program files \(x86\)\\/i.test(dir)) add(dir.replace(/\\program files \(x86\)\\/i, '\\Program Files\\'));
+    else if (/\\program files\\/i.test(dir)) add(dir.replace(/\\program files\\/i, '\\Program Files (x86)\\'));
+  }
+  return expanded;
+}
+
+function exeScore(file: string, displayName: string): number {
+  const base = file.toLowerCase().replace(/\.exe$/i, '');
+  const baseSlug = base.replace(/[^a-z0-9]/g, '');
+  const nameSlug = displayName.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!baseSlug) return 0;
+  if (baseSlug === nameSlug) return 1000 + baseSlug.length;
+  if (nameSlug.includes(baseSlug) && baseSlug.length >= 3) return 500 + baseSlug.length;
+  const nameTokens = displayName.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+  const baseTokens = base.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+  let overlap = 0;
+  for (const t of baseTokens) if (nameTokens.includes(t)) overlap += t.length;
+  return overlap > 0 ? 100 + overlap : 1;
+}
+
+function resolveExeFromEntry(item: InstalledEntry, probe: SystemProbe, runningMap: Map<string, string | undefined>): { exe?: string; exePath?: string; iconPath?: string } {
   const iconPath = stripIconPath(item.icon);
   if (iconPath && /\.exe$/i.test(iconPath)) {
     const exe = basename(iconPath);
@@ -118,13 +155,28 @@ function resolveExeFromEntry(item: InstalledEntry, probe: SystemProbe): { exe?: 
       return { exe: exe.toLowerCase(), exePath: iconPath, iconPath };
     }
   }
-  if (item.location) {
-    const files = probe.list(item.location).filter((f) => /\.exe$/i.test(f) && APP_NAME.test(f) && !SKIP_EXE.test(f));
+  for (const dir of candidateDirs(item.location, iconPath)) {
+    const files = probe.list(dir).filter((f) => /\.exe$/i.test(f) && APP_NAME.test(f) && !SKIP_EXE.test(f));
     if (files.length > 0) {
-      const slug = item.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const best = files.find((f) => slug.includes(f.toLowerCase().replace(/\.exe$/, '').replace(/[^a-z0-9]/g, ''))) ?? files[0]!;
-      const exePath = join(item.location, best);
-      return { exe: best.toLowerCase(), exePath, iconPath: iconPath ?? exePath };
+      const sorted = [...files].sort((a, b) => exeScore(b, item.name) - exeScore(a, item.name));
+      const best = sorted[0]!;
+      const exePath = join(dir, best);
+      const safeIcon = iconPath && !(/\.exe$/i.test(iconPath) && SKIP_EXE.test(basename(iconPath))) ? iconPath : exePath;
+      return { exe: best.toLowerCase(), exePath, iconPath: safeIcon };
+    }
+  }
+  // Fallback: match a running non-uninstaller process whose slug clearly matches this installed app's display name.
+  const nameSlug = item.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (nameSlug.length >= 4) {
+    let bestMatch: { exe: string; path?: string; score: number } | undefined;
+    for (const [exe, path] of runningMap.entries()) {
+      if (SKIP_EXE.test(exe)) continue;
+      const score = exeScore(exe, item.name);
+      if (score >= 500 && (!bestMatch || score > bestMatch.score)) bestMatch = { exe, path, score };
+    }
+    if (bestMatch) {
+      const safeIcon = iconPath && !(/\.exe$/i.test(iconPath) && SKIP_EXE.test(basename(iconPath))) ? iconPath : bestMatch.path;
+      return { exe: bestMatch.exe, exePath: bestMatch.path, iconPath: safeIcon };
     }
   }
   return { iconPath };
@@ -147,7 +199,7 @@ export async function discoverInstalledApps(probe: SystemProbe = windowsProbe, e
   }
   const byExe = new Map<string, DiscoveredApp>();
   for (const item of snap.uninstall) {
-    const resolved = resolveExeFromEntry(item, probe);
+    const resolved = resolveExeFromEntry(item, probe, runningMap);
     if (!resolved.exe) continue;
     const exe = resolved.exe;
     const existing = byExe.get(exe);
