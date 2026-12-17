@@ -88,7 +88,16 @@ const REMOTE_INSTRUCTIONS = REMOTE_INSTRUCTIONS_OPENING + ' Details: work '
 export function createNasMcpServer(ledger: Ledger, policy: ExecutionPolicy, options: NasMcpOptions = {}): McpServer {
   const origin: JobOrigin = options.origin ?? 'local';
   const liveConfig = (): Config | undefined => options.getConfig?.() ?? options.workbench?.config ?? options.config;
-  const liveKinds = (): JobKind[] => options.allowedKinds ?? (origin === 'remote' ? liveConfig()?.remote?.allowedKinds : undefined) ?? ALL_KINDS;
+  const liveKinds = (): JobKind[] => {
+    if (options.allowedKinds) return options.allowedKinds;
+    if (origin !== 'remote') return ALL_KINDS;
+    const cfg = liveConfig();
+    const base = cfg?.remote?.allowedKinds ?? ALL_KINDS;
+    if (cfg?.permissions?.lockdown !== true && cfg?.remote?.interactive.browser === true && !base.includes('browser_task')) {
+      return [...base, 'browser_task'];
+    }
+    return base;
+  };
   const kinds = liveKinds();
   const allowed = (kind: JobKind): void => {
     const cfg = liveConfig();

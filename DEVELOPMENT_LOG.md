@@ -2,6 +2,20 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-17 | Antigravity | develop | v0.4.7 Immediate Desktop App Permission Activation
+
+- **Changed area:** `src/permissions.ts`, `src/cli.ts`, `src/desktop-guard.ts`, `src/window-manager.ts`, `src/input-control.ts`, `src/host-driver.ts`, `src/interactive.ts`, `src/workbench.ts`, `src/daemon.ts`, `src/app-probe.ts`, `ui/shared/permissions.ts`, `ui/electron/desktop-api.ts`, `ui/electron/permissions.ts`, `ui/src/components/Badge.tsx`, `ui/src/design/components.css`, `ui/src/screens/AppManager.tsx`, `test/app-manager.test.ts`, `test/browser-desktop-sync.test.ts`, `ui/test/renderer/app-manager.test.tsx`, version/changelog/status docs (`0.4.7`).
+- **Why:** App Manager required a redundant second "Review and approve" confirmation plus engine restart for local owner app permission clicks, blocked direct `Observe -> Interact` upgrades, and matched `Adobe Creative Cloud` to `creative cloud uninstaller.exe`.
+- **Checks:** PASS root typecheck, lint, `npm test` (353/353), UI verify (575/575 + build), live Windows 11 acceptance (11/11 scenarios across Brave, Google Chrome, Adobe Photoshop, Adobe Creative Cloud, Visual Studio Code).
+
+## 2026-12-17 | Antigravity | develop | v0.4.6 Browser & Desktop Control Fix
+
+- **Changed area:** `src/builtin-browser.ts` (new), `src/permissions.ts`, `src/mcp-server.ts`, `src/workbench.ts`, `src/daemon.ts`, `ui/src/screens/AppManager.tsx`, `ui/src/screens/Permissions.tsx`, `test/browser-desktop-sync.test.ts` (new), version/changelog/status docs (`0.4.6`).
+- **Why:** Installed v0.4.5 returned `interactive.computer=false`, `computerUse=[]`, `interactive.features=[]`, `taskKinds=["verify_file","copy_file"]`, and `browser_task is not enabled for this connection` despite Browser and Computer being enabled in Permissions.
+- **Fixes:** Sync `browser_task` in `remote.allowedKinds` on Browser tool toggle and honor `remote.interactive.browser` in `mcp-server.ts` `liveKinds()`; wire bundled `@playwright/mcp` over the public-only `GuardProxy` when no custom `playwright` server is configured; hot-sync `remote.browser`/`memory`/`vision`/`sessions` in `Daemon.syncPermissions()`; align `Permissions.tsx` and `AppManager.tsx` badges with live engine `desktop.running` state.
+- **Checks:** PASS root typecheck, lint, `npm test` (351/351), UI verify (575/575), relay typecheck + E2E (5/5 suites, 134/134), secret scan (clean), content gate (14/14), production audits (0/0/0), live Windows 11 acceptance (12/12 including Notepad, Playwright MCP, `submit_browser_task`, read-only Meta Business Suite in Brave, Emergency Stop, revocation & restart).
+- **Next:** Commit v0.4.6, build signed installer and update manifest, publish release, and verify live installed v0.4.6.
+
 ## 2026-12-14 | Codex | develop | 0.4.4 candidate
 
 Owner authorized integrating the existing app manager, approval recovery, developer workspace picker and related tests. Added per-origin desktop discovery, policy invalidation handling, first application proposals, broad-folder consent before mutation, RTL isolation, Windows write diagnostics and enrolled-device relay verification. Base dde5274. Candidate commit pending.

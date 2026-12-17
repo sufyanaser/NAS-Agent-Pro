@@ -35,23 +35,21 @@ const state = (restartRequired = false): DaemonState => ({
 describe('AppManager in Settings', () => {
   beforeEach(() => cleanup());
 
-  it('lists installed apps, searches them, stages Observe, approves, and shows restart requirement', async () => {
+  it('lists installed apps, searches them, and applies Observe, Interact, and Revoke immediately in one click without secondary approval', async () => {
     const controls: ControlRequest[] = [];
-    const proposed = statusJson({
-      proposal: {
-        digest: DIGEST, createdAt: '2026-12-12T09:05:00.000Z', source: 'cli',
-        summary: summary({ desktopApps: ['code.exe'], desktopTiers: { 'code.exe': 'observe' } }),
-        diff: ['+ desktop app code.exe', 'desktop tier code.exe: none → observe'], errors: [], broad: [], acknowledged: [],
-      },
-    });
-    const approved = statusJson({
-      source: 'approved', digest: DIGEST, runningDigest: DIGEST,
-      effective: summary({ desktopApps: ['code.exe'], desktopTiers: { 'code.exe': 'observe' } }),
+    let currentApps: string[] = [];
+    let currentTiers: Record<string, string> = {};
+
+    const currentStatus = () => statusJson({
+      source: 'approved',
+      digest: DIGEST,
+      runningDigest: DIGEST,
+      effective: summary({ desktopApps: currentApps, desktopTiers: currentTiers }),
       proposal: null,
     });
 
     const mockBridge: NasBridge = {
-      getSnapshot: async () => ({ state: state(true), feed: [], settings: DEFAULT_SETTINGS, systemLanguage: 'en-US' }),
+      getSnapshot: async () => ({ state: state(false), feed: [], settings: DEFAULT_SETTINGS, systemLanguage: 'en-US' }),
       onState: () => () => undefined, onEvent: () => () => undefined, onSettings: () => () => undefined,
       openApp: () => undefined,
       setSettings: async (next) => next,
@@ -73,10 +71,17 @@ describe('AppManager in Settings', () => {
       }) as NasBridge['request'],
       control: async (req) => {
         controls.push(req);
-        const method = typeof req === 'string' ? req : req.method;
-        if (method === 'permissions-app') return { ok: true as const, value: { output: proposed } };
-        if (method === 'permissions-approve') return { ok: true as const, value: { output: approved } };
-        return { ok: true as const, value: { output: statusJson() } };
+        if (typeof req === 'object' && req.method === 'permissions-app-apply') {
+          if (req.tier === 'remove') {
+            currentApps = currentApps.filter((a) => a !== req.name);
+            delete currentTiers[req.name];
+          } else {
+            if (!currentApps.includes(req.name)) currentApps = [...currentApps, req.name];
+            currentTiers = { ...currentTiers, [req.name]: req.tier };
+          }
+          return { ok: true as const, value: { output: currentStatus() } };
+        }
+        return { ok: true as const, value: { output: currentStatus() } };
       },
     };
 
@@ -85,21 +90,27 @@ describe('AppManager in Settings', () => {
 
     expect(screen.getByText('Visual Studio Code')).toBeTruthy();
     expect(screen.getByText('1Password')).toBeTruthy();
-    expect(screen.getByText('Restart required')).toBeTruthy();
 
     // Search filters the list
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'code' } });
     expect(screen.getByText('Visual Studio Code')).toBeTruthy();
     expect(screen.queryByText('1Password')).toBeNull();
 
-    // Select app -> Observe -> Approve
+    // Select app -> Observe (one click, no proposal/review UI)
     fireEvent.click(screen.getByRole('option', { name: /Visual Studio Code/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Observe' }));
     await act(async () => { await Promise.resolve(); });
-    expect(controls).toContainEqual({ method: 'permissions-app', name: 'code.exe', tier: 'observe' });
+    expect(controls).toContainEqual({ method: 'permissions-app-apply', name: 'code.exe', tier: 'observe' });
+    expect(screen.queryByRole('button', { name: /Review and approve/i })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Review and approve/i }));
+    // Direct upgrade Observe -> Interact in one click
+    fireEvent.click(screen.getByRole('button', { name: 'Interact' }));
     await act(async () => { await Promise.resolve(); });
-    expect(controls).toContainEqual({ method: 'permissions-approve', digest: DIGEST });
+    expect(controls).toContainEqual({ method: 'permissions-app-apply', name: 'code.exe', tier: 'interact' });
+
+    // Direct revoke Interact -> None in one click
+    fireEvent.click(screen.getByRole('button', { name: /Revoke access/i }));
+    await act(async () => { await Promise.resolve(); });
+    expect(controls).toContainEqual({ method: 'permissions-app-apply', name: 'code.exe', tier: 'remove' });
   });
 });

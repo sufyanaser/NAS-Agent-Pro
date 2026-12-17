@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.7 - Immediate Desktop Application Permission Activation
+
+- Enable one-click immediate desktop application permissions (`Observe`, `Interact`, `Revoke`) from the trusted local App Manager UI with no intermediate proposal, no secondary approval step, and direct `Observe` ↔ `Interact` transitions (`applyAppPermissionDirect`, `permissions app-apply`, `permissions-app-apply`).
+- Add zero-restart live desktop policy synchronization (`Workbenches.syncDesktopPolicy`, live `updateConfig` across `DesktopGuard`, `WindowManager`, `InputControl`, `hostDriver`, `ComputerFacade`, `VisionFacade`) so approved apps take effect immediately across Desktop Host, `get_capabilities`, `desktop_status`, and active 2NAS sessions.
+- Fix Windows installed-application discovery (`src/app-probe.ts`) to exclude suffixed uninstallers, updaters, crash processors, and helpers (resolving Adobe Creative Cloud to `creative cloud.exe` instead of `creative cloud uninstaller.exe`).
+- Display three clear final states in App Manager (`Not allowed` grey, `Observe` blue, `Interact` green) and keep all security boundaries intact (local-owner-only direct apply, Emergency Stop, audit history, credential protection).
+
+## 0.4.6 - Browser & Desktop Control Fix
+
+- Synchronize `browser_task` in `remote.allowedKinds` when enabling or disabling the Browser tool in Permissions, and honor `remote.interactive.browser` for `browser_task` on existing approved policies without breaking their digest.
+- Wire the bundled `@playwright/mcp` server through the daemon's public-only loopback `GuardProxy` when no custom Playwright MCP server is configured, so interactive `browser_*` tools and `interactive.features: ["browser"]` work out of the box on installed copies.
+- Hot-sync `remote.browser`, `remote.memory`, `remote.vision`, and `remote.sessions` during live `syncPermissions()` reloads.
+- Align `Permissions` and `AppManager` status indicators with live engine runtime state (`desktop.running`) so Remote Desktop never reports green Enabled while the desktop host is inactive or awaiting restart.
+
 ## 0.4.5 - Shell approval policy (candidate)
 
 - Add owner-selected shell approval modes: ask, smart and project, without widening existing access boundaries.

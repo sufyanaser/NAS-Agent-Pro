@@ -73,6 +73,10 @@ export interface Workbenches {
   monitor?: BridgeMonitor;
   /** The computer-use driver on the shared desktop host, for computer_task jobs (absent without a host: not Windows, or desktop control off). */
   computerDriver?: ComputerDriver;
+  /** Attaches a built-in Playwright MCP hub when config.mcpServers does not list one. */
+  attachBrowser(browserHub: McpHub): void;
+  /** Live-synchronizes desktop control facades, host, and orchestrators with an updated approved policy without restarting the daemon. */
+  syncDesktopPolicy(next: Config): boolean;
   invalidateDesktopPolicy(next: Config): boolean;
   close(): Promise<void>;
 }
@@ -95,6 +99,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     locked: value.permissions?.lockdown === true,
     stateDir: value.stateDir,
   });
+  let currentConfig = config;
   let desktopRestartRequired = false;
   const desktopPolicyCurrent = (): boolean => !desktopRestartRequired;
   const gitReady = Boolean(config.gitExecutable);
@@ -103,13 +108,18 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const wantsBrowser = hub?.names().includes('playwright') === true;
   const wantsComputer = config.computerUse?.enabled === true && config.computerUse.allowedApps.length > 0;
   // One long-running desktop host serves both connections; it is started on first use, not here.
-  const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? createDesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
-  const vision = host ? new VisionFacade(new Vision(host), host, db, config, isHalted, desktopPolicyCurrent) : undefined;
+  let host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? createDesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
+  let vision = host ? new VisionFacade(new Vision(host), host, db, config, isHalted, desktopPolicyCurrent) : undefined;
   const activeBenches: { local?: Workbench; remote?: Workbench } = {};
+  let extraBrowserHub: McpHub | undefined;
+  let browser: BrowserFacade | undefined;
+  let computerDriver: ComputerDriver | undefined;
+  let computer: ComputerFacade | undefined;
   const cancelActiveWork = (): void => {
     browser?.cancelActive();
     computer?.cancelActive();
     hub?.cancelActive?.();
+    extraBrowserHub?.cancelActive?.();
     if (host?.telemetry().running) host.stop();
     activeBenches.local?.sessions?.cancelAll();
     activeBenches.remote?.sessions?.cancelAll();
@@ -118,14 +128,14 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   };
   // Both owner switches invalidate queued work and request cancellation of active local calls within one polling interval.
   const stopWatch = setInterval(() => {
-    if (isEmergencyStopped(config.stateDir, isHalted).stopped) cancelActiveWork();
+    if (isEmergencyStopped(currentConfig.stateDir, isHalted).stopped) cancelActiveWork();
   }, 1_000);
   stopWatch.unref();
-  const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision,
-    { assertRunning: () => assertNotEmergencyStopped(config.stateDir, isHalted) }) : undefined;
+  browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision,
+    { assertRunning: () => assertNotEmergencyStopped(currentConfig.stateDir, isHalted) }) : undefined;
   // The computer_* steps run on the same host as the desktop tools; the old per-call driver remains only where no host exists.
-  const computerDriver = host && wantsComputer ? hostDriver(host, config) : undefined;
-  const computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined,
+  computerDriver = host && wantsComputer ? hostDriver(host, () => currentConfig) : undefined;
+  computer = wantsComputer ? new ComputerFacade(config, db, computerDriver, vision?.vision, host ? new WindowManager(host, config) : undefined,
     host ? new InputControl(host, config) : undefined, host, { isHalted, onEmergencyStop: cancelActiveWork, isPolicyCurrent: desktopPolicyCurrent }) : undefined;
   const bridgeOn = config.bridge?.enabled === true;
   const monitor = bridgeOn ? new BridgeMonitor(db) : undefined;
@@ -155,8 +165,83 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   }
   attachOrchestrator(localBench, db, isHalted);
   if (remoteBench) attachOrchestrator(remoteBench, db, isHalted);
-  return {
+  const result: Workbenches = {
     db, readActivity, local: localBench, remote: remoteBench, monitor, computerDriver,
+    attachBrowser: (browserHub) => {
+      if (localBench.browser || !browserHub.names().includes('playwright')) return;
+      extraBrowserHub = browserHub;
+      browser = new BrowserFacade(browserHub, db, 'playwright', vision?.vision,
+        { assertRunning: () => assertNotEmergencyStopped(currentConfig.stateDir, isHalted) });
+      localBench.browser = browser;
+      if (remoteBench && remoteBench.config.permissions?.lockdown !== true && remoteBench.config.remote?.interactive.browser === true) {
+        remoteBench.browser = browser;
+        if (vision) remoteBench.vision = vision;
+      }
+    },
+    syncDesktopPolicy: (next) => {
+      const changed = desktopSignature(currentConfig) !== desktopSignature(next);
+      if (!changed) return false;
+      const prevApps = new Set((currentConfig.computerUse?.allowedApps ?? []).map((a) => a.toLowerCase()));
+      const nextApps = new Set((next.computerUse?.allowedApps ?? []).map((a) => a.toLowerCase()));
+      const removedAny = [...prevApps].some((a) => !nextApps.has(a));
+      currentConfig = next;
+      const locked = next.permissions?.lockdown === true;
+      const wantsNow = !locked && next.computerUse?.enabled === true && next.computerUse.allowedApps.length > 0;
+      const wantsRemote = wantsNow && next.remote?.interactive.computer === true;
+      if (wantsNow) {
+        if (!host && process.platform === 'win32') {
+          host = createDesktopHost(undefined, { allowElevated: next.computerUse?.allowElevated === true });
+        }
+        if (host && !vision) {
+          vision = new VisionFacade(new Vision(host), host, db, next, isHalted, desktopPolicyCurrent);
+        } else {
+          vision?.updateConfig(next);
+        }
+        if (host && !computerDriver) {
+          computerDriver = hostDriver(host, () => currentConfig);
+        }
+        if (!computer) {
+          computer = new ComputerFacade(next, db, computerDriver, vision?.vision, host ? new WindowManager(host, next) : undefined,
+            host ? new InputControl(host, next) : undefined, host, { isHalted, onEmergencyStop: cancelActiveWork, isPolicyCurrent: desktopPolicyCurrent });
+        } else {
+          if (removedAny) computer.cancelActive();
+          computer.updateConfig(next);
+        }
+        result.computerDriver = computerDriver;
+        localBench.computer = computer;
+        localBench.vision = vision;
+        if (!localBench.orchestrator) attachOrchestrator(localBench, db, isHalted);
+        if (remoteBench) {
+          if (wantsRemote) {
+            remoteBench.computer = computer;
+            remoteBench.vision = vision;
+            if (!remoteBench.orchestrator) attachOrchestrator(remoteBench, db, isHalted);
+          } else {
+            remoteBench.orchestrator?.cancelActive();
+            remoteBench.orchestrator = undefined;
+            remoteBench.computer = undefined;
+            remoteBench.vision = remoteBench.browser ? vision : undefined;
+          }
+        }
+      } else {
+        computer?.cancelActive();
+        localBench.orchestrator?.cancelActive();
+        remoteBench?.orchestrator?.cancelActive();
+        if (host?.telemetry().running) host.stop();
+        computer?.updateConfig(next);
+        vision?.updateConfig(next);
+        result.computerDriver = undefined;
+        localBench.computer = undefined;
+        localBench.orchestrator = undefined;
+        if (remoteBench) {
+          remoteBench.computer = undefined;
+          remoteBench.orchestrator = undefined;
+          remoteBench.vision = !locked && remoteBench.browser ? vision : undefined;
+        }
+      }
+      desktopRestartRequired = false;
+      return true;
+    },
     invalidateDesktopPolicy: (next) => {
       if (desktopRestartRequired || (!config.computerUse?.enabled && !next.computerUse?.enabled) || desktopSignature(config) === desktopSignature(next)) return false;
       desktopRestartRequired = true;
@@ -181,4 +266,5 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
       }
     },
   };
+  return result;
 }

@@ -270,11 +270,14 @@ export function Permissions(): ReactNode {
               {PERMISSION_TOOLS.map((name) => {
                 const on = working.tools[name];
                 const label = t(`permissions.tool.${name}`);
+                const desktopNotLive = name === 'computer' && on && !view.proposal && desktop !== undefined && !desktop.running;
                 return (
                   <li key={name}>
                     <div role="group" aria-label={label} className="row">
                       <span className="grow">{label}</span>
-                      <Badge tone={on ? 'ok' : 'idle'}>{on ? t('permissions.on') : t('permissions.off')}</Badge>
+                      <Badge tone={desktopNotLive ? 'warn' : on ? 'ok' : 'idle'}>
+                        {desktopNotLive ? (desktop.restartRequired ? t('permissions.desktopWaiting') : t('permissions.desktopNone')) : on ? t('permissions.on') : t('permissions.off')}
+                      </Badge>
                       <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => act({ method: 'permissions-tool', name, on: !on })}>{on ? t('permissions.turnOff') : t('permissions.turnOn')}</button>
                     </div>
                   </li>

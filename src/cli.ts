@@ -10,7 +10,7 @@ import { ExecutionPolicy } from './policy.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { ROOT_SCOPES, TOOL_NAMES, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type RootScope, type ToolName } from './permissions.js';
+import { ROOT_SCOPES, TOOL_NAMES, applyAppPermissionDirect, applyApproved, approveProposal, discardProposal, editPolicy, extractPolicy, permissionsStatus, readProposal, revokeApproved, stageProposal, type PermissionPolicy, type RootScope, type ToolName } from './permissions.js';
 import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-client.js';
 import { connectorUrl, deviceQuery, enrollWithKey, readLink, registerDevice, remoteMode, setLink, signedCall } from './enroll.js';
 import { commitRotation, describeIdentity, discardRotation, loadIdentity, loadOrCreateIdentity, loadPendingRotation, prepareRotation, resetIdentity, type DeviceIdentity } from './device-identity.js';
@@ -98,6 +98,20 @@ function permissionsCommand(rest: string[], config: Config): void {
     case 'app': {
       if (!a || (b !== 'observe' && b !== 'interact' && b !== 'remove')) throw new Error('Usage: permissions app <name.exe> observe|interact|remove');
       stage(editPolicy(working(), { op: 'app', name: a, tier: b }), 'cli');
+      break;
+    }
+    case 'app-apply': {
+      if (!a || (b !== 'observe' && b !== 'interact' && b !== 'remove')) throw new Error('Usage: permissions app-apply <name.exe> observe|interact|remove [--via ui|cli]');
+      let via: 'cli' | 'ui' = 'cli';
+      for (let i = 2; i < actionArgs.length; i++) {
+        if (actionArgs[i] === '--via') {
+          const val = actionArgs[++i];
+          if (val !== 'cli' && val !== 'ui') throw new Error('--via must be cli or ui');
+          via = val;
+        }
+      }
+      applyAppPermissionDirect(ctx, base, a, b, via);
+      status();
       break;
     }
     case 'tool': {

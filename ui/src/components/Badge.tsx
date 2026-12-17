@@ -32,7 +32,7 @@ export const toneOf = (status: string): Tone => STATUS_TONE[status] ?? 'idle';
 export const monitorTone = (state: string): Tone => (state === 'interrupted' ? 'bad' : toneOf(state));
 
 /** A small status label. The meaning is always in the text; colour only reinforces it. */
-export function Badge({ tone, children }: { tone: Tone; children: ReactNode }): ReactNode {
+export function Badge({ tone, children }: { tone: Tone | 'info'; children: ReactNode }): ReactNode {
   return (
     <span className="pill" data-tone={tone}>
       <span className="dot" aria-hidden="true" />

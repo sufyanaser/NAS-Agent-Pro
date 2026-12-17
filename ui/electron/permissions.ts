@@ -67,6 +67,13 @@ export async function managePermissions(request: PermissionsControl, deps: Permi
     case 'permissions-status': return run('status');
     case 'permissions-discard': return run('discard');
     case 'permissions-app': return run('app', request.name, request.tier);
+    case 'permissions-app-apply': {
+      const applied = await run('app-apply', request.name, request.tier, '--via', 'ui');
+      if (!applied.ok) return applied;
+      const digest = viewOf(applied.value.output)?.digest ?? null;
+      await waitForDigestSync(deps, digest);
+      return run('status');
+    }
     case 'permissions-tool': return run('tool', request.name, request.on ? 'on' : 'off');
     case 'permissions-root-remove': return run('root', 'remove', request.kind, request.folder, '--scope', request.scope ?? 'both');
 

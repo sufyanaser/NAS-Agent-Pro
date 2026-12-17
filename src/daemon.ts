@@ -18,6 +18,8 @@ import { ActivityLog } from './activity-log.js';
 import { startGuardProxy, type GuardProxy } from './guard-proxy.js';
 import { createWorkbenches, type Workbenches } from './workbench.js';
 import { SessionService } from './sessions.js';
+import { MemoryService } from './memory.js';
+import { builtinPlaywrightConfig, resolvePlaywrightMcpCli } from './builtin-browser.js';
 import { readStop } from './desktop-guard.js';
 import type { InstanceHandle } from './instance.js';
 
@@ -111,8 +113,9 @@ export class Daemon {
       this.options.log?.(`permissions reload skipped (config unreadable): ${error instanceof Error ? error.message : String(error)}`);
       return false;
     }
-    if (this.benches.invalidateDesktopPolicy(next)) {
-      this.options.log?.('Desktop policy changed; existing desktop facades are blocked until local daemon restart.');
+    if (this.benches.syncDesktopPolicy(next)) {
+      const apps = next.computerUse?.enabled ? next.computerUse.allowedApps.length : 0;
+      this.options.log?.(`Desktop policy synchronized live (apps=${apps}, remote=${next.remote?.interactive.computer === true ? 'on' : 'off'})`);
     }
     this.policy.applyConfig(next, 'local');
     if (this.remote) {
@@ -129,14 +132,24 @@ export class Daemon {
       this.benches.remote.config = next;
       const switches = next.remote?.interactive;
       this.benches.remote.git = !locked && Boolean(next.gitExecutable) && switches?.git === true;
-      if (!locked && switches?.sessions === true && !this.benches.remote.sessions && this.remote) {
-        const nonShell = Object.entries(next.commands ?? {}).filter(([, spec]) => !spec.shell).map(([name]) => name);
-        this.benches.remote.sessions = new SessionService({
-          db: this.benches.db, readActivity: this.benches.readActivity, stateDir: next.stateDir, policy: this.remote, config: next, origin: 'remote',
-          commands: switches.commands.filter((name) => nonShell.includes(name)), shell: next.shell?.enabled === true && switches.shell === true,
-        });
+      this.benches.remote.browser = !locked && switches?.browser === true ? this.benches.local.browser : undefined;
+      this.benches.remote.memory = !locked && switches?.memory === true ? (this.benches.remote.memory ?? new MemoryService(this.benches.db, 'remote')) : undefined;
+      this.benches.remote.vision = !locked && ((switches?.browser === true && this.benches.remote.browser) || (switches?.computer === true && this.benches.remote.computer))
+        ? this.benches.local.vision
+        : undefined;
+      if (locked || switches?.sessions !== true) {
+        this.benches.remote.sessions?.cancelAll();
+        this.benches.remote.sessions = undefined;
+      } else {
+        if (!this.benches.remote.sessions && this.remote) {
+          const nonShell = Object.entries(next.commands ?? {}).filter(([, spec]) => !spec.shell).map(([name]) => name);
+          this.benches.remote.sessions = new SessionService({
+            db: this.benches.db, readActivity: this.benches.readActivity, stateDir: next.stateDir, policy: this.remote, config: next, origin: 'remote',
+            commands: switches.commands.filter((name) => nonShell.includes(name)), shell: next.shell?.enabled === true && switches.shell === true,
+          });
+        }
+        this.benches.remote.sessions?.updateConfig(next);
       }
-      this.benches.remote.sessions?.updateConfig(next);
     }
     const info = next.permissions ?? { source: 'config' as const };
     this.options.log?.(`permissions hot-reloaded (${info.source}${info.digest ? ` ${info.digest.slice(0, 12)}` : ''}${info.error ? `: ${info.error}` : ''})`);
@@ -217,6 +230,7 @@ export class Daemon {
   /** After a refusal the daemon cannot fix by itself (a wrong clock, a rotated key the relay dropped) it waits until this time. */
   private blockedUntil = 0;
   private guardProxy?: GuardProxy;
+  private browserHub?: McpHub;
   private lastHalted?: boolean;
   private activity?: ActivityLog;
   private readonly hub: McpHub;
@@ -309,7 +323,17 @@ export class Daemon {
       const address = this.http?.address();
       if (address && typeof address === 'object') this.options.instance?.setPort(address.port);
       // Shared guard proxy for hosted browser servers (Playwright MCP): public addresses only, no exceptions.
-      if (this.runtimeConfig.guardProxyPort) this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.runtimeConfig.guardProxyPort);
+      const needsBuiltinBrowser = !this.hub.names().includes('playwright') && Boolean(resolvePlaywrightMcpCli());
+      if (this.runtimeConfig.guardProxyPort || needsBuiltinBrowser) {
+        this.guardProxy = await startGuardProxy({ allowPrivate: false, allowedHosts: [] }, this.runtimeConfig.guardProxyPort ?? 0);
+      }
+      if (needsBuiltinBrowser && this.guardProxy) {
+        const pw = builtinPlaywrightConfig(this.guardProxy.port, this.runtimeConfig);
+        if (pw) {
+          this.browserHub = new McpHub([pw], { policy: this.policy });
+          this.benches.attachBrowser(this.browserHub);
+        }
+      }
       if (this.remote && this.options.relay !== false) {
         if (remoteMode(this.runtimeConfig.stateDir) === 'legacy') {
           // A device token from an earlier version, or the owner's own relay configuration: it connects as it always did.
@@ -356,6 +380,7 @@ export class Daemon {
       if (handleSignals) for (const signal of SIGNALS) process.removeListener(signal, onSignal);
       this.events.emit({ type: 'daemon.stopping', at: new Date().toISOString() });
       this.activity?.close();
+      await this.browserHub?.close().catch(() => undefined);
       await this.hub.close().catch(() => undefined);
       if (this.guardProxy) await this.guardProxy.close().catch(() => undefined);
       this.enrollment?.stop();

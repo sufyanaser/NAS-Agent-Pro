@@ -1,3 +1,15 @@
+# NAS Agent Pro v0.4.7 — Release Validation | 2026-12-17
+
+- Branch: `develop`.
+- Code gates: PASS (`npm run typecheck`, `npm run lint`, `npm test` 353/353, `npm --prefix ui run verify` 575/575 + build, `check-version-sync.mjs --require-build-info`).
+- Live Windows 11 acceptance (11/11): PASS — `Correct Executable Detection` (`Adobe Creative Cloud` -> `creative cloud.exe`, `Adobe Photoshop` -> `photoshop.exe`, `Brave` -> `brave.exe`, `Google Chrome` -> `chrome.exe`, `Visual Studio Code` -> `code.exe`), `No Secondary Approval Required`, `None -> View`, `None -> Interact`, `View -> Interact`, `Interact -> View`, `Interact -> None`, `Live Permission Reload`, `MCP Capabilities Synchronization`, `Immediate Access Revocation`, and `Persistence After Restart`.
+
+# NAS Agent Pro v0.4.6 — Release Validation | 2026-12-17
+
+- Branch: `develop` (fast-forwarded from v0.4.5 `509b628`).
+- Code gates: PASS (`npm run typecheck`, `npm run lint`, `npm test` 351/351, `npm --prefix ui run verify` 575/575 + build, `npm --prefix relay run typecheck`, `relay/test/run-e2e.mjs` 5/5 suites 134/134, `secret-scan.mjs` clean, `content-gate.mjs --self-test` 14/14, `npm audit --omit=dev` 0 across root/ui/relay, `check-version-sync.mjs --require-build-info`).
+- Live Windows 11 acceptance (12/12): PASS — remote `get_capabilities` (`interactive.computer=true`, `computerUse=["brave.exe","notepad.exe"]`, `desktopTiers`, `interactive.features=["browser","computer"]`, `taskKinds` includes `browser_task`), Notepad discovery/tree/capture/interact, built-in Playwright MCP `browser_open`/`browser_snapshot`/`browser_close`, `submit_browser_task` execution, read-only Meta Business Suite inspection in approved Brave browser, observe-only tier refusal, unapproved `chrome.exe` exclusion, Emergency Stop + resume, app revocation + `desktopRestartRequired=true`, and daemon restart policy persistence.
+
 # NAS Agent Pro 0.4.4 candidate | 2026-12-14
 
 C1 develop integration pending commit. C2 PASS. C3 fresh install pending. C4 PASS audits and scan. C5 PASS locally. C6-C13 NOT VERIFIED on this candidate. C14 in progress. Do not reuse earlier release evidence for this build.

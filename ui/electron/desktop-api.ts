@@ -123,7 +123,7 @@ export function ownerControlSpec(value: unknown, projectRoot: string, configPath
     case 'remote-link-off': return remoteLinkSpec(['remote-link', 'off'], projectRoot, configPath, node);
     case 'remote-link-on': return null;
     // The permission requests widen or narrow what the daemon may do: they need the owner's native dialogs, so they are the main process's flow (electron/permissions.ts), never a plain command.
-    case 'permissions-status': case 'permissions-import': case 'permissions-app': case 'permissions-tool': case 'permissions-root-add': case 'permissions-root-remove':
+    case 'permissions-status': case 'permissions-import': case 'permissions-app': case 'permissions-app-apply': case 'permissions-tool': case 'permissions-root-add': case 'permissions-root-remove':
     case 'permissions-discard': case 'permissions-approve': case 'permissions-revoke': return null;
     case 'desktop-approve': case 'desktop-deny': return { command: node, args: [...base, command.id], timeoutMs: 15_000 };
     // Standing approval rules: reading them and the history is a plain command; the reason is one validated argument, never split.
