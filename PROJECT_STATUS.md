@@ -1,5 +1,13 @@
 # NAS Agent Pro — current status
 
+## 2026-12-17 | Antigravity | develop | v0.4.6 Browser & Desktop Control Fix
+
+Fixed browser and desktop control capability synchronization on installed copies:
+- Root causes fixed: (1) `editPolicy` toggled `remote.interactive.browser` without adding/removing `browser_task` in `remote.allowedKinds`, and `mcp-server.ts` did not honor `remote.interactive.browser` for `browser_task` on existing approved policies; (2) installed copies ship `mcpServers: []` while bundling `@playwright/mcp`, so `wantsBrowser` was always false and interactive `browser_*` tools never attached; (3) `Daemon.syncPermissions()` did not hot-sync `remote.browser`, `remote.memory`, `remote.vision`, or `remote.sessions`; (4) `Permissions.tsx` and `AppManager.tsx` displayed green Enabled for Remote Desktop even when `desktop.running` was false (0 approved apps or restart pending).
+- Added `src/builtin-browser.ts` to run bundled `@playwright/mcp/cli.js` lazily through the public-only `GuardProxy` when no custom `playwright` MCP server is configured, plus `Workbenches.attachBrowser` and live `syncPermissions()` propagation.
+- PASS: `npm run typecheck`, `npm run lint`, `npm test` (351/351), `npm --prefix ui run verify` (lint, typecheck, 575/575 vitest, build), `npm --prefix relay run typecheck`, `relay/test/run-e2e.mjs` (5/5 suites: 18/52/53/8/3), `secret-scan.mjs`, `content-gate.mjs --self-test` (14/14), `npm audit --omit=dev` (0 across root/ui/relay), and live Windows 11 acceptance tests (12/12 including Notepad observe/capture/interact, built-in Playwright MCP `browser_open`/`browser_snapshot`/`submit_browser_task`, read-only Meta Business Suite in approved Brave browser, observe-only tier enforcement, unauthorized app exclusion, Emergency Stop, app revocation + restart persistence).
+- Next: build signed Windows v0.4.6 installer, publish GitHub Release & signed `channel-stable` update manifest, upgrade installed copy, and verify live 2NAS capabilities.
+
 ## 2026-12-14 | Codex | develop | 0.4.4 candidate
 
 Owner authorized integrating the existing app manager, approval recovery, developer workspace picker and related tests. Added per-origin desktop discovery, policy invalidation handling, first application proposals, broad-folder consent before mutation, RTL isolation, Windows write diagnostics and enrolled-device relay verification. Base dde5274. Candidate commit pending.

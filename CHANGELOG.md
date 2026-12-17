@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.6 - Browser & Desktop Control Fix
+
+- Synchronize `browser_task` in `remote.allowedKinds` when enabling or disabling the Browser tool in Permissions, and honor `remote.interactive.browser` for `browser_task` on existing approved policies without breaking their digest.
+- Wire the bundled `@playwright/mcp` server through the daemon's public-only loopback `GuardProxy` when no custom Playwright MCP server is configured, so interactive `browser_*` tools and `interactive.features: ["browser"]` work out of the box on installed copies.
+- Hot-sync `remote.browser`, `remote.memory`, `remote.vision`, and `remote.sessions` during live `syncPermissions()` reloads.
+- Align `Permissions` and `AppManager` status indicators with live engine runtime state (`desktop.running`) so Remote Desktop never reports green Enabled while the desktop host is inactive or awaiting restart.
+
 ## 0.4.5 - Shell approval policy (candidate)
 
 - Add owner-selected shell approval modes: ask, smart and project, without widening existing access boundaries.

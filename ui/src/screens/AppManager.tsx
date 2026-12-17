@@ -110,6 +110,7 @@ export function AppManager(): ReactNode {
   const working = view?.effective;
   const localDesktopReady = state.link === 'online' && desktopHost?.running === true && !needsRestart;
   const remoteDesktopEnabled = working?.tools.computer === true;
+  const remoteDesktopActive = remoteDesktopEnabled && localDesktopReady;
 
   const stageApp = (exe: string, tier: AppTierAction): void => {
     if (!bridge || busy) return;
@@ -189,8 +190,8 @@ export function AppManager(): ReactNode {
         </dd>
         <dt>{t('settings.appManager.remoteDesktop')}</dt>
         <dd>
-          <Badge tone={remoteDesktopEnabled ? 'ok' : 'idle'}>
-            {remoteDesktopEnabled ? t('settings.appManager.enabled') : t('settings.appManager.disabled')}
+          <Badge tone={remoteDesktopActive ? 'ok' : remoteDesktopEnabled ? 'warn' : 'idle'}>
+            {remoteDesktopActive ? t('settings.appManager.enabled') : t('settings.appManager.disabled')}
           </Badge>
         </dd>
         <dt>{t('settings.appManager.restartStatus')}</dt>

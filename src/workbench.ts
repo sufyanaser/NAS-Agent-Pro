@@ -73,6 +73,8 @@ export interface Workbenches {
   monitor?: BridgeMonitor;
   /** The computer-use driver on the shared desktop host, for computer_task jobs (absent without a host: not Windows, or desktop control off). */
   computerDriver?: ComputerDriver;
+  /** Attaches a built-in Playwright MCP hub when config.mcpServers does not list one. */
+  attachBrowser(browserHub: McpHub): void;
   invalidateDesktopPolicy(next: Config): boolean;
   close(): Promise<void>;
 }
@@ -106,10 +108,13 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   const host = process.platform === 'win32' && (wantsBrowser || wantsComputer) ? createDesktopHost(undefined, { allowElevated: config.computerUse?.allowElevated === true }) : undefined;
   const vision = host ? new VisionFacade(new Vision(host), host, db, config, isHalted, desktopPolicyCurrent) : undefined;
   const activeBenches: { local?: Workbench; remote?: Workbench } = {};
+  let extraBrowserHub: McpHub | undefined;
+  let browser: BrowserFacade | undefined;
   const cancelActiveWork = (): void => {
     browser?.cancelActive();
     computer?.cancelActive();
     hub?.cancelActive?.();
+    extraBrowserHub?.cancelActive?.();
     if (host?.telemetry().running) host.stop();
     activeBenches.local?.sessions?.cancelAll();
     activeBenches.remote?.sessions?.cancelAll();
@@ -121,7 +126,7 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
     if (isEmergencyStopped(config.stateDir, isHalted).stopped) cancelActiveWork();
   }, 1_000);
   stopWatch.unref();
-  const browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision,
+  browser = wantsBrowser && hub ? new BrowserFacade(hub, db, 'playwright', vision?.vision,
     { assertRunning: () => assertNotEmergencyStopped(config.stateDir, isHalted) }) : undefined;
   // The computer_* steps run on the same host as the desktop tools; the old per-call driver remains only where no host exists.
   const computerDriver = host && wantsComputer ? hostDriver(host, config) : undefined;
@@ -157,6 +162,17 @@ export function createWorkbenches(config: Config, local: ExecutionPolicy, remote
   if (remoteBench) attachOrchestrator(remoteBench, db, isHalted);
   return {
     db, readActivity, local: localBench, remote: remoteBench, monitor, computerDriver,
+    attachBrowser: (browserHub) => {
+      if (localBench.browser || !browserHub.names().includes('playwright')) return;
+      extraBrowserHub = browserHub;
+      browser = new BrowserFacade(browserHub, db, 'playwright', vision?.vision,
+        { assertRunning: () => assertNotEmergencyStopped(config.stateDir, isHalted) });
+      localBench.browser = browser;
+      if (remoteBench && remoteBench.config.permissions?.lockdown !== true && remoteBench.config.remote?.interactive.browser === true) {
+        remoteBench.browser = browser;
+        if (vision) remoteBench.vision = vision;
+      }
+    },
     invalidateDesktopPolicy: (next) => {
       if (desktopRestartRequired || (!config.computerUse?.enabled && !next.computerUse?.enabled) || desktopSignature(config) === desktopSignature(next)) return false;
       desktopRestartRequired = true;

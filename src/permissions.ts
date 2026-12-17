@@ -184,6 +184,11 @@ export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit): Permissi
     next.remote.interactive = interactive;
     if (edit.name === 'shell') next.shell = { timeoutMs: 120_000, ...(next.shell ?? {}), enabled: edit.on };
     if (edit.name === 'bridge' && next.bridge) next.bridge = { ...next.bridge, enabled: edit.on };
+    if (edit.name === 'browser') {
+      const currentKinds = next.remote.allowedKinds !== undefined ? strings(next.remote.allowedKinds) : ['verify_file', 'copy_file'];
+      const withoutBrowser = currentKinds.filter((kind) => kind !== 'browser_task');
+      next.remote.allowedKinds = edit.on ? [...withoutBrowser, 'browser_task'] : withoutBrowser;
+    }
     return next;
   }
   if (!isAbsolute(edit.folder)) throw new Error('the folder must be an absolute path');
