@@ -39,8 +39,29 @@ export class ApprovalRequired extends Error {
   constructor(readonly approval: Approval, readonly reused = false) { super('approval_required'); }
 }
 
+/** Remote-access clients and servers: control of one would hand this PC, or another, to whoever is on the other end. */
+export const REMOTE_ACCESS_APPS = ['mstsc.exe', 'msra.exe', 'quickassist.exe', 'teamviewer.exe', 'teamviewer_service.exe', 'anydesk.exe', 'rustdesk.exe',
+  'vncviewer.exe', 'tvnviewer.exe', 'winvnc.exe', 'tvnserver.exe', 'remoting_host.exe', 'remoting_desktop.exe', 'parsecd.exe', 'splashtopstreamer.exe',
+  'screenconnect.windowsclient.exe', 'ultraviewer_desktop.exe'];
+
+/**
+ * Never requestable and never allowed through `apps allow` or `permissions app-apply`: a terminal, script host or system console under desktop
+ * control would be a shell without the shell's approval gate, and a remote-access tool would hand the PC to someone else. Owner decision of 2026-12-18:
+ * they are also never controllable, even when the policy in force (config.json or permissions.json) lists them (see deniedApps).
+ */
+export const NOT_REQUESTABLE = ['powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'cmd.exe', 'windowsterminal.exe', 'wt.exe', 'conhost.exe', 'openconsole.exe', 'wscript.exe', 'cscript.exe',
+  'mshta.exe', 'bash.exe', 'wsl.exe', 'regedit.exe', 'regedt32.exe', 'mmc.exe', 'taskmgr.exe', 'msconfig.exe', 'rundll32.exe', 'regsvr32.exe', 'eventvwr.exe', 'perfmon.exe', 'resmon.exe',
+  ...REMOTE_ACCESS_APPS];
+
+/**
+ * The agent's own processes (daemon, desktop UI, installer). A connection that could act in them could press its own approval buttons, so
+ * they are never controllable and their windows are masked in captures. Kept apart from BUILT_IN_DENIED on purpose: src/config.ts refuses a
+ * configuration whose allowedApps lists a built-in denied name, and an installation that already lists one of these must not fall into lockdown.
+ */
+export const AGENT_OWN_APPS = ['nas agent pro.exe', 'nas agent pro ui.exe', 'nas-agent-ui.exe', 'electron.exe', 'node.exe'];
+
 export function deniedApps(config: Config): string[] {
-  return [...new Set([...BUILT_IN_DENIED, ...(config.computerUse?.deniedApps ?? [])].map((app) => app.toLowerCase()))];
+  return [...new Set([...BUILT_IN_DENIED, ...AGENT_OWN_APPS, ...NOT_REQUESTABLE, ...(config.computerUse?.deniedApps ?? [])].map((app) => app.toLowerCase()))];
 }
 
 export function stopFile(stateDir: string): string { return join(stateDir, 'desktop-stop.json'); }
