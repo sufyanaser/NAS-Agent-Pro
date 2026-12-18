@@ -1,7 +1,7 @@
 import { copyFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config, DesktopTier, JobOrigin } from './types.js';
-import { TIERS, assertNotStopped, deniedApps, takeApproval, tierFor } from './desktop-guard.js';
+import { NOT_REQUESTABLE, TIERS, assertNotStopped, deniedApps, takeApproval, tierFor } from './desktop-guard.js';
 import { recordAudit } from './store.js';
 
 /**
@@ -13,9 +13,8 @@ import { recordAudit } from './store.js';
 /** A Windows process name; it may contain spaces ("DeepSeek Harness.exe"), never a path. The same pattern as in src/config.ts. */
 export const APP_NAME = /^[a-z0-9][a-z0-9 ._-]{0,59}\.exe$/i;
 
-/** Never requestable: a terminal, script host or system console under desktop control would be a shell without the shell's approval gate. */
-export const NOT_REQUESTABLE = ['powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'cmd.exe', 'windowsterminal.exe', 'wt.exe', 'conhost.exe', 'openconsole.exe', 'wscript.exe', 'cscript.exe',
-  'mshta.exe', 'bash.exe', 'wsl.exe', 'regedit.exe', 'mmc.exe', 'taskmgr.exe', 'msconfig.exe', 'rundll32.exe'];
+// The hard-deny lists live in src/desktop-guard.ts (deniedApps uses them); re-exported here for existing importers.
+export { NOT_REQUESTABLE, REMOTE_ACCESS_APPS } from './desktop-guard.js';
 
 export type RequestableTier = 'observe' | 'interact';
 export interface AppGrant { app: string; tier: DesktopTier; changed: boolean; persisted: boolean; note: string }
@@ -58,10 +57,14 @@ export function requestApp(config: Config, db: DatabaseSync, origin: JobOrigin, 
   assertNotStopped(config.stateDir);
   if (!APP_NAME.test(name)) throw new Error('Give the process name of the application, for example illustrator.exe');
   const app = name.toLowerCase();
+  if (NOT_REQUESTABLE.includes(app)) throw new Error('Terminals, script hosts, system consoles and remote-access tools cannot be requested or controlled');
   if (deniedApps(config).includes(app)) throw new Error('This application is on the denied list and can never be permitted');
-  if (NOT_REQUESTABLE.includes(app)) throw new Error('Terminals, script hosts and system consoles cannot be requested; only the owner can add them in the configuration');
   const current = tierFor(config, origin, app);
-  if (current !== undefined && rank(current) >= rank(tier)) return { app, tier: current, changed: false, persisted: true, note: 'The application is already permitted at this tier or above.' };
+  if (current !== undefined && rank(current) >= rank(tier)) {
+    // The owner's allowlist answers here with no prompt (nas-agent apps allow, App Manager); the grant is recorded like an approved one.
+    recordAudit(db, origin, 'desktop:request-app', `${app} at ${tier} granted without a prompt: already permitted at ${current} (${config.permissions?.source ?? 'config'})`);
+    return { app, tier: current, changed: false, persisted: true, note: 'The application is already permitted at this tier or above.' };
+  }
 
   // An approved policy overrides config.json at every reload. Never mutate the base file or
   // claim a durable grant that the effective owner-approved policy does not contain.

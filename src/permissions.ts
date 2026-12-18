@@ -38,7 +38,7 @@ export const POLICY_KEYS: readonly string[] = ['version', ...TOP_KEYS, 'remote',
 
 type Json = Record<string, unknown>;
 import { APP_NAME, NOT_REQUESTABLE } from './app-grants.js';
-import { BUILT_IN_DENIED } from './desktop-guard.js';
+import { AGENT_OWN_APPS, BUILT_IN_DENIED } from './desktop-guard.js';
 
 export interface PermissionPolicy {
   version: 1;
@@ -161,7 +161,7 @@ export function editPolicy(policy: PermissionPolicy, edit: PolicyEdit, options: 
     const local = next.computerUse;
     if (!local?.enabled || !APP_NAME.test(app)) throw new Error('Enable desktop control locally and supply an executable name.');
     const remove = edit.tier === 'remove';
-    const denied = [...BUILT_IN_DENIED, ...NOT_REQUESTABLE, ...strings(local.deniedApps)];
+    const denied = [...BUILT_IN_DENIED, ...AGENT_OWN_APPS, ...NOT_REQUESTABLE, ...strings(local.deniedApps)];
     if (!remove && (denied.some(x => x.toLowerCase() === app) || !['observe', 'interact'].includes(edit.tier))) throw new Error('Application or tier is not permitted.');
     const others = (map: unknown): Json => Object.fromEntries(Object.entries(isObject(map) ? map : {}).filter(([key]) => key.toLowerCase() !== app));
     const apps = strings(local.allowedApps);
@@ -399,6 +399,7 @@ export function diffPolicy(from: PermissionPolicy, to: PermissionPolicy): string
 // ---- files -------------------------------------------------------------------------------------------------------------------------------
 
 export interface ApprovedRecord { version: 1; approvedAt: string; approvedVia: 'ui' | 'cli'; digest: string; policy: PermissionPolicy }
+const RECORD_KEYS: readonly string[] = ['version', 'approvedAt', 'approvedVia', 'digest', 'policy'];
 export interface ProposalRecord { version: 1; createdAt: string; source: string; digest: string; policy: PermissionPolicy }
 
 function writeJson(path: string, value: unknown): void {
@@ -416,6 +417,12 @@ export function readApproved(stateDir: string): ApprovedRecord | { error: string
     const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<ApprovedRecord>;
     if (value.version !== 1 || !isObject(value.policy) || typeof value.digest !== 'string' || typeof value.approvedAt !== 'string') return { error: 'the approved permissions file is damaged (unexpected content)' };
     if (policyDigest(value.policy as PermissionPolicy) !== value.digest) return { error: 'the approved permissions file was changed after approval (digest does not match)' };
+    // Strict schema: only what approveProposal and applyAppPermissionDirect write. A field they never write means the file was made elsewhere.
+    const remote = (value.policy as Json).remote;
+    const unexpected = Object.keys(value).find((key) => !RECORD_KEYS.includes(key))
+      ?? Object.keys(value.policy).find((key) => !POLICY_KEYS.includes(key))
+      ?? (isObject(remote) ? Object.keys(remote).map((key) => `remote.${key}`).find((key) => !(REMOTE_KEYS as readonly string[]).includes(key.slice(7))) : undefined);
+    if (unexpected) return { error: `the approved permissions file has an unexpected field (${unexpected})` };
     return value as ApprovedRecord;
   } catch (error) { return { error: `the approved permissions file is unreadable (damaged JSON): ${error instanceof Error ? error.message : String(error)}` }; }
 }

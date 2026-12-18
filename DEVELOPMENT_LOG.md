@@ -2,6 +2,15 @@
 
 Record each coherent development or modification task here. Use the date in Asia/Baghdad, tool/author, branch, changed area, reason, checks with actual results, commit or uncommitted state, and next step or blocker. Never include secrets.
 
+## 2026-12-18 | Claude | feature/desktop-app-allowlist | Desktop app allowlist (`apps allow|revoke|list`) and wider hard-deny
+
+- **Changed area:** `src/cli.ts` (new `apps` command), `src/app-grants.ts` (`REMOTE_ACCESS_APPS`, wider `NOT_REQUESTABLE`), `src/desktop-guard.ts` (`AGENT_OWN_APPS` in `deniedApps`), `src/permissions.ts` (agent-own apps refused; `readApproved` rejects unknown fields), `src/app-probe.ts` (agent-own apps flagged), `src/app-grants.ts` and `src/cli.ts` audit no-prompt grants and `app-apply`, `src/shell.ts` (`NEVER` covers `permissions app|app-apply` and `apps allow|revoke`), `src/interactive.ts` (`desktop_request_app` description), new `test/desktop-allowlist.test.ts`.
+- **Why:** owner asked to remove per-app approval friction for desktop control without removing the approval system. Reproduction on develop showed v0.4.7's `permissions app-apply` already grants live with no prompt, so the owner chose a thin wrapper on `permissions.json` over a second allowlist file. It also showed that a `shell_run` script could call `permissions app-apply` unchallenged.
+- **Checks:** PASS `npm run typecheck`, PASS `npm run lint`, PASS `npm test` 361/361. NOT VERIFIED: live check on the installed daemon; UI verify not run (no UI file changed).
+- **Follow-up (same day, owner: "Block them too"):** moved `NOT_REQUESTABLE`/`REMOTE_ACCESS_APPS` into `src/desktop-guard.ts` (re-exported from `app-grants.ts`) and added them to `deniedApps()`, so they are never controllable even when listed in the policy. Not added to `BUILT_IN_DENIED`, so `config.ts` does not reject (lock down) an existing config that lists them. PASS typecheck, lint, `npm test` 361/361.
+- **Commit:** none (owner approval required).
+- **Remaining:** owner review and commit; installer build; live check with figma.exe and powershell.exe. Known limits: `app-apply` and `apps allow` fail without a `remote` section (pre-existing; a test asserts that behaviour); `audit.jsonl` does not exist, so desktop actions are audited in SQLite `interactive_audit`.
+
 ## 2026-12-17 | Antigravity | develop | v0.4.7 Immediate Desktop App Permission Activation
 
 - **Changed area:** `src/permissions.ts`, `src/cli.ts`, `src/desktop-guard.ts`, `src/window-manager.ts`, `src/input-control.ts`, `src/host-driver.ts`, `src/interactive.ts`, `src/workbench.ts`, `src/daemon.ts`, `src/app-probe.ts`, `ui/shared/permissions.ts`, `ui/electron/desktop-api.ts`, `ui/electron/permissions.ts`, `ui/src/components/Badge.tsx`, `ui/src/design/components.css`, `ui/src/screens/AppManager.tsx`, `test/app-manager.test.ts`, `test/browser-desktop-sync.test.ts`, `ui/test/renderer/app-manager.test.tsx`, version/changelog/status docs (`0.4.7`).
