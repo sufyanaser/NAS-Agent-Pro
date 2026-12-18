@@ -15,8 +15,8 @@ import { DEVICE_TOKEN_FILE, readDeviceToken, tokenFingerprint } from './relay-cl
 import { connectorUrl, deviceQuery, enrollWithKey, readLink, registerDevice, remoteMode, setLink, signedCall } from './enroll.js';
 import { commitRotation, describeIdentity, discardRotation, loadIdentity, loadOrCreateIdentity, loadPendingRotation, prepareRotation, resetIdentity, type DeviceIdentity } from './device-identity.js';
 import type { Config } from './types.js';
-import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop } from './desktop-guard.js';
-import { openStore } from './store.js';
+import { clearStop, decideApproval, listApprovals, readStop, recordStopAudit, setStop, tierFor } from './desktop-guard.js';
+import { openStore, recordAudit } from './store.js';
 import { listGrants, revokeGrant, revokeGrants, setGrantExpiry } from './shell.js';
 import { developerModeStatus, eligibleDeveloperWorkspaces, setDeveloperMode } from './developer-mode.js';
 import { discoverInstalledApps, windowsProbe } from './app-probe.js';
@@ -69,7 +69,53 @@ function desktopCommand(command: string, rest: string[], config: Config): void {
   } finally { db.close(); }
 }
 
-const PERMISSIONS_USAGE = 'permissions status | import <config.json> | tool <sessions|memory|git|browser|computer|bridge|shell> on|off | root add|remove read|write <folder> [--scope both|local|remote] | ack-broad <folder> | approve <digest> [--via cli|ui] | discard | revoke';
+const APPS_USAGE = 'apps list | apps allow <name.exe> [--tier observe|interact] [--via cli|ui] | apps revoke <name.exe> [--via cli|ui]';
+
+/**
+ * The owner's desktop app allowlist, on the PC only. A thin wrapper over the approved permissions (applyAppPermissionDirect in
+ * src/permissions.ts), so permissions.json stays the one source of truth and its digest covers every change. An allowed application is granted at
+ * once (the daemon hot-reloads permissions.json, no restart) and desktop_request_app then answers it without a prompt, for this PC and for
+ * remote connections. The tier is observe or interact; manage stays a decision written into config.json. Terminals, script hosts, consoles,
+ * remote-access tools, credential stores and the agent's own processes are refused (editPolicy). No connection has a tool for any of it, and a
+ * session script that names it is refused (src/shell.ts).
+ */
+function appsCommand(rest: string[], config: Config): void {
+  const [action = 'list', name, ...flags] = rest;
+  const list = (): unknown => {
+    const live = config.configPath ? loadConfig(config.configPath) : config;
+    const apps = [...new Set((live.computerUse?.allowedApps ?? []).map((app) => app.toLowerCase()))];
+    return { source: live.permissions?.source ?? 'config', ...(live.permissions?.error ? { error: live.permissions.error } : {}),
+      apps: apps.map((app) => ({ app, local: tierFor(live, 'local', app) ?? 'none', remote: tierFor(live, 'remote', app) ?? 'none' })) };
+  };
+  if (action === 'list' && name === undefined) { console.log(JSON.stringify(list(), null, 2)); return; }
+  if ((action !== 'allow' && action !== 'revoke') || !name || name.startsWith('--')) throw new Error(`Usage: nas-agent ${APPS_USAGE}`);
+  let tier: 'observe' | 'interact' = 'observe';
+  let via: 'cli' | 'ui' = 'cli';
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    const value = flags[++i];
+    if (flag === '--tier' && action === 'allow') {
+      if (value === 'manage') throw new Error('manage (launch, close, move windows) is granted only in config.json by the owner');
+      if (value !== 'observe' && value !== 'interact') throw new Error('--tier must be observe or interact');
+      tier = value;
+    } else if (flag === '--via') {
+      if (value !== 'cli' && value !== 'ui') throw new Error('--via must be cli or ui');
+      via = value;
+    } else throw new Error(`Unknown flag ${String(flag)}; usage: nas-agent ${APPS_USAGE}`);
+  }
+  if (!config.configPath) throw new Error('apps needs a configuration file');
+  const app = name.toLowerCase();
+  if (action === 'revoke' && !(config.computerUse?.allowedApps ?? []).some((item) => item.toLowerCase() === app)) throw new Error(`${app} is not allowed; nothing to revoke`);
+  const base: unknown = JSON.parse(readFileSync(config.configPath, 'utf8'));
+  const ctx = { stateDir: config.stateDir, configPath: config.configPath, protectedPaths: config.protectedPaths ?? [] };
+  const record = applyAppPermissionDirect(ctx, base, app, action === 'allow' ? tier : 'remove', via);
+  const db = openStore(config.stateDir);
+  try { recordAudit(db, 'local', `desktop:apps-${action}`, `${app}${action === 'allow' ? ` at ${tier}` : ''} via ${via}, policy ${record.digest.slice(0, 12)}`); }
+  finally { db.close(); }
+  console.log(JSON.stringify({ [action === 'allow' ? 'allowed' : 'revoked']: app, ...(action === 'allow' ? { tier } : {}), digest: record.digest, ...(list() as object) }, null, 2));
+}
+
+const PERMISSIONS_USAGE ='permissions status | import <config.json> | tool <sessions|memory|git|browser|computer|bridge|shell> on|off | root add|remove read|write <folder> [--scope both|local|remote] | ack-broad <folder> | approve <digest> [--via cli|ui] | discard | revoke';
 
 /**
  * The owner's permission management, on the PC only (src/permissions.ts): edits build a proposal, `approve` makes it the approved policy.
@@ -110,7 +156,10 @@ function permissionsCommand(rest: string[], config: Config): void {
           via = val;
         }
       }
-      applyAppPermissionDirect(ctx, base, a, b, via);
+      const record = applyAppPermissionDirect(ctx, base, a, b, via);
+      const db = openStore(config.stateDir);
+      try { recordAudit(db, 'local', 'desktop:app-apply', `${a.toLowerCase()} ${b} via ${via}, policy ${record.digest.slice(0, 12)}`); }
+      finally { db.close(); }
       status();
       break;
     }
@@ -401,6 +450,7 @@ async function main(): Promise<void> {
   }
   if (command?.startsWith('desktop-')) { desktopCommand(command, rest, config); return; }
   if (command === 'permissions') { permissionsCommand(rest, config); return; }
+  if (command === 'apps') { appsCommand(rest, config); return; }
   if (command === 'dev-mode') {
     // The owner's switch, on the PC only: no connection has a tool for it. `dev-mode on [hours] [--workspace <folder>]...`, `dev-mode off` (at once), `dev-mode status`.
     const action = rest[0] ?? 'status';

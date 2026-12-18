@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { APP_NAME, NOT_REQUESTABLE } from './app-grants.js';
-import { BUILT_IN_DENIED } from './desktop-guard.js';
+import { AGENT_OWN_APPS, BUILT_IN_DENIED } from './desktop-guard.js';
 
 /**
  * Read-only facts about this PC for the integration registry: installed programs (the uninstall registry keys of the machine and the
@@ -189,7 +189,7 @@ function resolveExeFromEntry(item: InstalledEntry, probe: SystemProbe, runningMa
 export async function discoverInstalledApps(probe: SystemProbe = windowsProbe, extraDenied: readonly string[] = []): Promise<InstalledAppsSnapshot> {
   const snap = await probe.snapshot([]);
   if (snap.error) return { apps: [], error: snap.error };
-  const deniedSet = new Set([...BUILT_IN_DENIED, ...extraDenied].map((x) => x.toLowerCase()));
+  const deniedSet = new Set([...BUILT_IN_DENIED, ...AGENT_OWN_APPS, ...extraDenied].map((x) => x.toLowerCase()));
   const notReqSet = new Set(NOT_REQUESTABLE.map((x) => x.toLowerCase()));
   const runningMap = new Map<string, string | undefined>();
   for (const proc of snap.processes) {
