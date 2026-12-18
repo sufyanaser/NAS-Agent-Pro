@@ -1,6 +1,6 @@
 # NAS Agent Pro — current status
 
-## 2026-12-18 | Claude | feature/desktop-app-allowlist (from develop c79a5ec) | Desktop app allowlist CLI and hard-deny — uncommitted
+## 2026-12-18 | Claude | feature/desktop-app-allowlist (from develop c79a5ec) | Desktop app allowlist CLI and hard-deny — committed 4ba99b8 (not pushed)
 
 - Owner chose (2026-12-18) to build the allowlist as a wrapper on the approved `permissions.json` rather than a second file. One source of truth: its existing digest covers every change, and a tampered, damaged or unexpected file still falls closed into lockdown.
 - New CLI, PC only: `nas-agent apps list`, `apps allow <exe> [--tier observe|interact] [--via cli|ui]` (defaults to observe; `manage` is refused and stays config.json-only), `apps revoke <exe>`. Each change is audited (`desktop:apps-allow|revoke`, and `desktop:app-apply` for the App Manager path), and so is every no-prompt answer from `desktop_request_app` (`desktop:request-app`), all in SQLite `interactive_audit` (`audit.jsonl` does not exist). An allowed app is live without a restart through the existing hot reload, and `desktop_request_app` then answers it with no prompt and no approvalId, local and remote. Everything not allowlisted keeps today's answer unchanged.

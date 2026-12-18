@@ -8,7 +8,7 @@ Record each coherent development or modification task here. Use the date in Asia
 - **Why:** owner asked to remove per-app approval friction for desktop control without removing the approval system. Reproduction on develop showed v0.4.7's `permissions app-apply` already grants live with no prompt, so the owner chose a thin wrapper on `permissions.json` over a second allowlist file. It also showed that a `shell_run` script could call `permissions app-apply` unchallenged.
 - **Checks:** PASS `npm run typecheck`, PASS `npm run lint`, PASS `npm test` 361/361. NOT VERIFIED: live check on the installed daemon; UI verify not run (no UI file changed).
 - **Follow-up (same day, owner: "Block them too"):** moved `NOT_REQUESTABLE`/`REMOTE_ACCESS_APPS` into `src/desktop-guard.ts` (re-exported from `app-grants.ts`) and added them to `deniedApps()`, so they are never controllable even when listed in the policy. Not added to `BUILT_IN_DENIED`, so `config.ts` does not reject (lock down) an existing config that lists them. PASS typecheck, lint, `npm test` 361/361.
-- **Commit:** none (owner approval required).
+- **Commit:** 4ba99b8 on feature/desktop-app-allowlist (owner approved the commit; not pushed).
 - **Remaining:** owner review and commit; installer build; live check with figma.exe and powershell.exe. Known limits: `app-apply` and `apps allow` fail without a `remote` section (pre-existing; a test asserts that behaviour); `audit.jsonl` does not exist, so desktop actions are audited in SQLite `interactive_audit`.
 
 ## 2026-12-17 | Antigravity | develop | v0.4.7 Immediate Desktop App Permission Activation
